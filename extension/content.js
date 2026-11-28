@@ -25,12 +25,19 @@
     // Coursera
     ".c-video-captions-container",
     '[class*="c-video-captions"]',
+    '[data-testid*="caption" i]',
+    '[data-testid*="subtitle" i]',
+    '[class*="rc-Video"] [class*="caption" i]',
+    ".rc-Phrase",
     // TED
     ".Transcript__cue",
     '[class*="Transcript__cue"]',
     // Generic video players: Video.js, JWPlayer, Shaka Player, Bitmovin, HTML5
     ".vjs-text-track-display",
+    ".vjs-text-track-cue",
+    ".vjs-text-track-cue > div",
     '[class*="vjs-text-track"]',
+    ".wordtap-native-cue",
     '[class*="jw-text-track"]',
     '[class*="shaka-text-container"]',
     '[class*="bmpui-ui-subtitle-overlay"]',
@@ -1383,6 +1390,122 @@
   });
 
   // ---------- Subtitle Health Telemetry & Canvas Fallback Detector ----------
+  // Ensure Video.js and Coursera cue elements accept pointer clicks (many players set pointer-events: none).
+  try {
+    const cueStyle = document.createElement("style");
+    cueStyle.id = "wordtap-cue-pointer-style";
+    cueStyle.textContent = `
+      .vjs-text-track-cue,
+      .vjs-text-track-cue *,
+      .c-video-captions-container,
+      .c-video-captions-container *,
+      .wordtap-native-cue,
+      .wordtap-native-cue * {
+        pointer-events: auto !important;
+        cursor: pointer !important;
+      }
+      .wordtap-native-cue {
+        position: absolute;
+        left: 50%;
+        bottom: 58px;
+        transform: translateX(-50%);
+        z-index: 2147483640;
+        max-width: 86%;
+        padding: 6px 14px;
+        border-radius: 8px;
+        background: rgba(8, 10, 20, 0.78);
+        color: #ffffff;
+        font-size: 20px;
+        font-weight: 600;
+        line-height: 1.4;
+        text-align: center;
+        text-shadow: 0 1px 3px rgba(0, 0, 0, 0.85);
+        user-select: text;
+      }
+    `;
+    (document.head || document.documentElement).appendChild(cueStyle);
+  } catch (_) {}
+
+  // Bridge native HTML5 <video>.textTracks (used by Coursera & HTML5 players when no DOM cues exist)
+  const bridgedVideos = new WeakSet();
+  function initNativeTextTrackBridge() {
+    const videos = document.querySelectorAll("video");
+    for (const video of videos) {
+      if (bridgedVideos.has(video) || !video.textTracks) continue;
+      bridgedVideos.add(video);
+
+      let overlay = null;
+      const syncCues = () => {
+        if (!settings.enabled) {
+          if (overlay) overlay.style.display = "none";
+          return;
+        }
+        // If platform already renders visible DOM captions, don't duplicate
+        const domCue = document.querySelector(
+          ".vjs-text-track-cue, .c-video-captions-container, .ytp-caption-segment, .player-timedtext-text-container",
+        );
+        if (domCue && (domCue.textContent || "").trim().length > 0) {
+          if (overlay) overlay.style.display = "none";
+          return;
+        }
+
+        let activeText = "";
+        for (let i = 0; i < video.textTracks.length; i++) {
+          const track = video.textTracks[i];
+          if (track.kind !== "captions" && track.kind !== "subtitles") continue;
+          if (track.mode === "showing") {
+            track.mode = "hidden";
+          }
+          if (track.mode === "hidden" && track.activeCues && track.activeCues.length > 0) {
+            const parts = [];
+            for (let c = 0; c < track.activeCues.length; c++) {
+              const cue = track.activeCues[c];
+              if (cue && cue.text) parts.push(String(cue.text).replace(/<[^>]+>/g, " ").trim());
+            }
+            activeText = parts.filter(Boolean).join(" ").replace(/\s+/g, " ").trim();
+            if (activeText) break;
+          }
+        }
+
+        if (!activeText) {
+          if (overlay) overlay.style.display = "none";
+          return;
+        }
+
+        const parent = video.parentElement;
+        if (!parent) return;
+        if (getComputedStyle(parent).position === "static") {
+          parent.style.position = "relative";
+        }
+        if (!overlay || !overlay.isConnected) {
+          overlay = document.createElement("div");
+          overlay.className = "wordtap-native-cue";
+          parent.appendChild(overlay);
+        }
+        overlay.textContent = activeText;
+        overlay.style.display = "block";
+      };
+
+      const attachTrackListeners = () => {
+        for (let i = 0; i < video.textTracks.length; i++) {
+          const track = video.textTracks[i];
+          if (!track._wtBound) {
+            track._wtBound = true;
+            track.addEventListener("cuechange", syncCues);
+          }
+        }
+        syncCues();
+      };
+
+      attachTrackListeners();
+      video.textTracks.addEventListener("addtrack", attachTrackListeners);
+      video.textTracks.addEventListener("change", syncCues);
+      video.addEventListener("timeupdate", syncCues);
+    }
+  }
+  setInterval(initNativeTextTrackBridge, 1500);
+  initNativeTextTrackBridge();
+
   function getStreamingPlatform() {
     const h = location.hostname.toLowerCase();
     if (h.includes("youtube.com")) return "youtube";

@@ -30,7 +30,7 @@
         "*://www.amazon.com/gp/video/*",
         "*://www.disneyplus.com/*",
         "*://www.udemy.com/*",
-        "*://www.coursera.org/*",
+        "*://*.coursera.org/*",
         "*://www.ted.com/*",
         "*://*.bbc.com/*",
         "*://*.bbc.co.uk/*"
