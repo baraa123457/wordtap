@@ -1031,6 +1031,9 @@ async function pullCloudSettings() {
       patch.translateSaveMode = cloud.translateSaveMode;
       patch.saveWords = cloud.translateSaveMode === "auto";
     }
+    if (typeof cloud.subFontSize === "number" && cloud.subFontSize >= 12 && cloud.subFontSize <= 48) {
+      patch.subFontSize = cloud.subFontSize;
+    }
     if (Object.keys(patch).length > 0) {
       applyingCloudSettings = true;
       await chrome.storage.sync.set(patch).catch(() => {});

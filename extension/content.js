@@ -93,6 +93,7 @@
     saveWords: false, // keep every translated word
     translateSaveMode: "manual",
     targetLang: "ar",
+    subFontSize: 0,
   };
 
   let savedWordsSet = new Set();
@@ -1415,7 +1416,7 @@
         border-radius: 8px;
         background: rgba(8, 10, 20, 0.78);
         color: #ffffff;
-        font-size: 20px;
+        font-size: clamp(14px, 2vw, 20px);
         font-weight: 600;
         line-height: 1.4;
         text-align: center;
@@ -1483,6 +1484,11 @@
           parent.appendChild(overlay);
         }
         overlay.textContent = activeText;
+        if (typeof settings.subFontSize === "number" && settings.subFontSize >= 12) {
+          overlay.style.fontSize = `${settings.subFontSize}px`;
+        } else {
+          overlay.style.fontSize = "";
+        }
         overlay.style.display = "block";
       };
 
