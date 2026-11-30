@@ -1,5 +1,7 @@
 # WordTap
 
+**Live Website (Vercel):** https://wordtap.vercel.app
+
 Two parts that share one Supabase project:
 
 - `extension/` — Chrome extension. Click a subtitle word on YouTube or Netflix to translate it; every word is saved to the signed-in user's account.

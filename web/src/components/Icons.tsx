@@ -64,32 +64,6 @@ export function ColdFireIcon({ size = 18, className = "" }: { size?: number; cla
   );
 }
 
-export function SnowflakeIcon({ size = 18, className = "" }: { size?: number; className?: string }) {
-  return (
-    <svg
-      width={size}
-      height={size}
-      viewBox="0 0 24 24"
-      fill="none"
-      stroke="currentColor"
-      strokeWidth={2}
-      strokeLinecap="round"
-      strokeLinejoin="round"
-      className={`inline-block shrink-0 ${className}`}
-      aria-hidden="true"
-    >
-      <line x1="12" y1="2" x2="12" y2="22" />
-      <line x1="2" y1="12" x2="22" y2="12" />
-      <line x1="4.93" y1="4.93" x2="19.07" y2="19.07" />
-      <line x1="19.07" y1="4.93" x2="4.93" y2="19.07" />
-      <polyline points="10 4 12 2 14 4" />
-      <polyline points="10 20 12 22 14 20" />
-      <polyline points="4 10 2 12 4 14" />
-      <polyline points="20 10 22 12 20 14" />
-    </svg>
-  );
-}
-
 export function SunIcon({ size = 18 }: { size?: number }) {
   return (
     <svg {...base} width={size} height={size}>
@@ -130,15 +104,6 @@ export function ImageIcon({ size = 18, className = "" }: { size?: number; classN
       <rect width="18" height="18" x="3" y="3" rx="2" ry="2" />
       <circle cx="9" cy="9" r="2" />
       <path d="m21 15-3.086-3.086a2 2 0 0 0-2.828 0L6 21" />
-    </svg>
-  );
-}
-
-export function CameraIcon({ size = 18, className = "" }: { size?: number; className?: string }) {
-  return (
-    <svg {...base} width={size} height={size} className={className}>
-      <path d="M14.5 4h-5L7 7H4a2 2 0 0 0-2 2v9a2 2 0 0 0 2 2h16a2 2 0 0 0 2-2V9a2 2 0 0 0-2-2h-3l-2.5-3z" />
-      <circle cx="12" cy="13" r="3" />
     </svg>
   );
 }

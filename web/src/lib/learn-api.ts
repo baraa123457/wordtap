@@ -1,6 +1,4 @@
 import { getSupabase } from "./supabase";
-import { reviewWord } from "./api";
-import type { FsrsRating, FsrsScheduleResult } from "./fsrs";
 import type { Word } from "./schemas";
 import type { VideoDiscoveryResponse } from "./video/types";
 
@@ -181,49 +179,6 @@ export async function saveUserSentence(params: {
   } catch {
     // Graceful fallback if migration 010 hasn't been applied yet
   }
-}
-
-export async function persistLearningReview(params: {
-  wordId: string;
-  exerciseType: ExerciseType;
-  answer: string;
-  result: boolean;
-  rating: FsrsRating;
-  completedStages: number[];
-  schedule: FsrsScheduleResult;
-  definition?: string;
-  pronunciation?: string;
-  partOfSpeech?: string;
-}): Promise<void> {
-  if (params.wordId.startsWith("sample-")) return;
-
-  const supabase = getSupabase();
-  const { error } = await supabase.rpc("record_learning_review", {
-    p_word_id: params.wordId,
-    p_exercise_type: params.exerciseType,
-    p_answer: params.answer,
-    p_result: params.result,
-    p_rating: params.rating,
-    p_learning_status: params.schedule.learningStatus,
-    p_current_stage: 4,
-    p_completed_stages: params.completedStages,
-    p_fsrs_stability: params.schedule.stability,
-    p_fsrs_difficulty: params.schedule.difficulty,
-    p_fsrs_reps: params.schedule.reps,
-    p_fsrs_lapses: params.schedule.lapses,
-    p_interval_days: params.schedule.intervalDays,
-    p_next_review: params.schedule.nextReviewIso,
-    p_box: params.schedule.box,
-    p_definition: params.definition || null,
-    p_pronunciation: params.pronunciation || null,
-    p_part_of_speech: params.partOfSpeech || null,
-  });
-
-  if (!error) return;
-
-  // Backward-compatible fallback to existing review_word RPC if migration 010 isn't applied yet
-  const legacyGrade = (params.rating - 1) as 0 | 1 | 2 | 3;
-  await reviewWord(params.wordId, params.rating > 1, legacyGrade);
 }
 
 export async function fetchSentenceExamples(

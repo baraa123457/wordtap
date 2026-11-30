@@ -189,57 +189,6 @@ export async function getUserSubscription(): Promise<UserSubscription> {
 }
 
 /**
- * Checks usage quota and increments daily counters.
- * Returns whether the action is allowed and remaining allowance.
- */
-export async function checkAndRecordUsage(
-  action: "capture" | "review",
-): Promise<{ allowed: boolean; used: number; limit: number; tier: SubscriptionTier }> {
-  try {
-    const supabase = getSupabase();
-    const {
-      data: { user },
-    } = await supabase.auth.getUser();
-
-    if (user) {
-      const { data, error } = await supabase.rpc("check_and_record_usage", {
-        p_user_id: user.id,
-        p_action: action,
-      });
-
-      if (!error && data) {
-        return data as { allowed: boolean; used: number; limit: number; tier: SubscriptionTier };
-      }
-    }
-  } catch {
-    // fallback to local handling
-  }
-
-  // Local fallback for guest or unmigrated users
-  const sub = getLocalSubscription();
-  if (sub.isPro) {
-    return { allowed: true, used: 1, limit: -1, tier: sub.tier };
-  }
-
-  const limit = action === "capture" ? FREE_LIMITS.dailyCaptures : FREE_LIMITS.dailyReviews;
-  const current = action === "capture" ? sub.dailyCapturesCount : sub.dailyReviewsCount;
-
-  if (current >= limit) {
-    return { allowed: false, used: current, limit, tier: "free" };
-  }
-
-  const nextCount = current + 1;
-  if (action === "capture") sub.dailyCapturesCount = nextCount;
-  else sub.dailyReviewsCount = nextCount;
-
-  if (typeof window !== "undefined") {
-    localStorage.setItem(LOCAL_SUB_KEY, JSON.stringify(sub));
-  }
-
-  return { allowed: true, used: nextCount, limit, tier: "free" };
-}
-
-/**
  * Activates or simulates upgrading to WordTap Pro.
  */
 export async function activateSubscription(params: {

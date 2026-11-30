@@ -1,6 +1,7 @@
 import { NextResponse } from "next/server";
 import { getCorsHeaders, guardApiRequestShared, handleCorsPreflight } from "@/lib/api-guard";
 import { getVerbConjugation } from "@/lib/verbs";
+import { levenshtein } from "@/lib/text";
 
 export async function OPTIONS(req: Request) {
   return handleCorsPreflight(req);
@@ -65,29 +66,6 @@ export async function POST(req: Request) {
       { status: 400, headers: corsHeaders },
     );
   }
-}
-
-function levenshtein(a: string, b: string): number {
-  const an = a.length;
-  const bn = b.length;
-  if (an === 0) return bn;
-  if (bn === 0) return an;
-  const matrix: number[][] = Array.from({ length: bn + 1 }, () => Array<number>(an + 1).fill(0));
-  for (let i = 0; i <= an; ++i) matrix[0]![i] = i;
-  for (let i = 1; i <= bn; ++i) matrix[i]![0] = i;
-  for (let i = 1; i <= bn; ++i) {
-    for (let j = 1; j <= an; ++j) {
-      if (b.charAt(i - 1) === a.charAt(j - 1)) {
-        matrix[i]![j] = matrix[i - 1]![j - 1]!;
-      } else {
-        matrix[i]![j] = Math.min(
-          matrix[i - 1]![j - 1]! + 1,
-          Math.min(matrix[i]![j - 1]! + 1, matrix[i - 1]![j]! + 1),
-        );
-      }
-    }
-  }
-  return matrix[bn]![an]!;
 }
 
 function isInflectionOrPlural(input: string, candidate: string): boolean {

@@ -97,11 +97,6 @@ export function pickConsistentVoice(
   })[0];
 }
 
-export function getAvailableVoices(): SpeechSynthesisVoice[] {
-  if (typeof window === "undefined" || !("speechSynthesis" in window)) return [];
-  return window.speechSynthesis.getVoices();
-}
-
 let activeAudio: HTMLAudioElement | null = null;
 
 /** Plays high-quality remote audio via Google Translate TTS */

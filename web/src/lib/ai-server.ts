@@ -8,12 +8,6 @@ export type AiJsonResult<T> = {
   provider: "gemini" | "openai";
 };
 
-export function getConfiguredAiProvider(): "gemini" | "openai" | null {
-  if (process.env.GEMINI_API_KEY?.trim()) return "gemini";
-  if (process.env.OPENAI_API_KEY?.trim()) return "openai";
-  return null;
-}
-
 function extractJsonObject(raw: string): unknown {
   const trimmed = raw.trim();
   // Strip markdown code fences if present

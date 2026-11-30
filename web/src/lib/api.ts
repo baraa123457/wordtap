@@ -494,14 +494,6 @@ export async function updateWordDetails(
   if (error) throw new Error(error.message);
 }
 
-export async function updateWordTranslation(
-  id: string,
-  newTranslation: string,
-  word?: Word,
-): Promise<void> {
-  return updateWordDetails(id, { translation: newTranslation }, word);
-}
-
 export async function addCustomWord(
   text: string,
   translation: string,
