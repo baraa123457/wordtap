@@ -703,8 +703,10 @@
   }
 
   // Active Precision Audio-Video Lip-Sync Engine with Auto-Recovery
+  let consecutiveLargeDrift = 0;
   function syncAudioWithVideo() {
-    if (!isAudioTranscoded || !compatibleAudio || !compatibleAudio.src || isScrubbing || liveAudioResyncing) {
+    if (!isAudioTranscoded || !compatibleAudio || !compatibleAudio.src || isScrubbing || liveAudioResyncing || video.seeking) {
+      consecutiveLargeDrift = 0;
       return;
     }
 
@@ -716,6 +718,7 @@
     }
 
     if (compatibleAudio.paused || video.paused) {
+      consecutiveLargeDrift = 0;
       return;
     }
 
@@ -724,17 +727,26 @@
     const currentVideoTime = video.currentTime;
     const drift = currentVideoTime - currentAudioTime; // Positive: video ahead. Negative: audio ahead.
 
-    if (Math.abs(drift) > 0.45) {
-      // Large drift: snap video directly to audio timestamp (instant zero-stutter alignment)
-      video.currentTime = Math.max(0, currentAudioTime);
-      compatibleAudio.playbackRate = video.playbackRate;
+    if (Math.abs(drift) > 1.2) {
+      consecutiveLargeDrift++;
+      if (consecutiveLargeDrift >= 3) {
+        consecutiveLargeDrift = 0;
+        video.currentTime = Math.max(0, currentAudioTime);
+        compatibleAudio.playbackRate = video.playbackRate;
+      }
+    } else if (Math.abs(drift) > 0.4) {
+      consecutiveLargeDrift = 0;
+      compatibleAudio.playbackRate = drift > 0 ? video.playbackRate * 1.1 : video.playbackRate * 0.9;
     } else if (drift > 0.035) {
-      // Audio is lagging slightly (35ms - 450ms): nudge audio rate +4% to smoothly close gap
+      consecutiveLargeDrift = 0;
+      // Audio is lagging slightly (35ms - 400ms): nudge audio rate +4% to smoothly close gap
       compatibleAudio.playbackRate = video.playbackRate * 1.04;
     } else if (drift < -0.035) {
-      // Audio is ahead slightly (35ms - 450ms): nudge audio rate -4% to allow video to catch up
+      consecutiveLargeDrift = 0;
+      // Audio is ahead slightly (35ms - 400ms): nudge audio rate -4% to allow video to catch up
       compatibleAudio.playbackRate = video.playbackRate * 0.96;
     } else {
+      consecutiveLargeDrift = 0;
       // Sample-accurate lip-sync lock (within 35ms)
       compatibleAudio.playbackRate = video.playbackRate;
     }
@@ -3125,7 +3137,7 @@
     liveStreamDebounceTimer = setTimeout(() => {
       liveStreamDebounceTimer = null;
       startLiveAudioStream(audioStreamStartTime, activeAudioTrackIndex);
-    }, 80);
+    }, 220);
   }
 
   async function startLiveAudioStream(seekTime = 0, trackIndex = null) {
@@ -3186,10 +3198,10 @@
             clearTimeout(liveResyncSafetyTimer);
             liveResyncSafetyTimer = null;
           }
-          if (isAudioTranscoded) {
+          if (isAudioTranscoded && !video.seeking) {
             const elapsed = compatibleAudio.currentTime || 0;
             const expectedVideoTime = Math.max(0, audioStreamStartTime + elapsed + (audioDelayMs / 1000));
-            if (Math.abs(video.currentTime - expectedVideoTime) > 0.35) {
+            if (Math.abs(video.currentTime - expectedVideoTime) > 0.8) {
               video.currentTime = expectedVideoTime;
             }
             if (video.paused) {
@@ -4863,6 +4875,10 @@
     });
 
     // Keyboard Shortcuts
+    let pendingArrowSeekTarget = null;
+    let pendingArrowSeekResetTimer = null;
+    let pendingArrowSeekApplyTimer = null;
+    let lastArrowSeekApplyTime = 0;
     window.addEventListener('keydown', (e) => {
       if (e.target.tagName === 'INPUT' || e.target.tagName === 'TEXTAREA' || e.target.tagName === 'SELECT') {
         if (e.code === 'Escape') {
@@ -4978,16 +4994,35 @@
         cycleAspectRatio();
       } else if (e.key === '?' || (e.shiftKey && e.code === 'Slash')) {
         helpModal.classList.toggle('open');
-      } else if (e.code === 'ArrowLeft') {
-        const target = Math.max(0, video.currentTime - 5);
-        if (isAudioTranscoded && currentFilePath) scheduleLiveAudioResync(target);
-        video.currentTime = target;
-        showToast('-00:05');
-      } else if (e.code === 'ArrowRight') {
-        const target = Math.min(video.duration || 0, video.currentTime + 5);
-        if (isAudioTranscoded && currentFilePath) scheduleLiveAudioResync(target);
-        video.currentTime = target;
-        showToast('+00:05');
+      } else if (e.code === 'ArrowLeft' || e.code === 'ArrowRight') {
+        e.preventDefault();
+        const delta = e.code === 'ArrowRight' ? 5 : -5;
+        const dur = video.duration || 0;
+        const base = pendingArrowSeekTarget !== null ? pendingArrowSeekTarget : (video.currentTime || 0);
+        const target = Math.max(0, dur > 0 ? Math.min(dur, base + delta) : base + delta);
+        pendingArrowSeekTarget = target;
+        if (pendingArrowSeekResetTimer) clearTimeout(pendingArrowSeekResetTimer);
+        pendingArrowSeekResetTimer = setTimeout(() => {
+          pendingArrowSeekTarget = null;
+          pendingArrowSeekResetTimer = null;
+        }, 350);
+
+        const now = Date.now();
+        if (!e.repeat || now - lastArrowSeekApplyTime >= 110) {
+          lastArrowSeekApplyTime = now;
+          if (isAudioTranscoded && currentFilePath) scheduleLiveAudioResync(target);
+          video.currentTime = target;
+        } else {
+          if (pendingArrowSeekApplyTimer) clearTimeout(pendingArrowSeekApplyTimer);
+          pendingArrowSeekApplyTimer = setTimeout(() => {
+            pendingArrowSeekApplyTimer = null;
+            if (pendingArrowSeekTarget !== null) {
+              if (isAudioTranscoded && currentFilePath) scheduleLiveAudioResync(pendingArrowSeekTarget);
+              video.currentTime = pendingArrowSeekTarget;
+            }
+          }, 110);
+        }
+        showToast(delta > 0 ? '+00:05' : '-00:05');
       } else if (e.code === 'ArrowUp') {
         adjustVolume(0.05);
       } else if (e.code === 'ArrowDown') {
