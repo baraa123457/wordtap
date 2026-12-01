@@ -3804,6 +3804,16 @@ body.light-theme .auth-divider span {
   transform: translateX(-50%) translateY(0);
 }
 
+/* In fullscreen, #top-vlc-menu (40px, z-index 50) overlays the top of #video-wrapper,
+   so push the 2x pill below it unless controls are auto-hidden. */
+#app-container.is-fullscreen #hold-speed-badge {
+  top: 56px;
+}
+
+#app-container.is-fullscreen.controls-hidden #hold-speed-badge {
+  top: 20px;
+}
+
 /* ==========================================================================
    VLC-Style Right-Click Context Menu
    ========================================================================== */
