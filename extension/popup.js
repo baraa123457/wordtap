@@ -5,17 +5,12 @@ const $ = (id) => document.getElementById(id);
 
 function safeSendMessage(msg, callback) {
   try {
+    if (!chrome?.runtime?.id) { if (callback) callback(null); return; }
     chrome.runtime.sendMessage(msg, (res) => {
-      const err = chrome.runtime && chrome.runtime.lastError;
-      if (err) {
-        if (callback) callback(null);
-        return;
-      }
+      if (chrome.runtime.lastError) { if (callback) callback(null); return; }
       if (callback) callback(res);
     });
-  } catch (_) {
-    if (callback) callback(null);
-  }
+  } catch (_) { if (callback) callback(null); }
 }
 
 const send = (msg) =>
@@ -107,7 +102,7 @@ function applyTheme(theme) {
     });
   }
 
-  chrome.storage.local.set({ theme: currentTheme });
+  chrome.storage.local.set({ theme: currentTheme }, () => { if (chrome.runtime.lastError) console.warn('Save error:', chrome.runtime.lastError.message); });
 }
 
 function toggleTheme() {
@@ -155,7 +150,7 @@ const SAVE_MODE_HELPERS = {
 
 function updateSaveModeUI(mode) {
   const normalized = mode === "auto" || mode === "subtitles_only" ? mode : "manual";
-  const segmentBtns = document.querySelectorAll(".segment-btn");
+  const segmentBtns = document.querySelectorAll("[data-mode]");
   segmentBtns.forEach((btn) => {
     const isActive = btn.dataset.mode === normalized;
     btn.classList.toggle("active", isActive);
@@ -289,7 +284,8 @@ function showPanel(name) {
 }
 
 async function renderAccount(s) {
-  const webUrl = await getWebsiteUrl().catch(() => CONFIG.WEBSITE_URL);
+  let webUrl;
+  try { webUrl = await getWebsiteUrl(); } catch (_) { webUrl = CONFIG?.WEBSITE_URL || ''; }
   if ($("signUpLink")) $("signUpLink").href = webUrl + "/signup";
   if ($("openSite")) $("openSite").href = webUrl + "/practice";
   if ($("viewAllWordsLink")) $("viewAllWordsLink").href = webUrl + "/words";
@@ -657,7 +653,7 @@ function render() {
       const targetSrc = w.src;
       const targetLang = w.lang;
       delete words[key];
-      chrome.storage.local.set({ words }, render);
+      chrome.storage.local.set({ words }, () => { if (chrome.runtime.lastError) console.warn('Save error:', chrome.runtime.lastError.message); });
       safeSendMessage({
         type: "word:delete",
         text: targetText,
@@ -718,9 +714,9 @@ if (cancelClearBtn && clearConfirmBox) {
 if (confirmClearBtn && clearConfirmBox) {
   confirmClearBtn.addEventListener("click", () => {
     chrome.storage.local.set({ words: {} }, () => {
+      if (chrome.runtime.lastError) console.warn('Save error:', chrome.runtime.lastError.message);
       words = {};
       clearConfirmBox.hidden = true;
-      render();
     });
   });
 }
@@ -912,12 +908,7 @@ if (lookupInput) {
   if (lookupBtn) lookupBtn.addEventListener("click", triggerLookup);
 }
 
-const urlParams = new URLSearchParams(window.location.search);
-const initialQuery = urlParams.get("word") || urlParams.get("q");
-if (initialQuery) {
-  handleQuickTranslate(initialQuery);
-} else {
-  // ---------- PDF Tab Detection & "Read with WordTap" Banner ----------
+// ---------- PDF Tab Detection & "Read with WordTap" Banner ----------
 function checkPdfTab(tab) {
   const pdfBanner = $("pdfBanner");
   if (!pdfBanner) return;
@@ -980,6 +971,11 @@ function checkPdfTab(tab) {
   }
 }
 
+const urlParams = new URLSearchParams(window.location.search);
+const initialQuery = urlParams.get("word") || urlParams.get("q");
+if (initialQuery) {
+  handleQuickTranslate(initialQuery);
+} else {
 chrome.tabs?.query({ active: true, currentWindow: true }, async (tabs) => {
   const tab = tabs && tabs[0];
   if (tab) checkPdfTab(tab);

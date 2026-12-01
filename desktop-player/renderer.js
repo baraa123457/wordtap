@@ -1485,6 +1485,7 @@
   let multiSelectCue = null;
   let isMultiDragging = false;
   let multiAnchorIdx = -1;
+  let shiftAnchorIdx = -1; // for Shift+click range selection
   let suppressNextMultiClick = false;
 
   function applyMultiSelectHighlight() {
@@ -1502,6 +1503,7 @@
       multiSelectCue = null;
       isMultiDragging = false;
       multiAnchorIdx = -1;
+      shiftAnchorIdx = -1;
       applyMultiSelectHighlight();
       return;
     }
@@ -1515,6 +1517,9 @@
     multiSelectCue = null;
     isMultiDragging = false;
     multiAnchorIdx = -1;
+    shiftAnchorIdx = -1;
+    // Clear shift-anchor highlight
+    subtitleContainer.querySelectorAll('.shift-anchor').forEach(el => el.classList.remove('shift-anchor'));
     applyMultiSelectHighlight();
 
     if (chosenEls.length === 0) return;
@@ -1608,6 +1613,36 @@
         e.stopPropagation();
         if (suppressNextMultiClick) {
           suppressNextMultiClick = false;
+          return;
+        }
+        // Shift+click: range selection between anchor and current word
+        if (e.shiftKey) {
+          e.preventDefault();
+          if (multiSelectCue !== cue) {
+            multiSelectIndices = [];
+            multiSelectCue = cue;
+            shiftAnchorIdx = -1;
+            // Clear any old shift-anchor highlight
+            if (subtitleContainer) {
+              subtitleContainer.querySelectorAll('.shift-anchor').forEach(el2 => el2.classList.remove('shift-anchor'));
+            }
+          }
+          if (shiftAnchorIdx < 0) {
+            // First Shift+click: set anchor
+            shiftAnchorIdx = idx;
+            multiSelectIndices = [idx];
+            el.classList.add('shift-anchor');
+          } else {
+            // Second Shift+click: fill range from anchor to here
+            const start = Math.min(shiftAnchorIdx, idx);
+            const end = Math.max(shiftAnchorIdx, idx);
+            multiSelectIndices = [];
+            for (let i = start; i <= end; i++) multiSelectIndices.push(i);
+            applyMultiSelectHighlight();
+            commitMultiWordSelection();
+            shiftAnchorIdx = -1;
+          }
+          applyMultiSelectHighlight();
           return;
         }
         if (e.ctrlKey || e.metaKey) {
@@ -1882,7 +1917,7 @@
         window.speechSynthesis.cancel();
         const utterance = new SpeechSynthesisUtterance(text);
         utterance.lang = 'en-US';
-        utterance.rate = 0.9;
+        utterance.rate = 2.0;
         window.speechSynthesis.speak(utterance);
       } else {
         const audio = new Audio(`https://translate.googleapis.com/translate_tts?ie=UTF-8&client=tw-ob&tl=en&q=${encodeURIComponent(text)}`);
@@ -4873,7 +4908,11 @@
 
       if (e.code === 'Space') {
         e.preventDefault();
-        togglePlay();
+        if (wordPopover.classList.contains('visible') && activeWordData) {
+          speakWord(activeWordData.rawWord);
+        } else {
+          togglePlay();
+        }
       } else if (e.code === 'Escape') {
         closeAllMenus();
         if (subtitleStyleModal && subtitleStyleModal.classList.contains('open')) {

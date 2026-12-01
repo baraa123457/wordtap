@@ -30,10 +30,11 @@ function persistCacheEntry(key, value) {
       persistCacheTimer = null;
       try {
         const { tr_cache = {} } = await chrome.storage.local.get({ tr_cache: {} });
-        for (const [k, v] of pendingCacheBatch.entries()) {
+        const batchSnapshot = new Map(pendingCacheBatch);
+        pendingCacheBatch.clear();
+        for (const [k, v] of batchSnapshot.entries()) {
           tr_cache[k] = v;
         }
-        pendingCacheBatch.clear();
 
         // Keep local cache bounded to 1,000 items
         const keys = Object.keys(tr_cache);
@@ -134,7 +135,7 @@ async function findSuggestCorrection(text) {
     }
 
     return bestCandidate;
-  } catch {
+  } catch (_) {
     return null;
   }
 }
@@ -583,7 +584,7 @@ async function request(path, { body, token, method } = {}) {
   let data = null;
   try {
     data = text ? JSON.parse(text) : null;
-  } catch {
+  } catch (_) {
     data = null;
   }
   if (!res.ok) {
@@ -650,7 +651,7 @@ async function finalizeSignIn(data) {
     await flush();
     await pullCloudWords();
     await pullCloudSettings();
-  } catch {
+  } catch (_) {
     // Offline right after signing in: the queue is kept and retried later.
   }
   return { ok: true, ...(await status()) };
@@ -702,7 +703,7 @@ async function signInWithGoogle() {
   const accessToken = hashParams.get("access_token");
   const refreshToken = hashParams.get("refresh_token");
   const expiresIn = Number(hashParams.get("expires_in") || "3600");
-  const expiresAt = Number(hashParams.get("expires_at") || "0") || undefined;
+  const expiresAt = hashParams.has('expires_at') ? Number(hashParams.get('expires_at')) : undefined;
 
   if (!accessToken || !refreshToken) {
     throw new Error("Could not complete Google sign-in. Make sure the extension redirect URL is allowed in Supabase.");
@@ -896,7 +897,7 @@ async function postUserWordClip(wordText, clip, token) {
         sentence: clip.sentence,
       }),
     });
-  } catch {
+  } catch (_) {
     // Best-effort community clip cache
   }
 }
@@ -926,7 +927,7 @@ async function saveWord(entry) {
     await flush();
     // A run that started before this tap won't include it; run once more if needed.
     if ((await pendingTotal()) > 0) await flush();
-  } catch {
+  } catch (_) {
     return { ok: true, cloud: "queued" };
   }
   return { ok: true, cloud: (await pendingTotal()) === 0 ? "synced" : "queued" };
@@ -1234,15 +1235,17 @@ chrome.tabs.onUpdated.addListener((tabId, changeInfo, tab) => {
 
     if (/\.pdf($|[?#])/i.test(url)) {
       if (url.startsWith("file://")) {
-        if (chrome.extension && chrome.extension.isAllowedFileSchemeAccess) {
-          chrome.extension.isAllowedFileSchemeAccess((isAllowed) => {
-            if (isAllowed) {
-              const viewerUrl =
-                chrome.runtime.getURL("pdf_viewer/viewer.html") + "?file=" + encodeURIComponent(url);
-              chrome.tabs.update(tabId, { url: viewerUrl });
-            }
-          });
-        }
+        try {
+          if (chrome.extension && typeof chrome.extension.isAllowedFileSchemeAccess === 'function') {
+            chrome.extension.isAllowedFileSchemeAccess((isAllowed) => {
+              if (isAllowed) {
+                const viewerUrl =
+                  chrome.runtime.getURL("pdf_viewer/viewer.html") + "?file=" + encodeURIComponent(url);
+                chrome.tabs.update(tabId, { url: viewerUrl });
+              }
+            });
+          }
+        } catch (_) {}
       } else if (url.startsWith("http://") || url.startsWith("https://")) {
         const viewerUrl =
           chrome.runtime.getURL("pdf_viewer/viewer.html") + "?file=" + encodeURIComponent(url);
@@ -1257,7 +1260,7 @@ async function addHistory(entry) {
     const { history = [] } = await chrome.storage.local.get({ history: [] });
     const cleanText = (entry.text || "").trim();
     const filtered = history.filter(
-      (h) => !(h.text && h.text.toLowerCase() === cleanText.toLowerCase() && h.lang === entry.lang)
+      (h) => !(h.text && h.text.toLowerCase() === cleanText.toLowerCase() && h.lang === entry.lang && (Date.now() - new Date(h.timestamp).getTime()) < 60000)
     );
     const newItem = {
       id: "ext-" + Date.now() + "-" + Math.random().toString(36).slice(2, 6),
@@ -1332,7 +1335,7 @@ async function getAccountStats() {
       dailyGoal: Number(st.daily_goal || 20),
       todayXp: Number(st.today_xp || 0),
     };
-  } catch {
+  } catch (_) {
     return { ok: false };
   }
 }
@@ -1374,7 +1377,7 @@ async function deleteCloudWord(text, srcLang = "auto", targetLang = "ar") {
           method: "DELETE",
           token,
         }).catch(() => {});
-        await request("/rest/v1/words?text=ilike." + encodeURIComponent(clean + "::*"), {
+        await request("/rest/v1/words?text=ilike." + encodeURIComponent(clean + "::%"), {
           method: "DELETE",
           token,
         }).catch(() => {});
@@ -1474,7 +1477,10 @@ async function recognizeTextFromImage(imageBase64, srcLang = "en") {
 }
 
 async function processOcrAndTranslate(imageBase64, target = "ar", srcLang = "auto") {
-  const extractedText = await recognizeTextFromImage(imageBase64, srcLang);
+  const extractedText = await Promise.race([
+    recognizeTextFromImage(imageBase64, srcLang),
+    new Promise((_, reject) => setTimeout(() => reject(new Error('OCR timeout')), 15000))
+  ]);
   if (!extractedText) {
     throw new Error("No readable text detected in the selected area.");
   }
@@ -1739,6 +1745,7 @@ chrome.runtime.onMessage.addListener((msg, sender, sendResponse) => {
       return reply(Promise.resolve({ ok: true }));
     }
     default:
-      return reply(Promise.resolve({ ok: false, error: "unknown_message_type" }));
+      sendResponse({ ok: false, error: 'unknown_message_type' });
+      return false;
   }
 });

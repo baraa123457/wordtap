@@ -49,7 +49,8 @@
         safeSendMessage({ type: "history:get" }, (res) => {
           if (!res || !Array.isArray(res.history) || res.history.length === 0) return;
           const existingRaw = localStorage.getItem("wordtap_history");
-          const existing = existingRaw ? JSON.parse(existingRaw) : [];
+          let existing;
+          try { existing = existingRaw ? JSON.parse(existingRaw) : []; } catch (_) { existing = null; }
           if (!Array.isArray(existing)) return;
           const seen = new Set(
             existing.map((h) => `${(h.text || "").toLowerCase()}|${h.target_lang || ""}`),
@@ -1109,6 +1110,23 @@
 
   const cardTop = shadow.querySelector(".card-top");
   if (cardTop) {
+    function onDragMouseMove(e) {
+      if (!isDragging) return;
+      const dx = e.clientX - dragStartX;
+      const dy = e.clientY - dragStartY;
+      card.style.left = Math.round(cardInitialLeft + dx) + "px";
+      card.style.top  = Math.round(cardInitialTop + dy)  + "px";
+    }
+
+    function onDragMouseUp() {
+      if (isDragging) {
+        isDragging = false;
+        cardTop.style.cursor = "grab";
+      }
+      window.removeEventListener("mousemove", onDragMouseMove);
+      window.removeEventListener("mouseup", onDragMouseUp);
+    }
+
     cardTop.addEventListener("mousedown", (e) => {
       if (e.target.closest("button") || e.target.closest("input") || e.target.closest(".orig")) return;
       isDragging = true;
@@ -1117,22 +1135,9 @@
       dragStartY = e.clientY;
       cardInitialLeft = parseInt(card.style.left, 10) || 0;
       cardInitialTop = parseInt(card.style.top, 10) || 0;
+      window.addEventListener("mousemove", onDragMouseMove);
+      window.addEventListener("mouseup", onDragMouseUp);
       e.preventDefault();
-    });
-
-    window.addEventListener("mousemove", (e) => {
-      if (!isDragging) return;
-      const dx = e.clientX - dragStartX;
-      const dy = e.clientY - dragStartY;
-      card.style.left = Math.round(cardInitialLeft + dx) + "px";
-      card.style.top  = Math.round(cardInitialTop + dy)  + "px";
-    });
-
-    window.addEventListener("mouseup", () => {
-      if (isDragging) {
-        isDragging = false;
-        cardTop.style.cursor = "grab";
-      }
     });
   }
 
@@ -1282,9 +1287,9 @@
     positionCard(rect);
   }
 
-  function doSave(entry, token) {
+  function doSave(entry) {
     if (!isContextValid()) return;
-    const currentToken = token ?? tipToken;
+    const currentToken = tipToken;
     safeSendMessage({ type: "save", entry }, (saved) => {
       if (!isContextValid() || currentToken !== tipToken) return;
       if (!saved || !saved.ok || saved.cloud === "signed-out") {
@@ -1307,8 +1312,8 @@
     if (pageLang === "de" || pageLang === "en") return pageLang;
 
     const sample = (context || text || "");
-    const deMatch = (sample.match(new RegExp(GERMAN_PATTERN, "gi")) || []).length;
-    const enMatch = (sample.match(new RegExp(ENGLISH_PATTERN, "gi")) || []).length;
+    const deMatch = (sample.match(GERMAN_PATTERN) || []).length;
+    const enMatch = (sample.match(ENGLISH_PATTERN) || []).length;
     if (deMatch > enMatch && deMatch >= 1) return "de";
     if (enMatch > deMatch && enMatch >= 1) return "en";
     return pageLang || "auto";
@@ -1686,7 +1691,10 @@
   });
 
   if (isPdfDocument()) {
-    setInterval(requestPdfSelection, 500);
+    const pdfIntervalId = setInterval(() => {
+      if (!isPdfDocument()) { clearInterval(pdfIntervalId); return; }
+      requestPdfSelection();
+    }, 500);
     window.addEventListener("focus", requestPdfSelection, { passive: true });
     window.addEventListener(
       "keyup",
@@ -1721,6 +1729,7 @@
   });
 
   document.addEventListener("mousedown", (e) => {
+    if (typeof activeOcrOverlay !== "undefined" && activeOcrOverlay) return;
     if (!e.composedPath().includes(host)) {
       hideAll();
     }
@@ -1802,6 +1811,7 @@
                 type: "ocr:process",
                 image: croppedDataUrl,
                 target: settings.targetLang,
+                srcLang: lastSrcLang,
               },
               (ocrRes) => {
                 if (!isContextValid()) return;

@@ -333,6 +333,7 @@
 
   let hideTimer = null;
   let tipToken = 0; // lets late replies know the tooltip has moved on
+  let tipHoverWired = false;
   const AUTO_CLOSE_DELAY_MS = 850; // 0.85s as requested by user
 
   function findActiveVideo() {
@@ -348,9 +349,7 @@
 
   function isVideoPaused() {
     const v = findActiveVideo();
-    if (v) return v.paused;
-    if (typeof wasPlaying !== "undefined" && !wasPlaying) return true;
-    return false;
+    return v ? v.paused : false;
   }
 
   function hideTip() {
@@ -640,8 +639,9 @@
         trEl.textContent = "…";
         setNote("Translating…", false);
         const target = settings.targetLang;
+        const capturedToken = tipToken;
         safeSendMessage({ type: "translate", text: correction, target, srcLang: currentSrcLang }, (res) => {
-          if (!isContextValid()) return;
+          if (!isContextValid() || capturedToken !== tipToken) return;
           if (!res || !res.ok) {
             trEl.textContent = "Translation failed";
             return;
@@ -721,8 +721,8 @@
     tip.style.left = left + "px";
     tip.style.top = top + "px";
 
-    if (!tip.dataset.hoverWired) {
-      tip.dataset.hoverWired = "1";
+    if (!tipHoverWired) {
+      tipHoverWired = true;
       tip.addEventListener("mouseenter", () => {
         tip.dataset.hovered = "1";
         clearTimeout(hideTimer);
@@ -904,7 +904,9 @@
         el.closest('[class*="subtitles-line"]')
       )) ||
       cont;
-    return (seg.innerText || seg.textContent || "").replace(/\s+/g, " ").trim();
+    let text = "";
+    try { text = seg.innerText; } catch (_) { text = ""; }
+    return (text || seg.textContent || "").replace(/\s+/g, " ").trim();
   }
 
   // ---------- Keep the video playing ----------
@@ -1271,7 +1273,6 @@
       const alreadySaved = isWordSaved(entry.text);
 
       if (!willSave) {
-        saveBtn.style.display = "inline-flex";
         if (alreadySaved) {
           saveBtn.classList.add("saved");
           saveBtn.textContent = "✓ In your words";
@@ -1283,6 +1284,7 @@
         }
         safeSendMessage({ type: "word:is-saved", text: entry.text }, (check) => {
           if (!isContextValid() || token !== tipToken) return;
+          saveBtn.style.display = "inline-flex";
           if (check && check.saved) {
             savedWordsSet.add(normWord(entry.text));
             saveBtn.classList.add("saved");
@@ -1430,6 +1432,7 @@
   // Bridge native HTML5 <video>.textTracks (used by Coursera & HTML5 players when no DOM cues exist)
   const bridgedVideos = new WeakSet();
   function initNativeTextTrackBridge() {
+    if (!document.querySelector('video')) return;
     const videos = document.querySelectorAll("video");
     for (const video of videos) {
       if (bridgedVideos.has(video) || !video.textTracks) continue;
@@ -1766,10 +1769,12 @@
     }
     if (!container) return;
 
+    if (!ytCaptionObserver) {
     ytCaptionObserver = new MutationObserver(() => {
       updateYouTubeCaptionTiming(container);
     });
     ytCaptionObserver.observe(container, { childList: true, subtree: true, characterData: true });
+    }
     updateYouTubeCaptionTiming(container);
   }
 

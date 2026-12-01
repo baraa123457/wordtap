@@ -19,7 +19,7 @@
 
   function restoreOptions() {
     chrome.storage.sync.get(DEFAULTS, (items) => {
-      langSelect.value = items.targetLang || "ar";
+      if (langSelect) langSelect.value = items.targetLang || "ar";
       if (providerSelect) providerSelect.value = items.translationProvider || "google";
       if (websiteUrlInput) websiteUrlInput.value = items.websiteUrl || DEFAULTS.websiteUrl;
       const mode = items.selectionMode || "immediate";
@@ -36,7 +36,7 @@
     if (e) e.preventDefault();
     const selectedMode = document.querySelector('input[name="selectionMode"]:checked')?.value || "immediate";
     const selectedSaveMode = document.querySelector('input[name="translateSaveMode"]:checked')?.value || "manual";
-    const selectedLang = langSelect.value;
+    const selectedLang = langSelect ? langSelect.value : DEFAULTS.targetLang;
     const selectedProvider = providerSelect ? providerSelect.value : "google";
     const rawUrl = websiteUrlInput ? websiteUrlInput.value.trim().replace(/\/+$/, "") : DEFAULTS.websiteUrl;
     const websiteUrl = rawUrl && /^https?:\/\//i.test(rawUrl) ? rawUrl : DEFAULTS.websiteUrl;
@@ -52,16 +52,18 @@
         websiteUrl,
       },
       () => {
-        statusMsg.style.display = "inline";
-        setTimeout(() => {
-          statusMsg.style.display = "none";
-        }, 2000);
+        if (statusMsg) {
+          statusMsg.style.display = "inline";
+          setTimeout(() => {
+            statusMsg.style.display = "none";
+          }, 2000);
+        }
       }
     );
   }
 
   function resetOptions() {
-    langSelect.value = DEFAULTS.targetLang;
+    if (langSelect) langSelect.value = DEFAULTS.targetLang;
     if (websiteUrlInput) websiteUrlInput.value = DEFAULTS.websiteUrl;
     const defaultRadio = document.querySelector(`input[name="selectionMode"][value="${DEFAULTS.selectionMode}"]`);
     if (defaultRadio) defaultRadio.checked = true;
@@ -70,7 +72,9 @@
     saveOptions();
   }
 
-  document.addEventListener("DOMContentLoaded", restoreOptions);
-  form.addEventListener("submit", saveOptions);
-  resetBtn.addEventListener("click", resetOptions);
+  document.addEventListener("DOMContentLoaded", () => {
+    restoreOptions();
+    if (form) form.addEventListener("submit", saveOptions);
+    if (resetBtn) resetBtn.addEventListener("click", resetOptions);
+  });
 })();
