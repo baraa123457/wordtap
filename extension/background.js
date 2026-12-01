@@ -288,7 +288,7 @@ async function translate(text, target, srcLang = "auto", context = "", requested
   // If all free client parameters failed or got blocked, fall back to WordTap Backend Gateway
   if (!data) {
     try {
-      const webUrl = getWebsiteUrl();
+      const webUrl = await getWebsiteUrl();
       const s = await chrome.storage.sync.get({ customApiKey: "" }).catch(() => ({}));
       const fallbackRes = await fetch(`${webUrl}/api/translate`, {
         method: "POST",
@@ -771,6 +771,8 @@ async function pushEntry(w, times) {
     targetLang = "ar";
   } else if (srcCode === "ar" && (targetLang === "ar" || !isTextArabic)) {
     srcCode = "en";
+  } else if (srcCode === "auto" && isTransArabic && !isTextArabic) {
+    srcCode = "en";
   }
 
   const taggedText = tagWordByLang(text, srcCode);
@@ -883,7 +885,8 @@ function isValidWordToSave(text) {
 async function postUserWordClip(wordText, clip, token) {
   if (!clip || !clip.video_id || !token) return;
   try {
-    await fetch("https://wordtap.vercel.app/api/learn/word-clips", {
+    const webUrl = await getWebsiteUrl();
+    await fetch(`${webUrl}/api/learn/word-clips`, {
       method: "POST",
       headers: {
         "Content-Type": "application/json",

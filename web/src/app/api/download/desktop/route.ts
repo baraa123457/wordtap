@@ -35,7 +35,7 @@ export async function GET(request: NextRequest) {
     if (format === "exe" && fs.existsSync(localExePath)) {
       const stat = fs.statSync(localExePath);
       const fileStream = fs.createReadStream(localExePath);
-      // @ts-expect-error Node stream to Web ReadableStream
+      // @ts-expect-error Node fs.ReadStream is accepted at runtime by Next.js Node runtime, though its TS type differs from Web ReadableStream
       return new NextResponse(fileStream, {
         headers: {
           "Content-Disposition": `attachment; filename="${fileName}"`,

@@ -4,6 +4,9 @@
  * is selected on any webpage, with dynamic English speech pronunciation.
  */
 (() => {
+  if (window.__wordtapSelectTranslate) return;
+  window.__wordtapSelectTranslate = true;
+
   function isTrustedWordTapSite() {
     if (typeof window === "undefined" || !window.location) return false;
     const hn = window.location.hostname.toLowerCase();

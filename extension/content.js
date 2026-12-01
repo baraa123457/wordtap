@@ -1328,12 +1328,51 @@
     }
   }
 
+  let shiftAnchor = null;
+
+  function extractShiftRangePhrase(fullLine, firstWord, secondWord) {
+    if (!fullLine) return secondWord || firstWord || "";
+    const tokens = fullLine.split(/\s+/).filter(Boolean);
+    const clean = (s) => (s || "").replace(/^[^\p{L}\p{N}]+|[^\p{L}\p{N}]+$/gu, "").toLowerCase();
+    const a = clean(firstWord);
+    const b = clean(secondWord);
+    const idx1 = tokens.findIndex((t) => clean(t) === a);
+    if (idx1 === -1) return [firstWord, secondWord].filter(Boolean).join(" ");
+    let idx2 = -1;
+    let bestDist = Infinity;
+    for (let i = 0; i < tokens.length; i++) {
+      if (clean(tokens[i]) === b && Math.abs(i - idx1) < bestDist) {
+        bestDist = Math.abs(i - idx1);
+        idx2 = i;
+      }
+    }
+    if (idx2 === -1) return [firstWord, secondWord].filter(Boolean).join(" ");
+    const start = Math.min(idx1, idx2);
+    const end = Math.max(idx1, idx2);
+    return tokens.slice(start, end + 1).join(" ").trim();
+  }
+
+  function flushShiftAnchor() {
+    if (!shiftAnchor) return;
+    const { word, x, y, line } = shiftAnchor;
+    shiftAnchor = null;
+    hideMultiPill();
+    if (word) {
+      translateAndShowSubtitleTip(x, y, word, line);
+    }
+  }
+
   document.addEventListener("keyup", (e) => {
     if (e.key === "Control" || e.key === "Meta") {
       flushMultiWords();
+    } else if (e.key === "Shift") {
+      flushShiftAnchor();
     }
   });
-  window.addEventListener("blur", flushMultiWords);
+  window.addEventListener("blur", () => {
+    flushMultiWords();
+    flushShiftAnchor();
+  });
 
   document.addEventListener(
     "click",
@@ -1374,9 +1413,31 @@
         return;
       }
 
-      const text = e.shiftKey
-        ? fullLine
-        : (draggedText && draggedText.includes(" ") && draggedText.length <= 120 ? draggedText : wordAtPoint(e.clientX, e.clientY, inSubs));
+      if (e.shiftKey) {
+        const clickedWord = wordAtPoint(e.clientX, e.clientY, inSubs);
+        if (!clickedWord) {
+          resumeIfNeeded();
+          return;
+        }
+        if (!shiftAnchor || shiftAnchor.line !== fullLine) {
+          shiftAnchor = { word: clickedWord, line: fullLine, x: e.clientX, y: e.clientY };
+          showMultiPill(e.clientX, e.clientY, [clickedWord]);
+          resumeIfNeeded();
+          return;
+        }
+        const phrase = extractShiftRangePhrase(fullLine, shiftAnchor.word, clickedWord);
+        shiftAnchor = null;
+        hideMultiPill();
+        resumeIfNeeded();
+        if (phrase) {
+          translateAndShowSubtitleTip(e.clientX, e.clientY, phrase, fullLine);
+        }
+        return;
+      }
+
+      const text = draggedText && draggedText.includes(" ") && draggedText.length <= 120
+        ? draggedText
+        : wordAtPoint(e.clientX, e.clientY, inSubs);
       if (!text) {
         resumeIfNeeded();
         return;
@@ -1458,9 +1519,17 @@
           const track = video.textTracks[i];
           if (track.kind !== "captions" && track.kind !== "subtitles") continue;
           if (track.mode === "showing") {
+            if (track.activeCues && track.activeCues.length > 0) {
+              const parts = [];
+              for (let c = 0; c < track.activeCues.length; c++) {
+                const cue = track.activeCues[c];
+                if (cue && cue.text) parts.push(String(cue.text).replace(/<[^>]+>/g, " ").trim());
+              }
+              activeText = parts.filter(Boolean).join(" ").replace(/\s+/g, " ").trim();
+            }
             track.mode = "hidden";
-          }
-          if (track.mode === "hidden" && track.activeCues && track.activeCues.length > 0) {
+            if (activeText) break;
+          } else if (track.mode === "hidden" && track.activeCues && track.activeCues.length > 0) {
             const parts = [];
             for (let c = 0; c < track.activeCues.length; c++) {
               const cue = track.activeCues[c];
@@ -1573,7 +1642,7 @@
     pill.innerHTML = `
       <span style="background:#facc3b;color:#0b0d1e;font-size:10px;font-weight:800;padding:2px 6px;border-radius:999px;">OCR</span>
       <span>Subtitles on Canvas? Press <strong>Alt+S</strong> to translate</span>
-      <span style="opacity:0.6;margin-left:4px;font-size:12px;cursor:pointer;" title="Dismiss">✕</span>
+      <span class="pill-dismiss" style="opacity:0.6;margin-left:4px;font-size:12px;cursor:pointer;" title="Dismiss">✕</span>
     `;
 
     pill.addEventListener("mouseenter", () => {
@@ -1585,7 +1654,7 @@
 
     pill.addEventListener("click", (e) => {
       e.stopPropagation();
-      if (e.target.textContent === "✕") {
+      if (e.target && e.target.classList && e.target.classList.contains("pill-dismiss")) {
         pill.remove();
         canvasFallbackPill = null;
         return;
