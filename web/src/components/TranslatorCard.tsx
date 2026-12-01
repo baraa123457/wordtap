@@ -1295,7 +1295,7 @@ type BrowserSpeechRecognitionConstructor = new () => BrowserSpeechRecognitionIns
               }}
               placeholder="Enter text to translate"
               dir={isRTL ? "rtl" : "ltr"}
-              className={`w-full bg-transparent resize-none text-lg sm:text-2xl font-medium text-ink placeholder:text-muted/50 focus:outline-none border-0 py-0 leading-relaxed ${
+              className={`w-full bg-transparent resize-none font-sans text-xl sm:text-2xl font-semibold text-ink placeholder:text-muted/50 focus:outline-none border-0 py-0 leading-relaxed ${
                 isRTL ? "pl-11 pr-2 text-right" : "pr-11 pl-2 text-left"
               }`}
             />
@@ -1739,7 +1739,7 @@ type BrowserSpeechRecognitionConstructor = new () => BrowserSpeechRecognitionIns
                     <div className="flex items-center gap-2.5 flex-wrap">
                       <div
                         dir="auto"
-                        className="text-xl sm:text-2xl font-bold text-ink leading-relaxed select-all"
+                        className="font-sans text-xl sm:text-2xl font-semibold text-ink leading-relaxed select-all"
                       >
                         {baseTranslation}
                       </div>
