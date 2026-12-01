@@ -55,6 +55,7 @@ export function SelectMenu({
         aria-haspopup="listbox"
         aria-expanded={open}
         aria-label={ariaLabel}
+        title={selectedOption?.label ?? ""}
         className={`flex w-full min-h-11 items-center justify-between gap-2 rounded-xl border bg-surface px-3.5 py-2 text-start text-sm font-semibold text-ink shadow-2xs transition-all cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-subtitle ${
           open ? "border-subtitle ring-2 ring-subtitle/30" : "border-line hover:border-muted"
         }`}
@@ -80,7 +81,7 @@ export function SelectMenu({
         <div
           role="listbox"
           aria-label={ariaLabel}
-          className="absolute right-0 top-full z-50 mt-1.5 max-h-64 w-full min-w-[12rem] overflow-y-auto rounded-2xl border border-line bg-surface p-1.5 shadow-2xl"
+          className="absolute right-0 top-full z-50 mt-1.5 max-h-64 min-w-full w-max max-w-[min(90vw,28rem)] overflow-y-auto rounded-2xl border border-line bg-surface p-1.5 shadow-2xl"
         >
           {options.map((opt) => {
             const isSelected = opt.value === value;
@@ -90,17 +91,18 @@ export function SelectMenu({
                 type="button"
                 role="option"
                 aria-selected={isSelected}
+                title={opt.label}
                 onClick={() => {
                   onChange(opt.value);
                   setOpen(false);
                 }}
-                className={`flex w-full items-center justify-between gap-2 rounded-xl px-3 py-2 text-start text-sm font-semibold transition-colors cursor-pointer ${
+                className={`group flex w-full items-center justify-between gap-2 rounded-xl px-3 py-2 text-start text-sm font-semibold transition-colors cursor-pointer ${
                   isSelected
                     ? "bg-subtitle text-subtitle-ink"
                     : "text-ink/85 hover:bg-black/5 dark:hover:bg-white/10 hover:text-ink"
                 }`}
               >
-                <span className="truncate">{opt.label}</span>
+                <span className="truncate group-hover:whitespace-normal group-hover:break-words">{opt.label}</span>
                 {isSelected ? <span className="font-bold shrink-0">✓</span> : null}
               </button>
             );
