@@ -4228,15 +4228,36 @@
     const ctxSubToggleLabel = document.getElementById('ctx-sub-toggle-label');
 
     let holdSpeedTimer = null;
+    let spaceHoldTimer = null;
     let isHoldSpeedActive = false;
+    let isSpaceHoldActive = false;
     let preHoldSpeed = 1.0;
     let suppressNextVideoClick = false;
 
-    const endHoldSpeed = () => {
+    const activateHoldSpeed = () => {
+      if (!video.src || video.paused) return false;
+      if (!isHoldSpeedActive) {
+        preHoldSpeed = video.playbackRate || 1.0;
+      }
+      isHoldSpeedActive = true;
+      video.playbackRate = 2.0;
+      if (isAudioTranscoded && compatibleAudio && compatibleAudio.src) {
+        compatibleAudio.playbackRate = 2.0;
+      }
+      if (holdSpeedBadge) holdSpeedBadge.classList.add('visible');
+      return true;
+    };
+
+    const endHoldSpeed = (fromMouse = false) => {
       if (holdSpeedTimer) {
         clearTimeout(holdSpeedTimer);
         holdSpeedTimer = null;
       }
+      if (spaceHoldTimer) {
+        clearTimeout(spaceHoldTimer);
+        spaceHoldTimer = null;
+      }
+      isSpaceHoldActive = false;
       if (isHoldSpeedActive) {
         isHoldSpeedActive = false;
         video.playbackRate = preHoldSpeed;
@@ -4244,8 +4265,10 @@
           compatibleAudio.playbackRate = preHoldSpeed;
         }
         if (holdSpeedBadge) holdSpeedBadge.classList.remove('visible');
-        suppressNextVideoClick = true;
-        setTimeout(() => { suppressNextVideoClick = false; }, 120);
+        if (fromMouse) {
+          suppressNextVideoClick = true;
+          setTimeout(() => { suppressNextVideoClick = false; }, 120);
+        }
       }
     };
 
@@ -4258,21 +4281,15 @@
       if (holdSpeedTimer) clearTimeout(holdSpeedTimer);
       holdSpeedTimer = setTimeout(() => {
         holdSpeedTimer = null;
-        if (video.paused) return;
-        preHoldSpeed = video.playbackRate || 1.0;
-        isHoldSpeedActive = true;
-        video.playbackRate = 2.0;
-        if (isAudioTranscoded && compatibleAudio && compatibleAudio.src) {
-          compatibleAudio.playbackRate = 2.0;
-        }
-        if (holdSpeedBadge) holdSpeedBadge.classList.add('visible');
+        activateHoldSpeed();
       }, 240);
     });
 
-    video.addEventListener('mouseup', endHoldSpeed);
-    video.addEventListener('mouseleave', endHoldSpeed);
-    video.addEventListener('dblclick', endHoldSpeed);
-    window.addEventListener('blur', endHoldSpeed);
+    const endMouseHoldSpeed = () => endHoldSpeed(true);
+    video.addEventListener('mouseup', endMouseHoldSpeed);
+    video.addEventListener('mouseleave', endMouseHoldSpeed);
+    video.addEventListener('dblclick', endMouseHoldSpeed);
+    window.addEventListener('blur', () => endHoldSpeed(false));
 
     video.addEventListener('click', () => {
       if (vlcContextMenu && vlcContextMenu.classList.contains('open')) {
@@ -4908,11 +4925,22 @@
 
       if (e.code === 'Space') {
         e.preventDefault();
+        if (e.repeat) return;
         if (wordPopover.classList.contains('visible') && activeWordData) {
           speakWord(activeWordData.rawWord);
-        } else {
-          togglePlay();
+          return;
         }
+        if (!video.src || video.paused) {
+          togglePlay();
+          return;
+        }
+        if (spaceHoldTimer) clearTimeout(spaceHoldTimer);
+        spaceHoldTimer = setTimeout(() => {
+          spaceHoldTimer = null;
+          if (activateHoldSpeed()) {
+            isSpaceHoldActive = true;
+          }
+        }, 220);
       } else if (e.code === 'Escape') {
         closeAllMenus();
         if (subtitleStyleModal && subtitleStyleModal.classList.contains('open')) {
@@ -4987,6 +5015,19 @@
       } else if (!e.ctrlKey && !e.metaKey && (e.key === '-' || e.code === 'Minus' || e.code === 'NumpadSubtract')) {
         e.preventDefault();
         adjustPlaybackSpeed(-0.5);
+      }
+    });
+
+    window.addEventListener('keyup', (e) => {
+      if (e.code !== 'Space') return;
+      if (e.target.tagName === 'INPUT' || e.target.tagName === 'TEXTAREA' || e.target.tagName === 'SELECT') return;
+      e.preventDefault();
+      if (spaceHoldTimer) {
+        clearTimeout(spaceHoldTimer);
+        spaceHoldTimer = null;
+        togglePlay();
+      } else if (isSpaceHoldActive) {
+        endHoldSpeed(false);
       }
     });
   }
