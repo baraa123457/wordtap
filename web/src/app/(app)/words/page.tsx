@@ -156,6 +156,10 @@ const LANG_LABELS: Record<string, string> = {
 export default function WordsPage() {
   const { state, reload, setData } = useLoad(fetchWords);
   const [query, setQuery] = useState("");
+  useEffect(() => {
+    const q = new URLSearchParams(window.location.search).get("q");
+    if (q) setQuery(q);
+  }, []);
   const [filter, setFilter] = useState<Filter>("all");
   const [langFilter, setLangFilter] = useState<string>("all");
   const [sourceFilter, setSourceFilter] = useState<SourceFilter>("all");

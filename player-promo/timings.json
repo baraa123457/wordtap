@@ -1,0 +1,33 @@
+{
+  "fps": 30,
+  "scenes": {
+    "hook": {
+      "durationInSeconds": 5,
+      "title": "Hook"
+    },
+    "meet": {
+      "durationInSeconds": 7,
+      "title": "Meet the Player"
+    },
+    "clickWord": {
+      "durationInSeconds": 14,
+      "title": "Click a Word"
+    },
+    "save": {
+      "durationInSeconds": 8,
+      "title": "Save to WordTap"
+    },
+    "controls": {
+      "durationInSeconds": 8,
+      "title": "Useful Controls"
+    },
+    "practice": {
+      "durationInSeconds": 8,
+      "title": "Practice Later"
+    },
+    "cta": {
+      "durationInSeconds": 8,
+      "title": "Call to Action"
+    }
+  }
+}

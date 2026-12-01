@@ -595,6 +595,40 @@
       text-transform: lowercase;
     }
 
+    .vform-badge {
+      display: none;
+      align-items: center;
+      gap: 2px;
+      font-size: 10px;
+      font-weight: 800;
+      padding: 1.5px 7px;
+      border-radius: 999px;
+      background: rgba(96, 165, 250, 0.18);
+      color: #93c5fd;
+      border: 1px solid rgba(96, 165, 250, 0.4);
+      letter-spacing: 0.2px;
+      white-space: nowrap;
+    }
+
+    .wt-open-btn {
+      display: inline-flex;
+      align-items: center;
+      gap: 4px;
+      background: rgba(250, 204, 59, 0.12);
+      color: #facc3b;
+      border: 1px solid rgba(250, 204, 59, 0.32);
+      border-radius: 6px;
+      padding: 3px 7px;
+      font: 700 10.5px/1 inherit;
+      cursor: pointer;
+      transition: all 0.12s;
+    }
+    .wt-open-btn:hover {
+      background: rgba(250, 204, 59, 0.24);
+      border-color: #facc3b;
+      color: #ffffff;
+    }
+
     .actions-wrap {
       display: flex;
       align-items: center;
@@ -874,6 +908,7 @@
         </button>
         <button class="save-edit-btn" id="saveEditBtn" title="Apply change" style="display:none;" aria-label="Apply change">✓</button>
         <span class="pos-badge" id="posBadge"></span>
+        <span class="vform-badge" id="vformBadge"></span>
         <button class="speak-btn" id="speakBtn" title="Pronounce in English" aria-label="Pronounce in English">
           <svg class="speaker-svg" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
             <polygon points="11 5 6 9 2 9 2 15 6 15 11 19 11 5"></polygon>
@@ -883,6 +918,13 @@
         </button>
       </div>
       <div class="actions-wrap">
+        <button class="wt-open-btn" id="openDashBtn" title="Open in WordTap Dashboard to see more details" aria-label="Open in WordTap Dashboard">
+          <svg width="11" height="11" viewBox="0 0 24 24" fill="none">
+            <rect width="24" height="24" rx="6" fill="#facc3b"/>
+            <path d="M5.5 7.5L8.5 16.5L12 10L15.5 16.5L18.5 7.5" stroke="#12152e" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"/>
+          </svg>
+          <span>WordTap ↗</span>
+        </button>
         <button class="save-btn" id="saveBtn"><svg width="12" height="12" viewBox="0 0 16 16" fill="currentColor" style="vertical-align:-1px;margin-right:3px;"><polygon points="8 1.5 10.2 5.8 15 6.5 11.5 9.9 12.3 14.7 8 12.4 3.7 14.7 4.5 9.9 1 6.5 5.8 5.8 8 1.5"/></svg>Save</button>
       </div>
     </div>
@@ -918,8 +960,141 @@
   const saveBtn  = shadow.getElementById("saveBtn");
   const closeBtn = shadow.getElementById("closeBtn");
   const posBadge = shadow.getElementById("posBadge");
+  const vformBadge = shadow.getElementById("vformBadge");
+  const openDashBtn = shadow.getElementById("openDashBtn");
   const corrEl   = shadow.getElementById("corrRow");
   const altsEl   = shadow.getElementById("altsRow");
+
+  openDashBtn.addEventListener("click", (e) => {
+    e.stopPropagation();
+    safeSendMessage({ type: "open:dashboard", word: lastText || "" });
+  });
+
+  const IRREGULAR_VERB_FORMS = {
+    be: "V1", am: "V1", is: "V1", are: "V1", was: "V2", were: "V2", been: "V3",
+    beat: "V1 / V2", beaten: "V3",
+    become: "V1 / V3", became: "V2",
+    begin: "V1", began: "V2", begun: "V3",
+    bite: "V1", bit: "V2", bitten: "V3",
+    blow: "V1", blew: "V2", blown: "V3",
+    break: "V1", broke: "V2", broken: "V3",
+    bring: "V1", brought: "V2 / V3",
+    build: "V1", built: "V2 / V3",
+    burn: "V1", burnt: "V2 / V3",
+    buy: "V1", bought: "V2 / V3",
+    catch: "V1", caught: "V2 / V3",
+    choose: "V1", chose: "V2", chosen: "V3",
+    come: "V1 / V3", came: "V2",
+    cost: "V1 / V2 / V3", cut: "V1 / V2 / V3",
+    dig: "V1", dug: "V2 / V3",
+    do: "V1", does: "V1", did: "V2", done: "V3",
+    draw: "V1", drew: "V2", drawn: "V3",
+    dream: "V1", dreamt: "V2 / V3",
+    drink: "V1", drank: "V2", drunk: "V3",
+    drive: "V1", drove: "V2", driven: "V3",
+    eat: "V1", ate: "V2", eaten: "V3",
+    fall: "V1", fell: "V2", fallen: "V3",
+    feed: "V1", fed: "V2 / V3",
+    feel: "V1", felt: "V2 / V3",
+    fight: "V1", fought: "V2 / V3",
+    find: "V1", found: "V2 / V3",
+    fly: "V1", flew: "V2", flown: "V3",
+    forget: "V1", forgot: "V2", forgotten: "V3",
+    forgive: "V1", forgave: "V2", forgiven: "V3",
+    freeze: "V1", froze: "V2", frozen: "V3",
+    get: "V1", got: "V2 / V3", gotten: "V3",
+    give: "V1", gave: "V2", given: "V3",
+    go: "V1", goes: "V1", went: "V2", gone: "V3",
+    grow: "V1", grew: "V2", grown: "V3",
+    hang: "V1", hung: "V2 / V3",
+    have: "V1", has: "V1", had: "V2 / V3",
+    hear: "V1", heard: "V2 / V3",
+    hide: "V1", hid: "V2", hidden: "V3",
+    hit: "V1 / V2 / V3",
+    hold: "V1", held: "V2 / V3",
+    hurt: "V1 / V2 / V3",
+    keep: "V1", kept: "V2 / V3",
+    know: "V1", knew: "V2", known: "V3",
+    lay: "V1", laid: "V2 / V3",
+    lead: "V1", led: "V2 / V3",
+    learn: "V1", learnt: "V2 / V3",
+    leave: "V1", left: "V2 / V3",
+    lend: "V1", lent: "V2 / V3",
+    let: "V1 / V2 / V3",
+    lie: "V1", lay: "V2", lain: "V3",
+    light: "V1", lit: "V2 / V3",
+    lose: "V1", lost: "V2 / V3",
+    make: "V1", made: "V2 / V3",
+    mean: "V1", meant: "V2 / V3",
+    meet: "V1", met: "V2 / V3",
+    pay: "V1", paid: "V2 / V3",
+    prove: "V1", proved: "V2", proven: "V3",
+    put: "V1 / V2 / V3",
+    read: "V1 / V2 / V3",
+    ride: "V1", rode: "V2", ridden: "V3",
+    ring: "V1", rang: "V2", rung: "V3",
+    rise: "V1", rose: "V2", risen: "V3",
+    run: "V1 / V3", ran: "V2",
+    say: "V1", said: "V2 / V3",
+    see: "V1", saw: "V2", seen: "V3",
+    sell: "V1", sold: "V2 / V3",
+    send: "V1", sent: "V2 / V3",
+    set: "V1 / V2 / V3",
+    shake: "V1", shook: "V2", shaken: "V3",
+    shine: "V1", shone: "V2 / V3",
+    shoot: "V1", shot: "V2 / V3",
+    show: "V1", showed: "V2", shown: "V3",
+    shut: "V1 / V2 / V3",
+    sing: "V1", sang: "V2", sung: "V3",
+    sink: "V1", sank: "V2", sunk: "V3",
+    sit: "V1", sat: "V2 / V3",
+    sleep: "V1", slept: "V2 / V3",
+    speak: "V1", spoke: "V2", spoken: "V3",
+    spend: "V1", spent: "V2 / V3",
+    stand: "V1", stood: "V2 / V3",
+    steal: "V1", stole: "V2", stolen: "V3",
+    stick: "V1", stuck: "V2 / V3",
+    strike: "V1", struck: "V2 / V3",
+    swear: "V1", swore: "V2", sworn: "V3",
+    swim: "V1", swam: "V2", swum: "V3",
+    take: "V1", took: "V2", taken: "V3",
+    teach: "V1", taught: "V2 / V3",
+    tear: "V1", tore: "V2", torn: "V3",
+    tell: "V1", told: "V2 / V3",
+    think: "V1", thought: "V2 / V3",
+    throw: "V1", threw: "V2", thrown: "V3",
+    understand: "V1", understood: "V2 / V3",
+    wake: "V1", woke: "V2", woken: "V3",
+    wear: "V1", wore: "V2", worn: "V3",
+    win: "V1", won: "V2 / V3",
+    write: "V1", wrote: "V2", written: "V3",
+  };
+
+  function updateVerbFormBadge(word, pos) {
+    const p = (pos || "").toLowerCase();
+    if (!["verb", "past", "present", "past_participle", "continuous"].includes(p)) {
+      vformBadge.textContent = "";
+      vformBadge.style.display = "none";
+      return;
+    }
+    const w = (word || "").trim().toLowerCase();
+    if (!w || w.includes(" ")) {
+      vformBadge.textContent = "";
+      vformBadge.style.display = "none";
+      return;
+    }
+    let tag = IRREGULAR_VERB_FORMS[w];
+    if (!tag) {
+      if (p === "past") tag = "V2";
+      else if (p === "past_participle") tag = "V3";
+      else if (p === "continuous" || (w.length > 4 && w.endsWith("ing"))) tag = "V-ing";
+      else if (w.length > 3 && w.endsWith("ed")) tag = "V2 / V3";
+      else tag = "V1";
+    }
+    vformBadge.textContent = tag;
+    vformBadge.title = "Verb form: V1 (Base/Present) · V2 (Past) · V3 (Past Participle)";
+    vformBadge.style.display = "inline-flex";
+  }
 
   const POS_LABELS = {
     noun: "noun · اسم",
@@ -1346,8 +1521,11 @@
       if (res.pos) {
         posBadge.textContent = POS_LABELS[res.pos.toLowerCase()] || res.pos;
         posBadge.style.display = "inline-flex";
+        updateVerbFormBadge(text, res.pos);
       } else {
         posBadge.style.display = "none";
+        vformBadge.textContent = "";
+        vformBadge.style.display = "none";
       }
 
       let surrounding = "";
@@ -1838,8 +2016,11 @@
                 if (ocrRes.pos) {
                   posBadge.textContent = POS_LABELS[ocrRes.pos.toLowerCase()] || ocrRes.pos;
                   posBadge.style.display = "inline-flex";
+                  updateVerbFormBadge(cleanText, ocrRes.pos);
                 } else {
                   posBadge.style.display = "none";
+                  vformBadge.textContent = "";
+                  vformBadge.style.display = "none";
                 }
 
                 const isViewer = Boolean(window.__WORDTAP_PDF_SOURCE__?.isPdf);

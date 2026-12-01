@@ -1716,6 +1716,15 @@ chrome.runtime.onMessage.addListener((msg, sender, sendResponse) => {
       return reply(getAccountStats());
     case "config:get-web-url":
       return reply(getWebsiteUrl().then((url) => ({ ok: true, url })));
+    case "open:dashboard":
+      return reply(
+        getWebsiteUrl().then((url) => {
+          const q = (msg.word || "").trim();
+          const targetUrl = q ? `${url}/words?q=${encodeURIComponent(q)}` : `${url}/dashboard`;
+          chrome.tabs.create({ url: targetUrl });
+          return { ok: true, url: targetUrl };
+        }),
+      );
     case "save":
     case "words:save":
       return reply(saveWord(msg.entry));
