@@ -453,6 +453,7 @@ export function TranslatorCard({
 
   const [showAllDefinitions, setShowAllDefinitions] = useState(false);
   const [showAllAlternatives, setShowAllAlternatives] = useState(false);
+  const [openDefinitions, setOpenDefinitions] = useState<Record<string, boolean>>({});
 
   const effectivePartsOfSpeech = useMemo(() => {
     const list = [...(result?.partsOfSpeech || [])];
@@ -1397,17 +1398,52 @@ type BrowserSpeechRecognitionConstructor = new () => BrowserSpeechRecognitionIns
                         ar: p,
                         badge: "bg-surface border-line text-muted",
                       };
+                      const defKey = `${p}::${def.text}`;
+                      const isOpen = Boolean(openDefinitions[defKey]);
                       return (
                         <div
                           key={`sdef-${dIdx}`}
-                          className="text-xs text-ink/90 flex items-start gap-2 leading-relaxed bg-black/[0.02] dark:bg-white/[0.03] p-2 rounded-xl border border-line/30"
+                          className="text-xs text-ink/90 bg-black/[0.02] dark:bg-white/[0.03] rounded-xl border border-line/30 overflow-hidden"
                         >
-                          <span
-                            className={`inline-flex items-center px-1.5 py-0.2 rounded text-[10px] font-bold border shrink-0 mt-0.5 ${meta.badge}`}
+                          <button
+                            type="button"
+                            onClick={() =>
+                              setOpenDefinitions((prev) => ({
+                                ...prev,
+                                [defKey]: !prev[defKey],
+                              }))
+                            }
+                            aria-expanded={isOpen}
+                            title={isOpen ? "Hide definition" : "Show definition"}
+                            className="w-full flex items-start gap-2 text-left p-2 cursor-pointer hover:bg-black/[0.03] dark:hover:bg-white/[0.04] transition-colors"
                           >
-                            {meta.en}
-                          </span>
-                          <span className="flex-1 select-text">{def.text}</span>
+                            <span
+                              className={`inline-flex items-center px-1.5 py-0.2 rounded text-[10px] font-bold border shrink-0 mt-0.5 ${meta.badge}`}
+                            >
+                              {meta.en}
+                            </span>
+                            <span
+                              className={`flex-1 select-text leading-relaxed ${
+                                isOpen ? "" : "line-clamp-1"
+                              }`}
+                            >
+                              {def.text}
+                            </span>
+                            <svg
+                              className={`w-3.5 h-3.5 shrink-0 mt-0.5 text-muted transition-transform duration-200 ${
+                                isOpen ? "rotate-90" : ""
+                              }`}
+                              viewBox="0 0 24 24"
+                              fill="none"
+                              stroke="currentColor"
+                              strokeWidth="2.5"
+                              strokeLinecap="round"
+                              strokeLinejoin="round"
+                              aria-hidden="true"
+                            >
+                              <polyline points="9 18 15 12 9 6" />
+                            </svg>
+                          </button>
                         </div>
                       );
                     },
