@@ -435,23 +435,23 @@
     }
     .icon-btn svg { display: block; }
 
-    /* Compact translation card (~50% smaller footprint so reading is never obstructed) */
+    /* ── Translation card ─────────────────────────────────────────────── */
     .card {
       position: fixed;
       display: none;
       flex-direction: column;
-      gap: 6px;
-      min-width: 210px;
-      max-width: min(340px, calc(100vw - 16px));
+      gap: 10px;
+      width: 320px;
+      max-width: calc(100vw - 16px);
+      padding: 12px 14px 12px;
       direction: ltr;
-      padding: 10px 13px 10px;
-      background: rgba(14, 16, 34, 0.95);
+      background: rgba(16, 18, 38, 0.97);
       backdrop-filter: blur(20px);
       -webkit-backdrop-filter: blur(20px);
       color: #ffffff;
-      border-radius: 14px;
-      border: 1px solid rgba(255, 255, 255, 0.14);
-      box-shadow: 0 16px 40px rgba(0,0,0,0.6), 0 2px 6px rgba(0,0,0,0.3);
+      border-radius: 16px;
+      border: 1px solid rgba(255, 255, 255, 0.10);
+      box-shadow: 0 18px 44px rgba(0,0,0,0.55), 0 2px 6px rgba(0,0,0,0.3);
       pointer-events: auto;
       font: 13px/1.4 -apple-system, BlinkMacSystemFont, "SF Pro Text", "Readex Pro", system-ui, sans-serif;
       animation: fadeIn 0.12s ease-out;
@@ -464,40 +464,52 @@
       to { opacity: 1; transform: translateY(0); }
     }
 
-    /* Draggable header row */
+    /* Header: word + speaker on the left, close button on the right (drag handle) */
     .card-top {
       display: flex;
-      flex-wrap: wrap;            /* actions drop to their own line instead of overlapping */
-      align-items: center;
+      align-items: flex-start;
       justify-content: space-between;
-      gap: 6px 8px;
+      gap: 8px;
       cursor: grab;
       user-select: none;
-      padding-right: 28px;        /* reserve room for the absolute close button */
     }
     .orig-wrap {
       display: flex;
-      flex-wrap: wrap;            /* badges wrap under the word on narrow cards */
-      align-items: center;
-      gap: 4px 6px;
-      flex: 1 1 140px;
+      flex-direction: column;
+      gap: 6px;
+      flex: 1;
       min-width: 0;
     }
+    .word-line {
+      display: flex;
+      align-items: center;
+      gap: 4px;
+      min-width: 0;
+    }
+    /* Badges get their own line; hidden entirely when neither badge is shown */
+    .meta-line {
+      display: flex;
+      align-items: center;
+      flex-wrap: wrap;
+      gap: 6px;
+    }
+    .meta-line:not(:has([style*="inline-flex"])) { display: none; }
+
     .orig {
-      font-size: 13px;
+      font-size: 15px;
       font-weight: 700;
-      color: #959cc2;
+      color: #eef0ff;
       white-space: nowrap;
       overflow: hidden;
       text-overflow: ellipsis;
-      max-width: 135px;
+      max-width: 200px;
       cursor: pointer;
       border-bottom: 1px dashed rgba(149, 156, 194, 0.4);
       padding-bottom: 1px;
       transition: color 0.15s, border-color 0.15s;
     }
     .orig:hover {
-      color: #ffffff;
+      color: #facc3b;
       border-bottom-color: #facc3b;
     }
     .edit-btn {
@@ -505,8 +517,8 @@
       border: none;
       color: #959cc2;
       cursor: pointer;
-      padding: 2px 3px;
-      border-radius: 4px;
+      padding: 3px;
+      border-radius: 5px;
       display: inline-flex;
       align-items: center;
       justify-content: center;
@@ -518,19 +530,18 @@
       opacity: 1;
       color: #facc3b;
       background: rgba(250, 204, 59, 0.15);
-      transform: scale(1.1);
     }
     .orig-input {
       background: rgba(14, 16, 34, 0.95);
       border: 1px solid #facc3b;
       border-radius: 6px;
       color: #ffffff;
-      font-size: 12.5px;
+      font-size: 13px;
       font-weight: 700;
       font-family: inherit;
-      padding: 2px 6px;
+      padding: 3px 7px;
       outline: none;
-      width: 120px;
+      width: 150px;
       box-shadow: 0 0 0 2px rgba(250, 204, 59, 0.2);
     }
     .save-edit-btn {
@@ -538,7 +549,7 @@
       color: #12152e;
       border: none;
       border-radius: 5px;
-      padding: 2px 6px;
+      padding: 3px 7px;
       font-size: 11px;
       font-weight: 800;
       cursor: pointer;
@@ -550,7 +561,7 @@
       transform: scale(1.05);
     }
 
-    /* Compact Dynamic Speaker Button */
+    /* Pronounce button */
     .speak-btn {
       display: inline-flex;
       align-items: center;
@@ -559,15 +570,14 @@
       border: none;
       color: #facc3b;
       cursor: pointer;
-      padding: 2px 3px;
+      padding: 3px;
       border-radius: 5px;
       flex: none;
-      transition: color 0.15s, transform 0.1s, background-color 0.15s;
+      transition: color 0.15s, background-color 0.15s;
     }
     .speak-btn:hover {
       color: #ffe270;
       background: rgba(250, 204, 59, 0.16);
-      transform: scale(1.1);
     }
     .speak-btn.speaking {
       color: #facc3b;
@@ -588,126 +598,68 @@
       display: none;
       align-items: center;
       gap: 3px;
-      font-size: 10px;
+      font-size: 10.5px;
       font-weight: 700;
-      padding: 1.5px 7px;
+      padding: 2px 8px;
       border-radius: 999px;
-      background: rgba(250, 204, 59, 0.16);
+      background: rgba(250, 204, 59, 0.14);
       color: #ffd23f;
-      border: 1px solid rgba(250, 204, 59, 0.35);
+      border: 1px solid rgba(250, 204, 59, 0.32);
       letter-spacing: 0.2px;
       white-space: nowrap;
       text-transform: lowercase;
       flex: none;
-      unicode-bidi: isolate;      /* keep "noun · اسم" from reordering */
+      unicode-bidi: isolate;
     }
 
     .vform-badge {
       display: none;
       align-items: center;
       gap: 2px;
-      font-size: 10px;
+      font-size: 10.5px;
       font-weight: 800;
-      padding: 1.5px 7px;
+      padding: 2px 8px;
       border-radius: 999px;
-      background: rgba(96, 165, 250, 0.18);
+      background: rgba(96, 165, 250, 0.16);
       color: #93c5fd;
-      border: 1px solid rgba(96, 165, 250, 0.4);
+      border: 1px solid rgba(96, 165, 250, 0.38);
       letter-spacing: 0.2px;
       white-space: nowrap;
-    }
-
-    .wt-open-btn {
-      display: inline-flex;
-      align-items: center;
-      gap: 4px;
-      background: rgba(250, 204, 59, 0.12);
-      color: #facc3b;
-      border: 1px solid rgba(250, 204, 59, 0.32);
-      border-radius: 6px;
-      padding: 3px 7px;
-      font: 700 10.5px/1 inherit;
-      cursor: pointer;
-      transition: all 0.12s;
-    }
-    .wt-open-btn:hover {
-      background: rgba(250, 204, 59, 0.24);
-      border-color: #facc3b;
-      color: #ffffff;
-    }
-
-    .actions-wrap {
-      display: flex;
-      align-items: center;
-      gap: 6px;
       flex: none;
-      margin-left: auto;          /* stay right-aligned when wrapped to its own line */
     }
-    .wt-open-btn, .save-btn { white-space: nowrap; flex: none; }
-
-    .save-btn {
-      display: inline-flex;
-      align-items: center;
-      gap: 3px;
-      background: #facc3b;
-      color: #12152e;
-      border: 1px solid #d4a311;
-      border-radius: 6px;
-      padding: 3px 8px;
-      font: 700 11.5px/1 inherit;
-      cursor: pointer;
-      white-space: nowrap;
-      flex: none;
-      box-shadow: 0 1px 3px rgba(0,0,0,0.2);
-      transition: background 0.12s, transform 0.1s;
-    }
-    .save-btn:hover { background: #ffe270; transform: scale(1.03); }
-    .save-btn:disabled { opacity: 0.5; cursor: default; transform: none; }
-    .save-btn.saved {
-      background: rgba(34, 197, 94, 0.16) !important;
-      color: #4ade80 !important;
-      border: 1px solid rgba(34, 197, 94, 0.38) !important;
-      cursor: default !important;
-      opacity: 1 !important;
-      transform: none !important;
-      box-shadow: none !important;
-    }
-    .save-btn[hidden] { display: none !important; }
 
     .close-btn {
-      position: absolute;
-      top: 8px;
-      right: 8px;
-      width: 22px;
-      height: 22px;
+      flex: none;
+      width: 24px;
+      height: 24px;
       display: inline-flex;
       align-items: center;
       justify-content: center;
-      background: rgba(255, 255, 255, 0.08);
-      border: 1px solid rgba(255, 255, 255, 0.12);
+      background: transparent;
+      border: none;
       color: #959cc2;
       cursor: pointer;
-      border-radius: 6px;
-      transition: all 0.15s ease;
+      border-radius: 7px;
       padding: 0;
-      z-index: 10;
+      transition: all 0.15s ease;
     }
     .close-btn:hover {
       color: #ffffff;
       background: rgba(239, 68, 68, 0.35);
-      border-color: rgba(239, 68, 68, 0.5);
-      transform: scale(1.1);
     }
 
+    /* Translation */
     .tr-row {
       display: flex;
       align-items: center;
-      justify-content: space-between;
-      gap: 6px;
+      gap: 8px;
     }
-
+    /* Arabic: put the edit pencil on the left, like an RTL UI */
+    .tr-row:has(.tr[dir="rtl"]) { flex-direction: row-reverse; }
     .tr {
-      font-size: 17px;
+      flex: 1;
+      min-width: 0;
+      font-size: 22px;
       font-weight: 700;
       word-break: break-word;
       color: #ffffff;
@@ -717,6 +669,8 @@
       border-bottom: 1px dashed transparent;
       transition: border-bottom-color 0.15s;
     }
+    .tr[dir="rtl"] { text-align: right; }
+    .tr[dir="ltr"] { text-align: left; }
     .tr:hover {
       border-bottom-color: rgba(250, 204, 59, 0.4);
     }
@@ -725,16 +679,15 @@
       border: 1px solid #facc3b;
       border-radius: 6px;
       color: #ffffff;
-      font-size: 15px;
+      font-size: 16px;
       font-weight: 700;
       font-family: "Readex Pro", system-ui, sans-serif;
-      padding: 2px 6px;
+      padding: 3px 7px;
       outline: none;
       flex: 1;
       min-width: 90px;
       box-shadow: 0 0 0 2px rgba(250, 204, 59, 0.2);
     }
-    .tr[dir="rtl"] { text-align: right; }
 
     .status {
       font-size: 10.5px;
@@ -752,9 +705,8 @@
       color: #cbd5e1;
       background: rgba(250, 204, 59, 0.12);
       border: 1px solid rgba(250, 204, 59, 0.3);
-      padding: 3px 8px;
-      border-radius: 6px;
-      margin-top: 5px;
+      padding: 4px 9px;
+      border-radius: 8px;
     }
     .corr-link {
       background: none;
@@ -769,22 +721,26 @@
     .corr-link:hover {
       color: #ffffff;
     }
+
+    /* Alternative translations (chips) */
     .alts-row {
       display: none;
       flex-wrap: wrap;
-      gap: 4px;
-      padding-top: 2px;
+      gap: 6px;
     }
+    .tr-row:has(.tr[dir="rtl"]) ~ .alts-row { direction: rtl; }
     .alt-chip {
-      border: 1px solid rgba(255, 255, 255, 0.14);
-      background: rgba(255, 255, 255, 0.06);
+      border: 1px solid rgba(255, 255, 255, 0.12);
+      background: rgba(255, 255, 255, 0.05);
       color: #d1d5f0;
       border-radius: 999px;
-      padding: 2px 8px;
-      font-size: 11px;
-      font-family: inherit;
+      padding: 3px 11px;
+      font-family: "Readex Pro", -apple-system, BlinkMacSystemFont, system-ui, sans-serif;
+      font-size: 12px;
+      font-weight: 500;
+      line-height: 1.4;
       cursor: pointer;
-      unicode-bidi: plaintext;    /* each Arabic/English chip picks its own direction */
+      unicode-bidi: plaintext;
       transition: all 0.12s ease;
     }
     .alt-chip:hover {
@@ -792,6 +748,61 @@
       color: #ffffff;
       background: rgba(250, 204, 59, 0.15);
     }
+
+    /* Footer: two equal buttons under a divider */
+    .actions-wrap {
+      display: flex;
+      align-items: stretch;
+      gap: 8px;
+      padding-top: 10px;
+      border-top: 1px solid rgba(255, 255, 255, 0.08);
+    }
+    .wt-open-btn, .save-btn {
+      flex: 1 1 0;
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+      gap: 5px;
+      height: 32px;
+      padding: 0 10px;
+      border-radius: 9px;
+      font-family: inherit;
+      font-size: 12.5px;
+      font-weight: 700;
+      line-height: 1;
+      white-space: nowrap;
+      cursor: pointer;
+      transition: background 0.12s, border-color 0.12s, color 0.12s, transform 0.1s;
+    }
+    .wt-open-btn {
+      background: rgba(255, 255, 255, 0.05);
+      color: #e5e7ff;
+      border: 1px solid rgba(255, 255, 255, 0.14);
+    }
+    .wt-open-btn:hover {
+      background: rgba(250, 204, 59, 0.14);
+      border-color: rgba(250, 204, 59, 0.5);
+      color: #ffffff;
+    }
+    .save-btn {
+      background: #facc3b;
+      color: #12152e;
+      border: 1px solid #d4a311;
+      box-shadow: 0 1px 3px rgba(0,0,0,0.2);
+    }
+    .save-btn:hover { background: #ffe270; }
+    .save-btn:active { transform: scale(0.98); }
+    .save-btn:disabled { opacity: 0.5; cursor: default; transform: none; }
+    .save-btn.saved {
+      background: rgba(34, 197, 94, 0.16) !important;
+      color: #4ade80 !important;
+      border: 1px solid rgba(34, 197, 94, 0.38) !important;
+      cursor: default !important;
+      opacity: 1 !important;
+      transform: none !important;
+      box-shadow: none !important;
+    }
+    .save-btn[hidden] { display: none !important; }
 
     /* Loading animation */
     @keyframes pulse {
@@ -900,43 +911,37 @@
 
   <!-- Compact Translation Card -->
   <div class="card" id="card" role="dialog" aria-label="WordTap Translation">
-    <button class="close-btn" id="closeBtn" title="Close (Esc)" aria-label="Close">
-      <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round">
-        <line x1="18" y1="6" x2="6" y2="18"></line>
-        <line x1="6" y1="6" x2="18" y2="18"></line>
-      </svg>
-    </button>
     <div class="card-top" title="Drag to move card">
       <div class="orig-wrap">
-        <span class="orig" id="orig" title="Click to edit word"></span>
-        <input type="text" class="orig-input" id="origInput" style="display:none;" />
-        <button class="edit-btn" id="editOrigBtn" title="Edit word" aria-label="Edit word">
-          <svg width="11" height="11" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
-            <path d="M11 4H4a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h14a2 2 0 0 0 2-2v-7"></path>
-            <path d="M18.5 2.5a2.121 2.121 0 0 1 3 3L12 15l-4 1 1-4 9.5-9.5z"></path>
-          </svg>
-        </button>
-        <button class="save-edit-btn" id="saveEditBtn" title="Apply change" style="display:none;" aria-label="Apply change">✓</button>
-        <span class="pos-badge" id="posBadge"></span>
-        <span class="vform-badge" id="vformBadge"></span>
-        <button class="speak-btn" id="speakBtn" title="Pronounce in English" aria-label="Pronounce in English">
-          <svg class="speaker-svg" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
-            <polygon points="11 5 6 9 2 9 2 15 6 15 11 19 11 5"></polygon>
-            <path class="wave wave-1" d="M15.54 8.46a5 5 0 0 1 0 7.07"></path>
-            <path class="wave wave-2" d="M19.07 4.93a10 10 0 0 1 0 14.14"></path>
-          </svg>
-        </button>
+        <div class="word-line">
+          <span class="orig" id="orig" title="Click to edit word"></span>
+          <input type="text" class="orig-input" id="origInput" style="display:none;" />
+          <button class="edit-btn" id="editOrigBtn" title="Edit word" aria-label="Edit word">
+            <svg width="11" height="11" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+              <path d="M11 4H4a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h14a2 2 0 0 0 2-2v-7"></path>
+              <path d="M18.5 2.5a2.121 2.121 0 0 1 3 3L12 15l-4 1 1-4 9.5-9.5z"></path>
+            </svg>
+          </button>
+          <button class="save-edit-btn" id="saveEditBtn" title="Apply change" style="display:none;" aria-label="Apply change">✓</button>
+          <button class="speak-btn" id="speakBtn" title="Pronounce in English" aria-label="Pronounce in English">
+            <svg class="speaker-svg" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+              <polygon points="11 5 6 9 2 9 2 15 6 15 11 19 11 5"></polygon>
+              <path class="wave wave-1" d="M15.54 8.46a5 5 0 0 1 0 7.07"></path>
+              <path class="wave wave-2" d="M19.07 4.93a10 10 0 0 1 0 14.14"></path>
+            </svg>
+          </button>
+        </div>
+        <div class="meta-line">
+          <span class="pos-badge" id="posBadge"></span>
+          <span class="vform-badge" id="vformBadge"></span>
+        </div>
       </div>
-      <div class="actions-wrap">
-        <button class="wt-open-btn" id="openDashBtn" title="Open in WordTap Dashboard to see more details" aria-label="Open in WordTap Dashboard">
-          <svg width="11" height="11" viewBox="0 0 24 24" fill="none">
-            <rect width="24" height="24" rx="6" fill="#facc3b"/>
-            <path d="M5.5 7.5L8.5 16.5L12 10L15.5 16.5L18.5 7.5" stroke="#12152e" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"/>
-          </svg>
-          <span>WordTap ↗</span>
-        </button>
-        <button class="save-btn" id="saveBtn"><svg width="12" height="12" viewBox="0 0 16 16" fill="currentColor" style="vertical-align:-1px;margin-right:3px;"><polygon points="8 1.5 10.2 5.8 15 6.5 11.5 9.9 12.3 14.7 8 12.4 3.7 14.7 4.5 9.9 1 6.5 5.8 5.8 8 1.5"/></svg>Save</button>
-      </div>
+      <button class="close-btn" id="closeBtn" title="Close (Esc)" aria-label="Close">
+        <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round">
+          <line x1="18" y1="6" x2="6" y2="18"></line>
+          <line x1="6" y1="6" x2="18" y2="18"></line>
+        </svg>
+      </button>
     </div>
     <div class="tr-row">
       <div class="tr" id="tr" title="Click to edit translation"></div>
@@ -948,10 +953,20 @@
         </svg>
       </button>
       <button class="save-edit-btn" id="saveTrBtn" title="Apply change" style="display:none;" aria-label="Apply change">✓</button>
-      <span class="status" id="status"></span>
     </div>
+    <span class="status" id="status"></span>
     <div class="corr-row" id="corrRow"></div>
     <div class="alts-row" id="altsRow"></div>
+    <div class="actions-wrap">
+      <button class="wt-open-btn" id="openDashBtn" title="Open in WordTap Dashboard to see more details" aria-label="Open in WordTap Dashboard">
+        <svg width="13" height="13" viewBox="0 0 24 24" fill="none">
+          <rect width="24" height="24" rx="6" fill="#facc3b"/>
+          <path d="M5.5 7.5L8.5 16.5L12 10L15.5 16.5L18.5 7.5" stroke="#12152e" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"/>
+        </svg>
+        <span>WordTap ↗</span>
+      </button>
+      <button class="save-btn" id="saveBtn"><svg width="12" height="12" viewBox="0 0 16 16" fill="currentColor" style="vertical-align:-1px;margin-right:3px;"><polygon points="8 1.5 10.2 5.8 15 6.5 11.5 9.9 12.3 14.7 8 12.4 3.7 14.7 4.5 9.9 1 6.5 5.8 5.8 8 1.5"/></svg>Save</button>
+    </div>
   </div>
   `;
 
