@@ -176,8 +176,10 @@
       .pos-badge{display:none;align-items:center;gap:3px;font-size:9.5px;font-weight:700;padding:1px 6px;border-radius:999px;background:rgba(250,204,59,.15);color:#ffd23f;border:1px solid rgba(250,204,59,.35);white-space:nowrap;text-transform:lowercase}
       .vform-badge{display:none;align-items:center;gap:2px;font-size:9.5px;font-weight:800;padding:1px 6px;border-radius:999px;background:rgba(96,165,250,.18);color:#93c5fd;border:1px solid rgba(96,165,250,.4);white-space:nowrap;letter-spacing:.2px}
       .wt-footer{display:flex;align-items:center;justify-content:space-between;gap:8px;margin-top:6px}
-      .wt-open-btn{display:inline-flex;align-items:center;gap:5px;background:rgba(250,204,59,0.12);color:#facc3b;border:1px solid rgba(250,204,59,0.32);border-radius:7px;padding:3px 8px;font-size:10.5px;font-weight:700;cursor:pointer;transition:all .12s;margin-left:auto}
+      .wt-open-btn{display:inline-flex;align-items:center;gap:4px;background:rgba(250,204,59,0.12);color:#facc3b;border:1px solid rgba(250,204,59,0.32);border-radius:6px;padding:2px 6px;font-size:10px;font-weight:700;cursor:pointer;transition:all .12s;margin-left:8px}
       .wt-open-btn:hover{background:rgba(250,204,59,0.24);border-color:#facc3b;color:#fff;transform:translateY(-1px)}
+      .wt-open-btn svg:first-child{width:10px;height:10px}
+      .wt-open-btn svg:last-child{width:8px;height:8px}
       .spk-btn{background:none;border:none;color:#facc3b;cursor:pointer;padding:2px 4px;border-radius:5px;display:inline-flex;align-items:center;transition:transform .1s,color .1s}
       .spk-btn:hover{color:#ffe270;transform:scale(1.15)}
       .spk-btn.speaking{color:#facc3b}
