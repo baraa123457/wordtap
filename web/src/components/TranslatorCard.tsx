@@ -309,9 +309,12 @@ function LanguageDropdown({
 export function TranslatorCard({
   existingWords = [],
   onWordSaved,
+  initialText = "",
 }: {
   existingWords?: Word[];
   onWordSaved?: (newWord?: Word) => void;
+  /** Pre-fills the input (e.g. a word sent from the browser extension); it is translated automatically. */
+  initialText?: string;
 }) {
   const [settings] = useState<UserSettings>(() => getStoredSettings());
   const [srcLang, setSrcLang] = useState<string>("auto");
@@ -346,7 +349,12 @@ export function TranslatorCard({
       return next;
     });
   }
-  const [inputText, setInputText] = useState<string>("");
+  const [inputText, setInputText] = useState<string>(initialText);
+
+  // A new initialText (e.g. arriving via ?q= from the extension) replaces the input and triggers translation.
+  useEffect(() => {
+    if (initialText && initialText.trim()) setInputText(initialText);
+  }, [initialText]);
   const [result, setResult] = useState<TranslationResult | null>(null);
   const [loading, setLoading] = useState<boolean>(false);
   const [copiedSrc, setCopiedSrc] = useState<boolean>(false);

@@ -1720,7 +1720,8 @@ chrome.runtime.onMessage.addListener((msg, sender, sendResponse) => {
       return reply(
         getWebsiteUrl().then((url) => {
           const q = (msg.word || "").trim();
-          const targetUrl = q ? `${url}/words?q=${encodeURIComponent(q)}` : `${url}/dashboard`;
+          // Open the dashboard; with a word, the dashboard translator translates it automatically.
+          const targetUrl = q ? `${url}/dashboard?q=${encodeURIComponent(q)}` : `${url}/dashboard`;
           chrome.tabs.create({ url: targetUrl });
           return { ok: true, url: targetUrl };
         }),
