@@ -476,24 +476,17 @@
     .orig-wrap {
       display: flex;
       flex-direction: column;
-      gap: 6px;
+      gap: 0;
       flex: 1;
       min-width: 0;
     }
     .word-line {
       display: flex;
       align-items: center;
-      gap: 4px;
+      flex-wrap: wrap;            /* badges only drop to a 2nd line for very long words */
+      gap: 6px 6px;
       min-width: 0;
     }
-    /* Badges get their own line; hidden entirely when neither badge is shown */
-    .meta-line {
-      display: flex;
-      align-items: center;
-      flex-wrap: wrap;
-      gap: 6px;
-    }
-    .meta-line:not(:has([style*="inline-flex"])) { display: none; }
 
     .orig {
       font-size: 15px;
@@ -502,7 +495,7 @@
       white-space: nowrap;
       overflow: hidden;
       text-overflow: ellipsis;
-      max-width: 200px;
+      max-width: 150px;
       cursor: pointer;
       border-bottom: 1px dashed rgba(149, 156, 194, 0.4);
       padding-bottom: 1px;
@@ -923,6 +916,8 @@
             </svg>
           </button>
           <button class="save-edit-btn" id="saveEditBtn" title="Apply change" style="display:none;" aria-label="Apply change">✓</button>
+          <span class="pos-badge" id="posBadge"></span>
+          <span class="vform-badge" id="vformBadge"></span>
           <button class="speak-btn" id="speakBtn" title="Pronounce in English" aria-label="Pronounce in English">
             <svg class="speaker-svg" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
               <polygon points="11 5 6 9 2 9 2 15 6 15 11 19 11 5"></polygon>
@@ -930,10 +925,6 @@
               <path class="wave wave-2" d="M19.07 4.93a10 10 0 0 1 0 14.14"></path>
             </svg>
           </button>
-        </div>
-        <div class="meta-line">
-          <span class="pos-badge" id="posBadge"></span>
-          <span class="vform-badge" id="vformBadge"></span>
         </div>
       </div>
       <button class="close-btn" id="closeBtn" title="Close (Esc)" aria-label="Close">
