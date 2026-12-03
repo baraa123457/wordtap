@@ -435,7 +435,10 @@
     }
     .icon-btn svg { display: block; }
 
-    /* ── Translation card ─────────────────────────────────────────────── */
+    /* ── Translation card ──────────────────────────────────────────────
+       Three stacked regions: [header] [scrollable body] [footer].
+       The header wraps and the body scrolls, so a long selected sentence
+       can never push buttons/badges on top of each other. */
     .card {
       position: fixed;
       display: none;
@@ -452,8 +455,8 @@
       -webkit-backdrop-filter: blur(20px);
       color: #ffffff;
       border-radius: 16px;
-      border: 1px solid rgba(255, 255, 255, 0.10);
-      box-shadow: 0 18px 44px rgba(0,0,0,0.55), 0 2px 6px rgba(0,0,0,0.3);
+      border: 1px solid rgba(255, 255, 255, 0.14);
+      box-shadow: 0 16px 40px rgba(0,0,0,0.6), 0 2px 6px rgba(0,0,0,0.3);
       pointer-events: auto;
       font: 13px/1.4 -apple-system, BlinkMacSystemFont, "SF Pro Text", "Readex Pro", system-ui, sans-serif;
       animation: fadeIn 0.12s ease-out;
@@ -466,37 +469,7 @@
       to { opacity: 1; transform: translateY(0); }
     }
 
-    /* Size adapts to the amount of text (set from JS via data-size) */
-    .card[data-size="lg"] { width: 380px; }
-    .card[data-size="xl"] { width: 440px; }
-    .card[data-size="lg"] .tr { font-size: 17px; line-height: 1.5; }
-    .card[data-size="xl"] .tr { font-size: 15px; line-height: 1.55; }
-    .card[data-size="lg"] .orig,
-    .card[data-size="xl"] .orig {
-      white-space: normal;
-      display: -webkit-box;
-      -webkit-box-orient: vertical;
-      -webkit-line-clamp: 2;            /* sentences: up to 2 lines, then ellipsis */
-      overflow-wrap: anywhere;
-      font-size: 13.5px;
-      flex: 1 1 140px;
-    }
-
-    /* Middle section scrolls; header and footer buttons always stay visible */
-    .card-body {
-      display: flex;
-      flex-direction: column;
-      gap: 10px;
-      flex: 1 1 auto;
-      min-height: 0;
-      overflow-x: hidden;
-      overflow-y: auto;
-      scrollbar-width: thin;
-      scrollbar-color: rgba(255,255,255,0.22) transparent;
-    }
-    .card-top, .actions-wrap { flex: none; }
-
-    /* Header: word + speaker on the left, close button on the right (drag handle) */
+    /* ── Header: word · edit · badges · speaker ………… close ── */
     .card-top {
       display: flex;
       align-items: flex-start;
@@ -521,22 +494,39 @@
     }
 
     .orig {
+      flex: 0 1 auto;
+      min-width: 0;
+      max-width: 100%;
       font-size: 15px;
       font-weight: 700;
-      color: #eef0ff;
-      white-space: nowrap;
-      overflow: hidden;
-      text-overflow: ellipsis;
-      max-width: 100%;
+      line-height: 1.35;
+      color: #ffffff;
       cursor: pointer;
-      border-bottom: 1px dashed rgba(149, 156, 194, 0.4);
-      padding-bottom: 1px;
-      transition: color 0.15s, border-color 0.15s;
+      overflow: hidden;
+      overflow-wrap: anywhere;
+      display: -webkit-box;
+      -webkit-box-orient: vertical;
+      -webkit-line-clamp: 1;
+      line-clamp: 1;
+      border-bottom: 1px dashed transparent;
+      transition: border-color 0.15s;
     }
-    .orig:hover {
-      color: #facc3b;
-      border-bottom-color: #facc3b;
+    .orig:hover { border-bottom-color: rgba(250, 204, 59, 0.6); }
+
+    /* Long selection (sentence / paragraph): the text gets the full first
+       line(s) and everything else wraps below it. */
+    .card.is-long .orig {
+      flex: 1 1 100%;
+      font-size: 13px;
+      font-weight: 600;
+      line-height: 1.5;
+      color: #c9cdea;
+      -webkit-line-clamp: 4;
+      line-clamp: 4;
     }
+    .card.is-long .pos-badge,
+    .card.is-long .vform-badge { display: none !important; }
+
     .edit-btn {
       background: none;
       border: none;
@@ -547,7 +537,7 @@
       display: inline-flex;
       align-items: center;
       justify-content: center;
-      opacity: 0.65;
+      opacity: 0.7;
       transition: all 0.15s ease;
       flex: none;
     }
@@ -556,39 +546,45 @@
       color: #facc3b;
       background: rgba(250, 204, 59, 0.15);
     }
-    .orig-input {
+
+    .orig-input,
+    .tr-input {
+      flex: 1 1 140px;
+      min-width: 0;
+      width: 100%;
+      min-height: 28px;
+      max-height: 110px;
+      resize: none;
+      overflow-y: auto;
+      field-sizing: content;       /* grows with the text (Chrome 123+) */
       background: rgba(14, 16, 34, 0.95);
       border: 1px solid #facc3b;
-      border-radius: 6px;
+      border-radius: 8px;
       color: #ffffff;
-      font-size: 13px;
-      font-weight: 700;
       font-family: inherit;
-      padding: 3px 7px;
+      font-weight: 700;
+      line-height: 1.4;
+      padding: 4px 8px;
       outline: none;
-      flex: 1 1 120px;
-      width: auto;
-      min-width: 0;
       box-shadow: 0 0 0 2px rgba(250, 204, 59, 0.2);
     }
+    .orig-input { font-size: 13px; }
+    .tr-input { font-size: 15px; font-family: "Readex Pro", system-ui, sans-serif; }
+
     .save-edit-btn {
       background: #facc3b;
       color: #12152e;
       border: none;
-      border-radius: 5px;
-      padding: 3px 7px;
-      font-size: 11px;
+      border-radius: 6px;
+      padding: 3px 8px;
+      font-size: 12px;
       font-weight: 800;
       cursor: pointer;
       transition: background 0.12s, transform 0.1s;
       flex: none;
     }
-    .save-edit-btn:hover {
-      background: #ffe270;
-      transform: scale(1.05);
-    }
+    .save-edit-btn:hover { background: #ffe270; transform: scale(1.05); }
 
-    /* Pronounce button */
     .speak-btn {
       display: inline-flex;
       align-items: center;
@@ -598,7 +594,7 @@
       color: #facc3b;
       cursor: pointer;
       padding: 3px;
-      border-radius: 5px;
+      border-radius: 6px;
       flex: none;
       transition: color 0.15s, background-color 0.15s;
     }
@@ -606,16 +602,9 @@
       color: #ffe270;
       background: rgba(250, 204, 59, 0.16);
     }
-    .speak-btn.speaking {
-      color: #facc3b;
-      background: rgba(250, 204, 59, 0.18);
-    }
-    .speak-btn.speaking .wave-1 {
-      animation: soundwave 0.5s infinite alternate ease-in-out;
-    }
-    .speak-btn.speaking .wave-2 {
-      animation: soundwave 0.5s infinite alternate ease-in-out 0.2s;
-    }
+    .speak-btn.speaking { color: #facc3b; background: rgba(250, 204, 59, 0.18); }
+    .speak-btn.speaking .wave-1 { animation: soundwave 0.5s infinite alternate ease-in-out; }
+    .speak-btn.speaking .wave-2 { animation: soundwave 0.5s infinite alternate ease-in-out 0.2s; }
     @keyframes soundwave {
       0% { opacity: 0.2; transform: scale(0.85); }
       100% { opacity: 1; transform: scale(1.15); }
@@ -631,14 +620,13 @@
       border-radius: 999px;
       background: rgba(250, 204, 59, 0.14);
       color: #ffd23f;
-      border: 1px solid rgba(250, 204, 59, 0.32);
+      border: 1px solid rgba(250, 204, 59, 0.4);
       letter-spacing: 0.2px;
       white-space: nowrap;
       text-transform: lowercase;
       flex: none;
       unicode-bidi: isolate;
     }
-
     .vform-badge {
       display: none;
       align-items: center;
@@ -657,77 +645,79 @@
 
     .close-btn {
       flex: none;
+      margin-left: auto;
       width: 24px;
       height: 24px;
       display: inline-flex;
       align-items: center;
       justify-content: center;
-      background: transparent;
+      background: none;
       border: none;
       color: #959cc2;
       cursor: pointer;
       border-radius: 7px;
       padding: 0;
-      transition: all 0.15s ease;
     }
-    .close-btn:hover {
-      color: #ffffff;
-      background: rgba(239, 68, 68, 0.35);
+    .close-btn:hover { color: #ffffff; background: rgba(239, 68, 68, 0.35); }
+
+    /* ── Body: translation, status, suggestions. Scrolls when tall. ── */
+    .card-body {
+      display: flex;
+      flex-direction: column;
+      gap: 10px;
+      flex: 1 1 auto;
+      min-height: 0;              /* lets a flex child actually shrink + scroll */
+      overflow-y: auto;
+      overscroll-behavior: contain;
+      scrollbar-width: thin;
+      scrollbar-color: rgba(255, 255, 255, 0.25) transparent;
     }
+    .card-body > * { flex: none; }
 
     /* Translation */
     .tr-row {
       display: flex;
-      align-items: center;
-      gap: 8px;
-    }
-    /* Arabic: put the edit pencil on the left, like an RTL UI */
-    .tr-row:has(.tr[dir="rtl"]) { flex-direction: row-reverse; }
-    .tr {
-      flex: 1;
+      align-items: flex-start;
+      gap: 6px;
       min-width: 0;
-      font-size: 22px;
+    }
+    .tr-row .edit-btn { order: -1; margin-top: 5px; }   /* pencil sits on the left, as in the design */
+    .tr {
+      flex: 1 1 auto;
+      min-width: 0;
+      font-size: 21px;
       font-weight: 700;
-      overflow-wrap: anywhere;
+      line-height: 1.4;
       color: #ffffff;
-      line-height: 1.35;
+      overflow-wrap: anywhere;
+      white-space: pre-wrap;
       font-family: "Readex Pro", -apple-system, BlinkMacSystemFont, system-ui, sans-serif;
       cursor: pointer;
       border-bottom: 1px dashed transparent;
       transition: border-bottom-color 0.15s;
     }
+    .tr:hover { border-bottom-color: rgba(250, 204, 59, 0.4); }
     .tr[dir="rtl"] { text-align: right; }
     .tr[dir="ltr"] { text-align: left; }
-    .tr:hover {
-      border-bottom-color: rgba(250, 204, 59, 0.4);
-    }
-    .tr-input {
-      background: rgba(14, 16, 34, 0.95);
-      border: 1px solid #facc3b;
-      border-radius: 6px;
-      color: #ffffff;
-      font-size: 16px;
-      font-weight: 700;
-      font-family: "Readex Pro", system-ui, sans-serif;
-      padding: 3px 7px;
-      outline: none;
-      flex: 1;
-      min-width: 90px;
-      box-shadow: 0 0 0 2px rgba(250, 204, 59, 0.2);
+    .card.is-long .tr {
+      font-size: 15px;
+      font-weight: 600;
+      line-height: 1.7;
     }
 
     .status {
-      font-size: 10.5px;
+      font-size: 11px;
       color: #4ade80;
       display: none;
-      word-break: break-word;
+      overflow-wrap: anywhere;
     }
     .status[data-warn="true"] { color: #fbbf24; }
 
     .corr-row {
       display: none;
+      flex-wrap: wrap;
       align-items: center;
-      gap: 6px;
+      gap: 4px 6px;
       font-size: 11.5px;
       flex-wrap: wrap;
       color: #cbd5e1;
@@ -735,6 +725,8 @@
       border: 1px solid rgba(250, 204, 59, 0.3);
       padding: 4px 9px;
       border-radius: 8px;
+      min-width: 0;
+      overflow-wrap: anywhere;
     }
     .corr-link {
       background: none;
@@ -745,12 +737,10 @@
       font-weight: 700;
       text-decoration: underline;
       cursor: pointer;
+      text-align: start;
     }
-    .corr-link:hover {
-      color: #ffffff;
-    }
+    .corr-link:hover { color: #ffffff; }
 
-    /* Alternative translations (chips) */
     .alts-row {
       display: none;
       flex-wrap: wrap;
@@ -758,19 +748,18 @@
     }
     .tr-row:has(.tr[dir="rtl"]) ~ .alts-row { direction: rtl; }
     .alt-chip {
-      border: 1px solid rgba(255, 255, 255, 0.12);
-      background: rgba(255, 255, 255, 0.05);
+      max-width: 100%;
+      border: 1px solid rgba(255, 255, 255, 0.16);
+      background: rgba(255, 255, 255, 0.06);
       color: #d1d5f0;
       border-radius: 14px;
-      max-width: 100%;
-      white-space: normal;
-      overflow-wrap: anywhere;
+      padding: 4px 12px;
+      font-size: 12.5px;
+      line-height: 1.35;
+      font-family: inherit;
       text-align: start;
-      padding: 3px 11px;
-      font-family: "Readex Pro", -apple-system, BlinkMacSystemFont, system-ui, sans-serif;
-      font-size: 12px;
-      font-weight: 500;
-      line-height: 1.4;
+      white-space: normal;        /* a long suggestion wraps inside its own pill */
+      overflow-wrap: anywhere;
       cursor: pointer;
       unicode-bidi: plaintext;
       transition: all 0.12s ease;
@@ -781,25 +770,27 @@
       background: rgba(250, 204, 59, 0.15);
     }
 
-    /* Footer: two equal buttons under a divider */
-    .actions-wrap {
+    /* ── Footer: always visible, never scrolls away ── */
+    .card-footer {
       display: flex;
-      align-items: stretch;
       gap: 8px;
+      flex: none;
       padding-top: 10px;
-      border-top: 1px solid rgba(255, 255, 255, 0.08);
+      border-top: 1px solid rgba(255, 255, 255, 0.1);
     }
-    .wt-open-btn, .save-btn {
-      flex: 1 1 0;
+    .wt-open-btn,
+    .save-btn {
+      flex: 1 1 0;                /* equal halves; if Save is hidden, WordTap takes the row */
+      min-width: 0;
       display: inline-flex;
       align-items: center;
       justify-content: center;
-      gap: 5px;
-      height: 32px;
+      gap: 6px;
+      height: 36px;
       padding: 0 10px;
-      border-radius: 9px;
+      border-radius: 10px;
       font-family: inherit;
-      font-size: 12.5px;
+      font-size: 13px;
       font-weight: 700;
       line-height: 1;
       white-space: nowrap;
@@ -807,14 +798,13 @@
       transition: background 0.12s, border-color 0.12s, color 0.12s, transform 0.1s;
     }
     .wt-open-btn {
-      background: rgba(255, 255, 255, 0.05);
-      color: #e5e7ff;
-      border: 1px solid rgba(255, 255, 255, 0.14);
+      background: rgba(255, 255, 255, 0.04);
+      color: #ffffff;
+      border: 1px solid rgba(255, 255, 255, 0.18);
     }
     .wt-open-btn:hover {
       background: rgba(250, 204, 59, 0.14);
-      border-color: rgba(250, 204, 59, 0.5);
-      color: #ffffff;
+      border-color: #facc3b;
     }
     .save-btn {
       background: #facc3b;
@@ -823,15 +813,13 @@
       box-shadow: 0 1px 3px rgba(0,0,0,0.2);
     }
     .save-btn:hover { background: #ffe270; }
-    .save-btn:active { transform: scale(0.98); }
-    .save-btn:disabled { opacity: 0.5; cursor: default; transform: none; }
+    .save-btn:disabled { opacity: 0.5; cursor: default; }
     .save-btn.saved {
       background: rgba(34, 197, 94, 0.16) !important;
       color: #4ade80 !important;
       border: 1px solid rgba(34, 197, 94, 0.38) !important;
       cursor: default !important;
       opacity: 1 !important;
-      transform: none !important;
       box-shadow: none !important;
     }
     .save-btn[hidden] { display: none !important; }
@@ -941,63 +929,63 @@
     </svg>
   </div>
 
-  <!-- Compact Translation Card -->
+  <!-- Translation Card: header / scrollable body / footer -->
   <div class="card" id="card" role="dialog" aria-label="WordTap Translation">
     <div class="card-top" title="Drag to move card">
       <div class="orig-wrap">
-        <div class="word-line">
-          <span class="orig" id="orig" title="Click to edit word"></span>
-          <input type="text" class="orig-input" id="origInput" style="display:none;" />
-          <button class="edit-btn" id="editOrigBtn" title="Edit word" aria-label="Edit word">
-            <svg width="11" height="11" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
-              <path d="M11 4H4a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h14a2 2 0 0 0 2-2v-7"></path>
-              <path d="M18.5 2.5a2.121 2.121 0 0 1 3 3L12 15l-4 1 1-4 9.5-9.5z"></path>
-            </svg>
-          </button>
-          <button class="save-edit-btn" id="saveEditBtn" title="Apply change" style="display:none;" aria-label="Apply change">✓</button>
-          <span class="pos-badge" id="posBadge"></span>
-          <span class="vform-badge" id="vformBadge"></span>
-          <button class="speak-btn" id="speakBtn" title="Pronounce in English" aria-label="Pronounce in English">
-            <svg class="speaker-svg" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
-              <polygon points="11 5 6 9 2 9 2 15 6 15 11 19 11 5"></polygon>
-              <path class="wave wave-1" d="M15.54 8.46a5 5 0 0 1 0 7.07"></path>
-              <path class="wave wave-2" d="M19.07 4.93a10 10 0 0 1 0 14.14"></path>
-            </svg>
-          </button>
-        </div>
+        <span class="orig" id="orig" title="Click to edit word"></span>
+        <textarea rows="1" class="orig-input" id="origInput" style="display:none;"></textarea>
+        <button class="edit-btn" id="editOrigBtn" title="Edit word" aria-label="Edit word">
+          <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+            <path d="M11 4H4a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h14a2 2 0 0 0 2-2v-7"></path>
+            <path d="M18.5 2.5a2.121 2.121 0 0 1 3 3L12 15l-4 1 1-4 9.5-9.5z"></path>
+          </svg>
+        </button>
+        <button class="save-edit-btn" id="saveEditBtn" title="Apply change" style="display:none;" aria-label="Apply change">✓</button>
+        <span class="pos-badge" id="posBadge"></span>
+        <span class="vform-badge" id="vformBadge"></span>
+        <button class="speak-btn" id="speakBtn" title="Pronounce in English" aria-label="Pronounce in English">
+          <svg class="speaker-svg" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+            <polygon points="11 5 6 9 2 9 2 15 6 15 11 19 11 5"></polygon>
+            <path class="wave wave-1" d="M15.54 8.46a5 5 0 0 1 0 7.07"></path>
+            <path class="wave wave-2" d="M19.07 4.93a10 10 0 0 1 0 14.14"></path>
+          </svg>
+        </button>
       </div>
       <button class="close-btn" id="closeBtn" title="Close (Esc)" aria-label="Close">
-        <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round">
+        <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round">
           <line x1="18" y1="6" x2="6" y2="18"></line>
           <line x1="6" y1="6" x2="18" y2="18"></line>
         </svg>
       </button>
     </div>
-    <div class="card-body">
-    <div class="tr-row">
-      <div class="tr" id="tr" title="Click to edit translation"></div>
-      <input type="text" class="tr-input" id="trInput" style="display:none;" />
-      <button class="edit-btn" id="editTrBtn" title="Edit translation" aria-label="Edit translation">
-        <svg width="11" height="11" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
-          <path d="M11 4H4a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h14a2 2 0 0 0 2-2v-7"></path>
-          <path d="M18.5 2.5a2.121 2.121 0 0 1 3 3L12 15l-4 1 1-4 9.5-9.5z"></path>
-        </svg>
-      </button>
-      <button class="save-edit-btn" id="saveTrBtn" title="Apply change" style="display:none;" aria-label="Apply change">✓</button>
+
+    <div class="card-body" id="cardBody">
+      <div class="tr-row">
+        <div class="tr" id="tr" title="Click to edit translation"></div>
+        <textarea rows="1" class="tr-input" id="trInput" style="display:none;"></textarea>
+        <button class="edit-btn" id="editTrBtn" title="Edit translation" aria-label="Edit translation">
+          <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+            <path d="M11 4H4a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h14a2 2 0 0 0 2-2v-7"></path>
+            <path d="M18.5 2.5a2.121 2.121 0 0 1 3 3L12 15l-4 1 1-4 9.5-9.5z"></path>
+          </svg>
+        </button>
+        <button class="save-edit-btn" id="saveTrBtn" title="Apply change" style="display:none;" aria-label="Apply change">✓</button>
+      </div>
+      <span class="status" id="status"></span>
+      <div class="corr-row" id="corrRow"></div>
+      <div class="alts-row" id="altsRow"></div>
     </div>
-    <span class="status" id="status"></span>
-    <div class="corr-row" id="corrRow"></div>
-    <div class="alts-row" id="altsRow"></div>
-    </div>
-    <div class="actions-wrap">
+
+    <div class="card-footer">
       <button class="wt-open-btn" id="openDashBtn" title="Open in WordTap Dashboard to see more details" aria-label="Open in WordTap Dashboard">
-        <svg width="13" height="13" viewBox="0 0 24 24" fill="none">
+        <svg width="14" height="14" viewBox="0 0 24 24" fill="none">
           <rect width="24" height="24" rx="6" fill="#facc3b"/>
           <path d="M5.5 7.5L8.5 16.5L12 10L15.5 16.5L18.5 7.5" stroke="#12152e" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"/>
         </svg>
         <span>WordTap ↗</span>
       </button>
-      <button class="save-btn" id="saveBtn"><svg width="12" height="12" viewBox="0 0 16 16" fill="currentColor" style="vertical-align:-1px;margin-right:3px;"><polygon points="8 1.5 10.2 5.8 15 6.5 11.5 9.9 12.3 14.7 8 12.4 3.7 14.7 4.5 9.9 1 6.5 5.8 5.8 8 1.5"/></svg>Save</button>
+      <button class="save-btn" id="saveBtn"><svg width="13" height="13" viewBox="0 0 16 16" fill="currentColor" style="vertical-align:-1px;margin-right:3px;"><polygon points="8 1.5 10.2 5.8 15 6.5 11.5 9.9 12.3 14.7 8 12.4 3.7 14.7 4.5 9.9 1 6.5 5.8 5.8 8 1.5"/></svg>Save</button>
     </div>
   </div>
   `;
@@ -1304,19 +1292,25 @@
   }
 
   // ── Position Translation Card: Places cleanly below selection so other tools & reading are not blocked ──
+  // A selection counts as "long" (sentence / paragraph) when it has several words or
+  // is lengthy, or when its translation is. Long mode switches the card to a wrapped,
+  // multi-line layout so nothing overlaps.
+  function updateLongMode(source, translated) {
+    const s = (source || "").trim();
+    const t = (translated || "").trim();
+    const words = s ? s.split(/\s+/).length : 0;
+    const isLong = words >= 3 || s.length > 28 || t.length > 36 || /\s\S+\s\S+/.test(t);
+    card.classList.toggle("is-long", isLong);
+  }
+
   function positionCard(rect) {
     mount();
     currentCardRect = rect;
-    // Adapt card width / font to the amount of text (word → sentence)
-    const textLen = Math.max(
-      (lastText || "").length,
-      (origEl.textContent || "").length,
-      (trEl.textContent || "").length,
-    );
-    card.dataset.size = textLen > 140 ? "xl" : textLen > 45 ? "lg" : "md";
+    const padding = 12;
+    // Cap the card to the visible viewport; the body scrolls, header + footer stay put.
+    card.style.maxHeight = Math.max(160, Math.min(480, window.innerHeight - padding * 2)) + "px";
     card.style.display = "flex";
     const r = card.getBoundingClientRect();
-    const padding = 12;
 
     // Horizontal: center on selection, keep within viewport margins
     let left = rect.left + rect.width / 2 - r.width / 2;
@@ -1383,6 +1377,22 @@
     });
   }
 
+  // Keep the card on-screen whenever its content changes size (edit mode, wrapped
+  // chips, status line…). Skipped while the user is dragging it.
+  if (typeof ResizeObserver === "function") {
+    new ResizeObserver(() => {
+      if (isDragging || card.style.display === "none") return;
+      const pad = 12;
+      const r = card.getBoundingClientRect();
+      let top = parseInt(card.style.top, 10) || 0;
+      let left = parseInt(card.style.left, 10) || 0;
+      if (top + r.height > window.innerHeight - pad) top = window.innerHeight - pad - r.height;
+      if (left + r.width > window.innerWidth - pad) left = window.innerWidth - pad - r.width;
+      card.style.top = Math.max(pad, Math.round(top)) + "px";
+      card.style.left = Math.max(pad, Math.round(left)) + "px";
+    }).observe(card);
+  }
+
   function setSaveBtnState(saved) {
     if (saved) {
       saveBtn.classList.add("saved");
@@ -1416,7 +1426,10 @@
     saveTrBtn.style.display = "none";
     trEl.style.display = "";
     editTrBtn.style.display = "";
-    origEl.textContent = text.length > 70 ? text.slice(0, 67) + "…" : text;
+    // Show the full selection (CSS clamps it to a few lines); cap only absurd lengths.
+    origEl.textContent = text.length > 400 ? text.slice(0, 397) + "…" : text;
+    origEl.title = text;
+    updateLongMode(text, "");
     posBadge.style.display = "none";
     corrEl.style.display = "none";
     corrEl.innerHTML = "";
@@ -1484,6 +1497,8 @@
   function finaliseCard(rect, translated, rtl, entry, extras = {}) {
     trEl.textContent = translated;
     trEl.dir = rtl ? "rtl" : "ltr";
+    altsEl.dir = trEl.dir;                    // chips flow from the same side as the translation
+    updateLongMode(entry && entry.text, translated);
     lastEntry = entry;
     renderTranslationExtras(rect, extras);
 

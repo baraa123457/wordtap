@@ -138,6 +138,15 @@ function GoalDropdown({
 export default function DashboardPage() {
   const { state, reload, setData } = useLoad(loadDashboard);
   const [goalError, setGoalError] = useState<string | null>(null);
+  // Word sent from the browser extension (/dashboard?q=word): translate it right away.
+  const [incomingWord, setIncomingWord] = useState("");
+  useEffect(() => {
+    const q = new URLSearchParams(window.location.search).get("q")?.trim();
+    if (!q) return;
+    setIncomingWord(q);
+    // Drop the param so a page refresh doesn't re-trigger the same translation.
+    window.history.replaceState(null, "", window.location.pathname);
+  }, []);
   const now = useMemo(() => new Date(), []);
   const todayStr = useMemo(() => localDateString(now), [now]);
 
@@ -437,7 +446,7 @@ export default function DashboardPage() {
       </section>
 
       {/* 2. Google Translate Component SECOND */}
-      <TranslatorCard existingWords={words} onWordSaved={refreshDataQuietly} />
+      <TranslatorCard existingWords={words} onWordSaved={refreshDataQuietly} initialText={incomingWord} />
 
       {words.length === 0 ? (
         <section className="apple-card p-6 bg-surface border border-line">

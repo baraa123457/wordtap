@@ -1719,8 +1719,9 @@ chrome.runtime.onMessage.addListener((msg, sender, sendResponse) => {
     case "open:dashboard":
       return reply(
         getWebsiteUrl().then((url) => {
-          // Always open the dashboard (default: https://wordtap.vercel.app/dashboard)
-          const targetUrl = `${url}/dashboard`;
+          const q = (msg.word || "").trim();
+          // Open the dashboard; with a word, the dashboard translator translates it automatically.
+          const targetUrl = q ? `${url}/dashboard?q=${encodeURIComponent(q)}` : `${url}/dashboard`;
           chrome.tabs.create({ url: targetUrl });
           return { ok: true, url: targetUrl };
         }),
