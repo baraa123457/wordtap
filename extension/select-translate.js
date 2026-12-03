@@ -443,15 +443,12 @@
       position: fixed;
       display: none;
       flex-direction: column;
-      gap: 10px;
-      width: max-content;
-      min-width: min(290px, calc(100vw - 24px));
-      max-width: min(360px, calc(100vw - 24px));
-      max-height: min(480px, calc(100vh - 24px));   /* JS refines this per viewport */
-      overflow: hidden;
+      gap: 6px;
+      min-width: 210px;
+      max-width: min(340px, calc(100vw - 16px));
       direction: ltr;
-      padding: 12px 14px 12px;
-      background: rgba(14, 16, 34, 0.96);
+      padding: 10px 13px 10px;
+      background: rgba(14, 16, 34, 0.95);
       backdrop-filter: blur(20px);
       -webkit-backdrop-filter: blur(20px);
       color: #ffffff;
@@ -473,18 +470,20 @@
     /* ── Header: word · edit · badges · speaker ………… close ── */
     .card-top {
       display: flex;
-      align-items: flex-start;
-      gap: 8px;
-      flex: none;
+      flex-wrap: wrap;            /* actions drop to their own line instead of overlapping */
+      align-items: center;
+      justify-content: space-between;
+      gap: 6px 8px;
       cursor: grab;
       user-select: none;
+      padding-right: 28px;        /* reserve room for the absolute close button */
     }
     .orig-wrap {
       display: flex;
-      flex-wrap: wrap;            /* icons/badges drop to the next line instead of overlapping */
+      flex-wrap: wrap;            /* badges wrap under the word on narrow cards */
       align-items: center;
-      gap: 6px;
-      flex: 1 1 auto;
+      gap: 4px 6px;
+      flex: 1 1 140px;
       min-width: 0;
     }
     .orig {
@@ -634,6 +633,48 @@
       color: #93c5fd;
       border: 1px solid rgba(96, 165, 250, 0.4);
       letter-spacing: 0.2px;
+      white-space: nowrap;
+    }
+
+    .wt-open-btn {
+      display: inline-flex;
+      align-items: center;
+      gap: 4px;
+      background: rgba(250, 204, 59, 0.12);
+      color: #facc3b;
+      border: 1px solid rgba(250, 204, 59, 0.32);
+      border-radius: 6px;
+      padding: 3px 7px;
+      font: 700 10.5px/1 inherit;
+      cursor: pointer;
+      transition: all 0.12s;
+    }
+    .wt-open-btn:hover {
+      background: rgba(250, 204, 59, 0.24);
+      border-color: #facc3b;
+      color: #ffffff;
+    }
+
+    .actions-wrap {
+      display: flex;
+      align-items: center;
+      gap: 6px;
+      flex: none;
+      margin-left: auto;          /* stay right-aligned when wrapped to its own line */
+    }
+    .wt-open-btn, .save-btn { white-space: nowrap; flex: none; }
+
+    .save-btn {
+      display: inline-flex;
+      align-items: center;
+      gap: 3px;
+      background: #facc3b;
+      color: #12152e;
+      border: 1px solid #d4a311;
+      border-radius: 6px;
+      padding: 3px 8px;
+      font: 700 11.5px/1 inherit;
+      cursor: pointer;
       white-space: nowrap;
       flex: none;
     }
