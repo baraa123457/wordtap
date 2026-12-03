@@ -602,9 +602,26 @@ async function storeSession(data, fallbackUserId) {
     expires_at: data.expires_at || Math.floor(Date.now() / 1000) + (data.expires_in || 3600),
     email: (data.user && data.user.email) || "",
     user_id: (data.user && data.user.id) || fallbackUserId || "",
+    // Tag sessions this extension created itself. Older builds copied the website's
+    // session instead, which is no longer allowed (see dropLegacySharedSession).
+    owned: true,
   };
   await chrome.storage.local.set({ session });
   return session;
+}
+
+/**
+ * The website and the extension are separate Supabase clients. Older extension builds
+ * copied the website's session (same refresh_token) into chrome.storage. With refresh
+ * token rotation, whichever client refreshed first rotated the token and the other one
+ * was rejected ("Invalid Refresh Token: Already Used"), revoking the session and signing
+ * BOTH out. Drop any untagged legacy session so the extension asks for its own sign-in.
+ */
+async function dropLegacySharedSession() {
+  const { session } = await chrome.storage.local.get("session");
+  if (session && session.owned !== true) {
+    await chrome.storage.local.remove("session");
+  }
 }
 
 let refreshing = null;
@@ -613,6 +630,12 @@ let refreshing = null;
 async function getToken(force = false) {
   const { session } = await chrome.storage.local.get("session");
   if (!session) return null;
+  if (session.owned !== true) {
+    // Legacy session copied from the website: using its refresh token would sign the
+    // website out too. Force a clean, extension-owned sign-in instead.
+    await chrome.storage.local.remove("session");
+    return null;
+  }
   if (!force && session.expires_at - 60 > Date.now() / 1000) return session.access_token;
 
   if (!refreshing) {
@@ -728,10 +751,12 @@ async function signOut() {
 
 async function status() {
   const { session } = await chrome.storage.local.get("session");
+  // A legacy session shared with the website is treated as signed out until cleaned up.
+  const owned = session && session.owned === true ? session : null;
   return {
     configured: configured(),
-    signedIn: Boolean(session),
-    email: session ? session.email : "",
+    signedIn: Boolean(owned),
+    email: owned ? owned.email : "",
     pending: await pendingTotal(),
   };
 }
@@ -1212,17 +1237,17 @@ chrome.runtime.onInstalled?.addListener(() => {
   cache.clear();
   chrome.storage.local.remove("tr_cache").catch(() => {});
   setupContextMenus();
-  flush(true).then(pullCloudWords).catch(() => {});
+  dropLegacySharedSession().then(() => flush(true)).then(pullCloudWords).catch(() => {});
 });
 
 chrome.runtime.onStartup.addListener(() => {
   setupContextMenus();
-  flush(true).then(pullCloudWords).catch(() => {});
+  dropLegacySharedSession().then(() => flush(true)).then(pullCloudWords).catch(() => {});
 });
 
 // Immediate run when background script initializes:
 setupContextMenus();
-flush(true).then(pullCloudWords).catch(() => {});
+dropLegacySharedSession().then(() => flush(true)).then(pullCloudWords).catch(() => {});
 
 // ── Automatic PDF Redirection to WordTap Reader ───────────────────────────
 const skipRedirectTabs = new Set();
@@ -1661,14 +1686,20 @@ chrome.runtime.onMessage.addListener((msg, sender, sendResponse) => {
       );
     }
     case "auth:sync-session": {
-      if (msg.session && msg.session.access_token) {
-        return reply(
-          storeSession(msg.session)
-            .then(() => pullCloudWords())
-            .then(() => ({ ok: true }))
-        );
-      }
-      return reply(Promise.resolve({ ok: false }));
+      // Never copy the website's Supabase session into the extension: sharing one
+      // refresh_token makes the two clients invalidate each other on every rotation.
+      // The extension has its own independent sign-in; if it is already signed in we
+      // only refresh the cloud word list.
+      return reply(
+        chrome.storage.local.get("session").then(async ({ session }) => {
+          if (session && session.owned === true) {
+            try {
+              await pullCloudWords();
+            } catch (_) {}
+          }
+          return { ok: false, reason: "session-sharing-disabled" };
+        })
+      );
     }
     case "words:save-batch": {
       if (Array.isArray(msg.words)) {
