@@ -1422,15 +1422,15 @@ type BrowserSpeechRecognitionConstructor = new () => BrowserSpeechRecognitionIns
                             >
                               {meta.en}
                             </span>
-                            <span
-                              className={`flex-1 select-text leading-relaxed ${
-                                isOpen ? "" : "line-clamp-1"
-                              }`}
-                            >
-                              {def.text}
-                            </span>
+                            {isOpen ? (
+                              <span className="flex-1 select-text leading-relaxed">
+                                {def.text}
+                              </span>
+                            ) : (
+                              <span className="flex-1" aria-hidden="true" />
+                            )}
                             <svg
-                              className={`w-3.5 h-3.5 shrink-0 mt-0.5 text-muted transition-transform duration-200 ${
+                              className={`w-3.5 h-3.5 shrink-0 mt-0.5 text-subtitle transition-transform duration-200 ${
                                 isOpen ? "rotate-90" : ""
                               }`}
                               viewBox="0 0 24 24"
