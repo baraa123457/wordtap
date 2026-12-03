@@ -1115,34 +1115,57 @@ async function syncNow(forceAll = true) {
   }
 }
 
+let contextMenuQueue = Promise.resolve();
+
 function setupContextMenus() {
   if (!chrome.contextMenus) return;
-  try {
-    chrome.contextMenus.removeAll(() => {
-      chrome.contextMenus.create({
-        id: "wordtap-translate-selection",
-        title: 'Translate "%s" with WordTap',
-        contexts: ["selection"],
-      });
-      chrome.contextMenus.create({
-        id: "wordtap-open-pdf-page",
-        title: "Open in WordTap Reader",
-        contexts: ["page"],
-        documentUrlPatterns: ["*://*/*.pdf*", "file://*/*.pdf*"],
-      });
-      chrome.contextMenus.create({
-        id: "wordtap-open-pdf-link",
-        title: "Open in WordTap Reader",
-        contexts: ["link"],
-        targetUrlPatterns: ["*://*/*.pdf*", "file://*/*.pdf*"],
-      });
-      chrome.contextMenus.create({
-        id: "wordtap-ocr-snip",
-        title: "WordTap: Capture Screen Text (OCR)",
-        contexts: ["page", "video", "image"],
+  const create = (props) =>
+    new Promise((resolve) => {
+      chrome.contextMenus.create(props, () => {
+        // Consume the result: without this Chrome reports an unchecked
+        // runtime.lastError for every rejected create call.
+        void chrome.runtime.lastError;
+        resolve();
       });
     });
-  } catch (_) {}
+  const items = [
+    {
+      id: "wordtap-translate-selection",
+      title: 'Translate "%s" with WordTap',
+      contexts: ["selection"],
+    },
+    {
+      id: "wordtap-open-pdf-page",
+      title: "Open in WordTap Reader",
+      contexts: ["page"],
+      documentUrlPatterns: ["*://*/*.pdf*", "file://*/*.pdf*"],
+    },
+    {
+      id: "wordtap-open-pdf-link",
+      title: "Open in WordTap Reader",
+      contexts: ["link"],
+      targetUrlPatterns: ["*://*/*.pdf*", "file://*/*.pdf*"],
+    },
+    {
+      id: "wordtap-ocr-snip",
+      title: "WordTap: Capture Screen Text (OCR)",
+      contexts: ["page", "video", "image"],
+    },
+  ];
+  // onInstalled, onStartup and the immediate run can fire together. Running
+  // removeAll/create in parallel let a second removeAll wipe items the first
+  // run had just added, which surfaced as "Cannot create item with duplicate id".
+  contextMenuQueue = contextMenuQueue
+    .then(
+      () =>
+        new Promise((resolve) => {
+          chrome.contextMenus.removeAll(() => {
+            void chrome.runtime.lastError;
+            Promise.all(items.map(create)).then(resolve, resolve);
+          });
+        })
+    )
+    .catch(() => {});
 }
 
 function openQuickTranslationPopup(text) {

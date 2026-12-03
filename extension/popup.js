@@ -762,7 +762,6 @@ function render() {
       void fallbackRemote();
       return;
     }
-
     try {
       chrome.storage.sync.get(SPEECH_DEFAULTS, (stored) => {
         const prefs = {
@@ -776,6 +775,45 @@ function render() {
     } catch (_) {
       withBestVoice(cleanText, code, { rate: 0.92, gender: "female", tone: "soft", voiceURI: "" }, onEnd, onFallback);
     }
+    });
+
+    // Delete button (reveals on hover/focus)
+    const del = document.createElement("button");
+    del.type = "button";
+    del.className = "action-icon-btn del-btn";
+    del.title = `Delete "${cleanText}"`;
+    del.setAttribute("aria-label", `Delete word ${cleanText}`);
+    del.innerHTML = `
+      <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round">
+        <line x1="18" y1="6" x2="6" y2="18"></line>
+        <line x1="6" y1="6" x2="18" y2="18"></line>
+      </svg>
+    `;
+    del.addEventListener("click", (e) => {
+      e.stopPropagation();
+      const targetText = w.text;
+      const targetSrc = w.src;
+      const targetLang = w.lang;
+      delete words[key];
+      chrome.storage.local.set({ words }, () => { if (chrome.runtime.lastError) console.warn('Save error:', chrome.runtime.lastError.message); });
+      safeSendMessage({
+        type: "word:delete",
+        text: targetText,
+        srcLang: targetSrc,
+        targetLang: targetLang,
+      }, () => {});
+    });
+
+    actions.append(spk, del);
+    row.append(textCol, actions);
+    list.appendChild(row);
+  }
+}
+
+function loadWords() {
+  chrome.storage.local.get({ words: {} }, (v) => {
+    words = v.words || {};
+    render();
   });
 }
 loadWords();
