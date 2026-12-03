@@ -281,19 +281,9 @@
           safeSendMessage({ type: "words:save-batch", words: parsed });
         }
       }
-      // Check for Supabase session in localStorage
-      for (let i = 0; i < localStorage.length; i++) {
-        const k = localStorage.key(i);
-        if (k && k.startsWith("sb-") && k.endsWith("-auth-token")) {
-          const raw = localStorage.getItem(k);
-          if (raw) {
-            const session = JSON.parse(raw);
-            if (session && session.access_token) {
-              safeSendMessage({ type: "auth:sync-session", session });
-            }
-          }
-        }
-      }
+      // Session tokens are intentionally NOT copied from the website. The extension
+      // keeps its own Supabase session: sharing a refresh_token makes the two clients
+      // rotate/invalidate each other and signs both out.
     } catch (_) {}
   }
 
