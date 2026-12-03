@@ -9,7 +9,7 @@ import { exportWordsToCsv, downloadCsvFile } from "@/lib/export";
 import { exportWordsToAnki, downloadAnkiFile } from "@/lib/anki";
 import { getStoredSettings, saveStoredSettings, type UserSettings, type PracticeMode } from "@/lib/settings";
 import { fetchCloudSettings, saveCloudSettings, type CloudUserSettings } from "@/lib/settings-sync";
-import { canSpeak, speak } from "@/lib/speech";
+import { canSpeak, detectVoiceGender, speak } from "@/lib/speech";
 import { DownloadIcon, SpeakerIcon } from "@/components/Icons";
 import { SegmentedControl } from "@/components/SegmentedControl";
 import { SelectMenu } from "@/components/SelectMenu";
@@ -282,6 +282,9 @@ export default function SettingsPage() {
       practiceMode: nextMode,
     });
   }
+
+  const lockedVoice = availableVoices.find((v) => v.voiceURI === settings.voiceURI);
+  const lockedVoiceGender = lockedVoice ? detectVoiceGender(lockedVoice) : "unknown";
 
   return (
     <div className="mx-auto max-w-4xl grid gap-8 pb-16">
@@ -1120,9 +1123,16 @@ export default function SettingsPage() {
                   key={g.id}
                   type="button"
                   onClick={() => {
-                    update({ voiceGender: g.id as UserSettings["voiceGender"] });
-                    speak("Testing " + g.label, "en-US", { gender: g.id as UserSettings["voiceGender"] });
-                  }}
+                const genderId = g.id as UserSettings["voiceGender"];
+                const lockConflicts =
+                  genderId !== "auto" &&
+                  Boolean(settings.voiceURI) &&
+                  lockedVoiceGender !== "unknown" &&
+                  lockedVoiceGender !== genderId;
+                if (lockConflicts) update({ voiceGender: genderId, voiceURI: "" });
+                else update({ voiceGender: genderId });
+                speak("Testing " + g.label, "en-US", { gender: genderId });
+              }}
                   className={`flex flex-col items-start gap-1 p-3.5 rounded-2xl border text-start transition-all cursor-pointer ${
                     isSelected
                       ? "border-subtitle bg-subtitle/10 text-ink ring-2 ring-subtitle shadow-xs"
@@ -1208,7 +1218,13 @@ export default function SettingsPage() {
               ariaLabel="Lock specific browser voice"
               value={settings.voiceURI || ""}
               onChange={(uri) => {
-                update({ voiceURI: uri });
+                const voice = availableVoices.find((v) => v.voiceURI === uri);
+                const detected = voice ? detectVoiceGender(voice) : "unknown";
+                if (uri && detected !== "unknown") {
+                  update({ voiceURI: uri, voiceGender: detected });
+                } else {
+                  update({ voiceURI: uri });
+                }
                 if (uri) {
                   speak("Voice locked to this speaker", "en-US", { voiceURI: uri });
                 }
@@ -1222,6 +1238,17 @@ export default function SettingsPage() {
                   .map((v) => ({ value: v.voiceURI, label: `${v.name} (${v.lang})` })),
               ]}
             />
+          <p className="text-xs text-muted">
+            {settings.voiceURI
+              ? lockedVoice
+                ? settings.voiceGender !== "auto" &&
+                  lockedVoiceGender !== "unknown" &&
+                  lockedVoiceGender !== settings.voiceGender
+                  ? `Detected: ${lockedVoiceGender} voice — conflicts with your gender setting, so your gender choice is used instead.`
+                  : `Detected: ${lockedVoiceGender} voice. This voice is always used for this language.`
+                : "This voice is not installed in this browser; your gender setting is used instead."
+              : "Picks one consistent, best-matching voice per language."}
+          </p>
           </div>
         ) : null}
       </section>

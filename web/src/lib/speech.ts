@@ -30,22 +30,53 @@ export type SpeakOptions = {
 const FEMALE_NAMES = [
   "female", "woman", "zira", "samantha", "katja", "victoria", "karen", "fiona", "tessa",
   "helena", "hedda", "amira", "salma", "stephanie", "susan", "linda", "joana", "anna", "petra",
-  "leila", "meryem", "zeina", "fatima", "nour", "mariam", "monica", "elena", "lucia"
+  "leila", "laila", "meryem", "zeina", "fatima", "nour", "mariam", "monica", "elena", "lucia",
+  "aria", "jenny", "michelle", "emily", "olivia", "emma", "ava", "sophia",
+  "tracy", "hui", "meijuan", "xiaoxiao", "yunjie", "hsiao", "hazel", "charlotte", "libby",
+  "sonia", "amber", "ashley", "cora", "elizabeth", "jane", "marie", "nancy", "sara", "mia",
+  "laura", "rosa", "sabina", "elvira", "ines", "hoda", "amany", "noora", "sana", "hala",
+  "hanan", "rana", "tala", "sawsan", "rama", "muna", "mai", "layla", "dalia", "yasmin",
 ];
 
 const MALE_NAMES = [
   "male", "man", "david", "george", "alex", "fred", "stefan", "daniel", "oliver", "tarik",
   "shakir", "mark", "richard", "thomas", "paul", "martin", "hans", "maged", "mehdi", "omar",
-  "hassan", "ali", "khalid", "naayf", "pablo", "jorge", "alain"
+  "hassan", "ali", "khalid", "naayf", "pablo", "jorge", "alain", "guy", "james", "brian",
+  "ryan", "tony", "kangkang", "yunxi", "yunyang", "hamed", "basil", "davis", "andrew",
+  "christopher", "eric", "jacob", "roger", "tom", "william", "liam", "connor", "nathan",
 ];
+
+// Voice names that clearly belong to one engine/gender but contain no keyword
+// above. Covers the common Chrome, Edge, Windows and macOS voice packs.
+const FEMALE_PATTERNS =
+  /(google\s*us\s*english|google\s*uk\s*english\s*female|microsoft\s*aria|microsoft\s*jenny|microsoft\s*zira|microsoft\s*susan|microsoft\s*linda|microsoft\s*eva|microsoft\s*xiaoxiao|microsoft\s*yunjie|samantha.*enhanced|natural\s*female|\bfemale\b|\bwoman\b)/i;
+
+const MALE_PATTERNS =
+  /(google\s*uk\s*english\s*male|google\s*espa\xf1ol\s*de\s*estados\s*unidos.*male|microsoft\s*david|microsoft\s*mark|microsoft\s*guy|microsoft\s*james|microsoft\s*brian|microsoft\s*kangkang|microsoft\s*yunxi|natural\s*male|\bmale\b|\bman\b)/i;
 
 export function detectVoiceGender(voice: SpeechSynthesisVoice): "female" | "male" | "unknown" {
   const name = (voice.name + " " + voice.voiceURI).toLowerCase();
-  const isFemale = FEMALE_NAMES.some((k) => name.includes(k));
-  const isMale = MALE_NAMES.some((k) => name.includes(k));
+  const isFemale = FEMALE_NAMES.some((k) => name.includes(k)) || FEMALE_PATTERNS.test(voice.name + " " + voice.voiceURI);
+  const isMale = MALE_NAMES.some((k) => name.includes(k)) || MALE_PATTERNS.test(voice.name + " " + voice.voiceURI);
   if (isFemale && !isMale) return "female";
   if (isMale && !isFemale) return "male";
   return "unknown";
+}
+
+function voiceQualityScore(name: string, localService: boolean): number {
+  const n = name.toLowerCase();
+  let score = 0;
+  if (n.includes("natural") || n.includes("neural") || n.includes("premium")) score += 3;
+  if (n.includes("online")) score += 2;
+  if (n.includes("google")) score += 2;
+  if (n.includes("microsoft")) score += 1;
+  if (!localService) score += 1; // remote voices typically sound better
+  return score;
+}
+
+function voiceMatchesLang(voice: SpeechSynthesisVoice, prefix: string): boolean {
+  const lang = (voice.lang || "").toLowerCase().replace("_", "-");
+  return lang === prefix || lang.startsWith(prefix + "-");
 }
 
 /**
@@ -58,43 +89,42 @@ export function pickConsistentVoice(
   gender: VoiceGender,
   voiceURI?: string
 ): SpeechSynthesisVoice | undefined {
-  if (voiceURI) {
-    const matched = voices.find((v) => v.voiceURI === voiceURI);
-    if (matched) return matched;
-  }
+  const langVoices = voices.filter((v) => voiceMatchesLang(v, prefix));
 
-  // Filter voices matching the requested language prefix (e.g. "en")
-  const langVoices = voices.filter((v) => {
-    const l = (v.lang || "").toLowerCase();
-    return l.startsWith(prefix) || l.replace("_", "-").startsWith(prefix);
-  });
+  // 1. An explicitly locked voice wins, unless it contradicts the selected
+  //    gender (e.g. a female voice locked while "Man" is selected). That
+  //    conflict is what made the same word speak with different genders.
+  if (voiceURI) {
+    const locked = voices.find((v) => v.voiceURI === voiceURI);
+    if (locked) {
+      const lockedGender = detectVoiceGender(locked);
+      const compatible = gender === "auto" || lockedGender === "unknown" || lockedGender === gender;
+      if (compatible) return locked;
+    }
+  }
 
   if (langVoices.length === 0) return undefined;
 
-  // Filter by requested gender if specified
-  const genderMatched =
-    gender !== "auto"
-      ? langVoices.filter((v) => detectVoiceGender(v) === gender)
-      : langVoices;
+  // 2. Rank deterministically: exact gender matches first, then voices whose
+  //    gender cannot be detected, and only then the opposite gender — so a
+  //    preference is never silently dropped in favour of a random voice.
+  const rank = (voice: SpeechSynthesisVoice): number => {
+    if (gender === "auto") return 0;
+    const detected = detectVoiceGender(voice);
+    if (detected === gender) return 0;
+    if (detected === "unknown") return 1;
+    return 2;
+  };
 
-  const candidatePool = genderMatched.length > 0 ? genderMatched : langVoices;
-
-  // Sort candidate voices deterministically:
-  // 1. Natural / Online / High-quality voices first (e.g. Google, Natural, Microsoft Online)
-  // 2. Stable alphabetical order by name so the choice never flips randomly
-  return candidatePool.slice().sort((a, b) => {
-    const aName = a.name.toLowerCase();
-    const bName = b.name.toLowerCase();
-    const aQuality =
-      (aName.includes("natural") || aName.includes("online") || aName.includes("google") ? 2 : 0) +
-      (!a.localService ? 1 : 0);
-    const bQuality =
-      (bName.includes("natural") || bName.includes("online") || bName.includes("google") ? 2 : 0) +
-      (!b.localService ? 1 : 0);
-
-    if (bQuality !== aQuality) return bQuality - aQuality;
-    return a.name.localeCompare(b.name);
-  })[0];
+  return langVoices
+    .slice()
+    .sort((a, b) => {
+      const genderDiff = rank(a) - rank(b);
+      if (genderDiff !== 0) return genderDiff;
+      const qualityDiff = voiceQualityScore(b.name, b.localService) - voiceQualityScore(a.name, a.localService);
+      if (qualityDiff !== 0) return qualityDiff;
+      return a.name.localeCompare(b.name);
+    })[0];
 }
 
 let activeAudio: HTMLAudioElement | null = null;
@@ -135,6 +165,20 @@ export function playRemoteTTS(text: string, lang: string): boolean {
   }
 }
 
+function readVoices(): SpeechSynthesisVoice[] {
+  try {
+    return window.speechSynthesis.getVoices() || [];
+  } catch {
+    return [];
+  }
+}
+
+function hasLanguageVoice(voices: SpeechSynthesisVoice[], prefix: string): boolean {
+  return voices.some((voice) => voiceMatchesLang(voice, prefix));
+}
+
+let speakSequence = 0;
+
 /** Reads text aloud with customizable voice, gender (man/woman), tone, or high-definition remote fallback. */
 export function speak(text: string, lang: string, options?: SpeakOptions | number): void {
   if (typeof window === "undefined") return;
@@ -146,31 +190,9 @@ export function speak(text: string, lang: string, options?: SpeakOptions | numbe
   const effectiveLang = lang && lang !== "auto" ? lang : hasArabic ? "ar" : "en";
   const prefix = effectiveLang.toLowerCase().slice(0, 2);
 
-  // 1. If SpeechSynthesis is available and has an Arabic voice, use it so gender & pitch apply!
-  // If no local voice exists for this language, fallback to remote TTS.
   if (!("speechSynthesis" in window)) {
     playRemoteTTS(cleanText, prefix);
     return;
-  }
-
-  const voices = window.speechSynthesis.getVoices();
-  const langVoices = voices.filter((v) => {
-    const l = (v.lang || "").toLowerCase();
-    return l.startsWith(prefix) || l.replace("_", "-").startsWith(prefix);
-  });
-
-  // If the browser doesn't have a voice for this language (e.g. Arabic on older Windows without language pack),
-  // fallback to remote Google TTS
-  if (langVoices.length === 0) {
-    playRemoteTTS(cleanText, prefix);
-    return;
-  }
-
-  // 3. Otherwise, use SpeechSynthesis with user preferences
-  if (activeAudio) {
-    activeAudio.pause();
-    activeAudio.currentTime = 0;
-    activeAudio = null;
   }
 
   const userSettings = getStoredSettings();
@@ -185,49 +207,110 @@ export function speak(text: string, lang: string, options?: SpeakOptions | numbe
           ...(options || {}),
         };
 
-  const targetLocale = LANG_LOCALES[prefix] || (effectiveLang !== "auto" ? effectiveLang : "en-US");
-
-  const utterance = new SpeechSynthesisUtterance(cleanText);
-  utterance.lang = targetLocale;
-
-  let rate = opts.rate ?? 0.95;
-  let pitch = opts.pitch ?? 1.0;
-
-  // Tone adjustments
-  const tone = opts.tone || "soft";
-  if (tone === "soft") {
-    rate = Math.max(0.75, rate * 0.92);
-    pitch = pitch * 0.97;
-  } else if (tone === "deep") {
-    pitch = pitch * 0.82;
-  } else if (tone === "energetic") {
-    rate = rate * 1.08;
-    pitch = pitch * 1.1;
-  }
-
-  // Gender adjustments
+  const synth = window.speechSynthesis;
+  const sequence = ++speakSequence;
   const gender = opts.gender || "female";
-  if (gender === "male") {
-    pitch = Math.max(0.65, pitch * 0.88);
-  } else if (gender === "female") {
-    pitch = Math.min(1.35, pitch * 1.12);
+
+  const startWithVoices = (voices: SpeechSynthesisVoice[]) => {
+    if (sequence !== speakSequence) return;
+
+    // No installed voice for this language (e.g. Arabic on a system without
+    // the language pack): fall back to the remote high-quality voice.
+    if (!hasLanguageVoice(voices, prefix)) {
+      playRemoteTTS(cleanText, prefix);
+      return;
+    }
+
+    const targetLocale = LANG_LOCALES[prefix] || (effectiveLang !== "auto" ? effectiveLang : "en-US");
+    const utterance = new SpeechSynthesisUtterance(cleanText);
+    utterance.lang = targetLocale;
+
+    let rate = opts.rate ?? 0.95;
+    let pitch = opts.pitch ?? 1.0;
+
+    // Tone adjustments
+    const tone = opts.tone || "soft";
+    if (tone === "soft") {
+      rate = Math.max(0.75, rate * 0.92);
+      pitch = pitch * 0.97;
+    } else if (tone === "deep") {
+      pitch = pitch * 0.82;
+    } else if (tone === "energetic") {
+      rate = rate * 1.08;
+      pitch = pitch * 1.1;
+    }
+
+    // Gender adjustments only when the chosen voice cannot express the
+    // requested gender itself; otherwise the pitch shift would distort it.
+    const chosenVoice = pickConsistentVoice(voices, prefix, gender, opts.voiceURI);
+    const chosenGender = chosenVoice ? detectVoiceGender(chosenVoice) : "unknown";
+    if (gender !== "auto" && chosenGender !== gender) {
+      if (gender === "male") {
+        pitch = Math.max(0.65, pitch * 0.88);
+      } else if (gender === "female") {
+        pitch = Math.min(1.35, pitch * 1.12);
+      }
+    }
+
+    utterance.rate = rate;
+    utterance.pitch = pitch;
+    if (chosenVoice) utterance.voice = chosenVoice;
+
+    if (activeAudio) {
+      activeAudio.pause();
+      activeAudio.currentTime = 0;
+      activeAudio = null;
+    }
+
+    try {
+      synth.cancel();
+      synth.speak(utterance);
+    } catch {
+      playRemoteTTS(cleanText, prefix);
+    }
+  };
+
+  const voices = readVoices();
+  if (hasLanguageVoice(voices, prefix)) {
+    startWithVoices(voices);
+    return;
   }
 
-  utterance.rate = rate;
-  utterance.pitch = pitch;
+  // Chrome/Edge frequently return an empty voice list on the first call and
+  // fire "voiceschanged" shortly after. Speaking in that window silently uses
+  // the OS default voice — exactly what made the speaker flip between a woman
+  // and a man depending on timing. Wait for the list before deciding.
+  let settled = false;
 
-  const chosenVoice = pickConsistentVoice(voices, prefix, opts.gender || "female", opts.voiceURI);
-  if (chosenVoice) {
-    utterance.voice = chosenVoice;
+  const finish = () => {
+    if (settled) return;
+    settled = true;
+    try {
+      synth.removeEventListener?.("voiceschanged", onVoicesChanged);
+    } catch {
+      // ignore
+    }
+    startWithVoices(readVoices());
+  };
+
+  const onVoicesChanged = () => {
+    if (hasLanguageVoice(readVoices(), prefix)) finish();
+  };
+
+  try {
+    synth.addEventListener?.("voiceschanged", onVoicesChanged);
+  } catch {
+    // ignore
   }
-
-  window.speechSynthesis.cancel();
-  window.speechSynthesis.speak(utterance);
+  // Last-resort timeout: speak with whatever voice list the platform has, or
+  // fall back to the remote voice when the language still has no voice.
+  setTimeout(finish, 1500);
 }
 
 /** Immediately cancels all active audio and synthetic speech */
 export function cancelSpeech(): void {
   if (typeof window === "undefined") return;
+  speakSequence += 1;
   if (activeAudio) {
     try {
       activeAudio.pause();
