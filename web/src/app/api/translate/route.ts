@@ -475,8 +475,8 @@ async function handleTranslate(
     // Provider: Google Translate (Default primary)
     // -------------------------------------------------------------------------
     const dtParams = forceExact
-      ? "&dt=t&dt=bd&dt=rm&dt=at&dt=rw"
-      : "&dt=t&dt=bd&dt=rm&dt=qca&dt=sp&dt=at&dt=rw";
+      ? "&dt=t&dt=bd&dt=rm&dt=at&dt=rw&dt=md"
+      : "&dt=t&dt=bd&dt=rm&dt=qca&dt=sp&dt=at&dt=rw&dt=md";
 
     const url = `https://translate.googleapis.com/translate_a/single?client=dict-chrome-ex&sl=${encodeURIComponent(
       src,
