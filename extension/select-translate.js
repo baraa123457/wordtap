@@ -443,12 +443,14 @@
       position: fixed;
       display: none;
       flex-direction: column;
-      gap: 6px;
-      min-width: 210px;
-      max-width: min(340px, calc(100vw - 16px));
+      gap: 10px;
+      width: 320px;
+      max-width: calc(100vw - 16px);
+      max-height: calc(100vh - 24px);   /* never taller than the screen; body scrolls */
+      transition: width 0.12s ease;
+      padding: 12px 14px 12px;
       direction: ltr;
-      padding: 10px 13px 10px;
-      background: rgba(14, 16, 34, 0.95);
+      background: rgba(16, 18, 38, 0.97);
       backdrop-filter: blur(20px);
       -webkit-backdrop-filter: blur(20px);
       color: #ffffff;
@@ -470,22 +472,27 @@
     /* ── Header: word · edit · badges · speaker ………… close ── */
     .card-top {
       display: flex;
-      flex-wrap: wrap;            /* actions drop to their own line instead of overlapping */
-      align-items: center;
+      align-items: flex-start;
       justify-content: space-between;
-      gap: 6px 8px;
+      gap: 8px;
       cursor: grab;
       user-select: none;
-      padding-right: 28px;        /* reserve room for the absolute close button */
     }
     .orig-wrap {
       display: flex;
-      flex-wrap: wrap;            /* badges wrap under the word on narrow cards */
-      align-items: center;
-      gap: 4px 6px;
-      flex: 1 1 140px;
+      flex-direction: column;
+      gap: 0;
+      flex: 1;
       min-width: 0;
     }
+    .word-line {
+      display: flex;
+      align-items: center;
+      flex-wrap: wrap;            /* badges only drop to a 2nd line for very long words */
+      gap: 6px 6px;
+      min-width: 0;
+    }
+
     .orig {
       flex: 0 1 auto;
       min-width: 0;
@@ -589,12 +596,11 @@
       padding: 3px;
       border-radius: 6px;
       flex: none;
-      transition: color 0.15s, transform 0.1s, background-color 0.15s;
+      transition: color 0.15s, background-color 0.15s;
     }
     .speak-btn:hover {
       color: #ffe270;
       background: rgba(250, 204, 59, 0.16);
-      transform: scale(1.1);
     }
     .speak-btn.speaking { color: #facc3b; background: rgba(250, 204, 59, 0.18); }
     .speak-btn.speaking .wave-1 { animation: soundwave 0.5s infinite alternate ease-in-out; }
@@ -612,14 +618,14 @@
       font-weight: 700;
       padding: 2px 8px;
       border-radius: 999px;
-      background: rgba(250, 204, 59, 0.16);
+      background: rgba(250, 204, 59, 0.14);
       color: #ffd23f;
       border: 1px solid rgba(250, 204, 59, 0.4);
       letter-spacing: 0.2px;
       white-space: nowrap;
       text-transform: lowercase;
       flex: none;
-      unicode-bidi: isolate;      /* keep "noun · اسم" from reordering */
+      unicode-bidi: isolate;
     }
     .vform-badge {
       display: none;
@@ -629,52 +635,10 @@
       font-weight: 800;
       padding: 2px 8px;
       border-radius: 999px;
-      background: rgba(96, 165, 250, 0.18);
+      background: rgba(96, 165, 250, 0.16);
       color: #93c5fd;
-      border: 1px solid rgba(96, 165, 250, 0.4);
+      border: 1px solid rgba(96, 165, 250, 0.38);
       letter-spacing: 0.2px;
-      white-space: nowrap;
-    }
-
-    .wt-open-btn {
-      display: inline-flex;
-      align-items: center;
-      gap: 4px;
-      background: rgba(250, 204, 59, 0.12);
-      color: #facc3b;
-      border: 1px solid rgba(250, 204, 59, 0.32);
-      border-radius: 6px;
-      padding: 3px 7px;
-      font: 700 10.5px/1 inherit;
-      cursor: pointer;
-      transition: all 0.12s;
-    }
-    .wt-open-btn:hover {
-      background: rgba(250, 204, 59, 0.24);
-      border-color: #facc3b;
-      color: #ffffff;
-    }
-
-    .actions-wrap {
-      display: flex;
-      align-items: center;
-      gap: 6px;
-      flex: none;
-      margin-left: auto;          /* stay right-aligned when wrapped to its own line */
-    }
-    .wt-open-btn, .save-btn { white-space: nowrap; flex: none; }
-
-    .save-btn {
-      display: inline-flex;
-      align-items: center;
-      gap: 3px;
-      background: #facc3b;
-      color: #12152e;
-      border: 1px solid #d4a311;
-      border-radius: 6px;
-      padding: 3px 8px;
-      font: 700 11.5px/1 inherit;
-      cursor: pointer;
       white-space: nowrap;
       flex: none;
     }
@@ -691,8 +655,7 @@
       border: none;
       color: #959cc2;
       cursor: pointer;
-      border-radius: 6px;
-      transition: all 0.15s ease;
+      border-radius: 7px;
       padding: 0;
     }
     .close-btn:hover { color: #ffffff; background: rgba(239, 68, 68, 0.35); }
@@ -711,6 +674,7 @@
     }
     .card-body > * { flex: none; }
 
+    /* Translation */
     .tr-row {
       display: flex;
       align-items: flex-start;
@@ -755,6 +719,7 @@
       align-items: center;
       gap: 4px 6px;
       font-size: 11.5px;
+      flex-wrap: wrap;
       color: #cbd5e1;
       background: rgba(250, 204, 59, 0.12);
       border: 1px solid rgba(250, 204, 59, 0.3);
@@ -781,6 +746,7 @@
       flex-wrap: wrap;
       gap: 6px;
     }
+    .tr-row:has(.tr[dir="rtl"]) ~ .alts-row { direction: rtl; }
     .alt-chip {
       max-width: 100%;
       border: 1px solid rgba(255, 255, 255, 0.16);
@@ -795,7 +761,7 @@
       white-space: normal;        /* a long suggestion wraps inside its own pill */
       overflow-wrap: anywhere;
       cursor: pointer;
-      unicode-bidi: plaintext;    /* each Arabic/English chip picks its own direction */
+      unicode-bidi: plaintext;
       transition: all 0.12s ease;
     }
     .alt-chip:hover {
