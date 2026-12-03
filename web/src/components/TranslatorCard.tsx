@@ -454,6 +454,11 @@ export function TranslatorCard({
   const [showAllDefinitions, setShowAllDefinitions] = useState(false);
   const [showAllAlternatives, setShowAllAlternatives] = useState(false);
 
+  // Start with definitions collapsed whenever the translated word changes.
+  useEffect(() => {
+    setShowAllDefinitions(false);
+  }, [result?.text]);
+
   const effectivePartsOfSpeech = useMemo(() => {
     const list = [...(result?.partsOfSpeech || [])];
     if (activeVerbConjugation) {
@@ -1375,22 +1380,20 @@ type BrowserSpeechRecognitionConstructor = new () => BrowserSpeechRecognitionIns
                     <span>Definitions</span>
                     <span className="text-[11px] font-normal text-muted opacity-80">(معاني الكلمة)</span>
                   </span>
-                  {sourceDefinitionsList.length > 2 && (
-                    <button
-                      type="button"
-                      onClick={() => setShowAllDefinitions((prev) => !prev)}
-                      className="text-[11px] font-semibold text-subtitle hover:underline cursor-pointer flex items-center gap-0.5"
-                    >
-                      {showAllDefinitions
-                        ? "Show less (أقل) ↑"
-                        : `+${sourceDefinitionsList.length - 2} more (المزيد) ↓`}
-                    </button>
-                  )}
+                  <button
+                    type="button"
+                    onClick={() => setShowAllDefinitions((prev) => !prev)}
+                    className="text-[11px] font-semibold text-subtitle hover:underline cursor-pointer flex items-center gap-0.5"
+                  >
+                    {showAllDefinitions
+                      ? "Show less (أقل) ↑"
+                      : `+${sourceDefinitionsList.length} more (المزيد) ↓`}
+                  </button>
                 </div>
 
-                <div className="space-y-1.5">
-                  {(showAllDefinitions ? sourceDefinitionsList : sourceDefinitionsList.slice(0, 2)).map(
-                    (def, dIdx) => {
+                {showAllDefinitions ? (
+                  <div className="space-y-1.5">
+                    {sourceDefinitionsList.map((def, dIdx) => {
                       const p = (def.partOfSpeech || "").toLowerCase();
                       const meta = POS_BADGES[p] || {
                         en: p,
@@ -1410,9 +1413,9 @@ type BrowserSpeechRecognitionConstructor = new () => BrowserSpeechRecognitionIns
                           <span className="flex-1 select-text">{def.text}</span>
                         </div>
                       );
-                    },
-                  )}
-                </div>
+                    })}
+                  </div>
+                ) : null}
               </div>
             ) : null}
 
