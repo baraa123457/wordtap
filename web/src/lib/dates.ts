@@ -44,76 +44,98 @@ export type EffectiveStats = {
 };
 
 /**
- * Calculates the consecutive daily practice streak from word review history and stats.
- * Inspects all unique calendar dates on which words were practiced.
- * If the streak was cold (no practice yet today or missed days), practicing today
- * continues and increments the existing streak rather than restarting it at 1.
+ * A streak survives until this many calendar days have passed since the last practice day:
+ *   practiced yesterday (1 day ago) -> cold, 2 days left
+ *   practiced 2 days ago            -> cold, 1 day left
+ *   practiced 3+ days ago           -> the streak has expired
+ * Keep in sync with record_practice() in supabase/migrations/021_honest_cold_streak.sql.
+ */
+export const STREAK_EXPIRY_DAYS = 3;
+
+/** Days left to save a cold streak (0 = expired). */
+export function coldDaysLeftFor(daysSinceLastPractice: number): number {
+  return Math.max(0, STREAK_EXPIRY_DAYS - daysSinceLastPractice);
+}
+
+type PracticedWord = { last_practiced?: string | null };
+
+/** Every calendar day (YYYY-MM-DD) on which the learner practised, from stats and word history. */
+function practiceDateSet(words: PracticedWord[], stats: Stats): Set<string> {
+  const dates = new Set<string>();
+  if (stats.last_practice_date) dates.add(stats.last_practice_date);
+  for (const w of words) {
+    if (w.last_practiced) dates.add(localDateString(new Date(w.last_practiced)));
+  }
+  return dates;
+}
+
+/** Latest practice day strictly before `today`, or "" when there is none. */
+function latestPracticeDayBefore(dates: Set<string>, today: string): string {
+  let latest = "";
+  for (const d of dates) {
+    if (d < today && d > latest) latest = d;
+  }
+  return latest;
+}
+
+/** The stored current streak. Never use best_streak here: it is a record, not the current run. */
+function storedStreak(stats: Stats): number {
+  return Math.max(stats.streak || 0, 0);
+}
+
+/**
+ * Calculates the current daily practice streak from word review history and stats.
+ * - Practiced today: continues the streak if it was still alive (practiced within the
+ *   last STREAK_EXPIRY_DAYS - 1 days), otherwise a new streak starts at 1.
+ * - Not practiced yet today: the streak is shown while it is alive, and is 0 once expired.
  */
 export function calculateStreakFromWords(
-  words: { last_practiced?: string | null }[],
+  words: PracticedWord[],
   stats: Stats,
   today: string = localDateString(),
 ): number {
-  const practiceDates = new Set<string>();
+  const dates = practiceDateSet(words, stats);
+  const current = storedStreak(stats);
 
-  // Add recorded date from user_stats
-  if (stats.last_practice_date) {
-    practiceDates.add(stats.last_practice_date);
+  if (dates.size === 0) {
+    return current;
   }
 
-  // Add all dates when any word was actually practiced
-  for (const w of words) {
-    if (w.last_practiced) {
-      practiceDates.add(localDateString(new Date(w.last_practiced)));
-    }
-  }
+  // Was the streak still alive going into today? (a legacy streak without any date counts as alive)
+  const prev = latestPracticeDayBefore(dates, today);
+  const alive = prev ? coldDaysLeftFor(daysDifference(prev, today)) > 0 : current > 0;
 
-  const baseStreak = Math.max(stats.streak || 0, stats.best_streak || 0, 0);
-
-  if (practiceDates.size === 0) {
-    return baseStreak;
-  }
-
-  const practicedToday = practiceDates.has(today);
-
-  // If the user practiced today:
-  if (practicedToday) {
-    // 1. Calculate consecutive days ending today
+  if (dates.has(today)) {
+    // Consecutive days ending today, according to the practice history
     let consecutive = 1;
     let checkDate = previousDay(today);
-    while (practiceDates.has(checkDate)) {
+    while (dates.has(checkDate)) {
       consecutive++;
       checkDate = previousDay(checkDate);
     }
 
-    // 2. If the user had an existing streak and reignited a cold streak today,
-    // continue and advance the existing streak (+1) rather than dropping it to 1!
+    // If today was already recorded in user_stats the stored streak already includes it.
     const wasAlreadyRecordedToday = stats.last_practice_date === today;
-    const continuedStreak = wasAlreadyRecordedToday ? baseStreak : baseStreak + 1;
+    const continued = wasAlreadyRecordedToday ? current : alive ? current + 1 : 1;
 
-    return Math.max(continuedStreak, consecutive, 1);
+    return Math.max(continued, consecutive, 1);
   }
 
-  // Not practiced today yet: preserve existing streak intact while cold
-  return baseStreak;
+  return alive ? current : 0;
 }
 
 /** Streak and today's XP as the learner should see them right now. */
 export function effectiveStats(
   stats: Stats,
   today: string = localDateString(),
-  words?: { last_practiced?: string | null }[],
+  words?: PracticedWord[],
 ): EffectiveStats {
-  const baseStreak = Math.max(stats.streak || 0, stats.best_streak || 0, 0);
-  const last = stats.last_practice_date;
-  const practicedToday =
-    last === today ||
-    (words?.some(
-      (w) => w.last_practiced && localDateString(new Date(w.last_practiced)) === today,
-    ) ?? false);
+  const current = storedStreak(stats);
+  const dates = practiceDateSet(words ?? [], stats);
+  const practicedToday = dates.has(today);
 
   if (practicedToday) {
-    const computedStreak = words ? calculateStreakFromWords(words, stats, today) : Math.max(baseStreak, 1);
+    const computedStreak = words ? calculateStreakFromWords(words, stats, today) : Math.max(current, 1);
     return {
       streak: Math.max(computedStreak, 1),
       todayXp: stats.today_xp,
@@ -123,32 +145,22 @@ export function effectiveStats(
     };
   }
 
-  // Find latest practice date across user_stats and word review timestamps
-  let lastDate = last || "";
-  if (words && words.length > 0) {
-    for (const w of words) {
-      if (w.last_practiced) {
-        const dStr = localDateString(new Date(w.last_practiced));
-        if (!lastDate || dStr > lastDate) {
-          lastDate = dStr;
-        }
-      }
+  // Not practiced today yet: the streak is cold while it can still be saved.
+  if (current > 0) {
+    const prev = latestPracticeDayBefore(dates, today);
+    const daysSince = prev ? daysDifference(prev, today) : 1; // legacy streak without a date
+    const left = coldDaysLeftFor(daysSince);
+    if (left > 0) {
+      return {
+        streak: current,
+        todayXp: 0,
+        practicedToday: false,
+        isCold: true,
+        coldDaysLeft: left,
+      };
     }
   }
 
-  // Not practiced today yet:
-  if (baseStreak > 0) {
-    // Streak is cold: user has not practiced today yet.
-    // Preserves streak count so practicing today continues it!
-    const daysSince = lastDate ? daysDifference(lastDate, today) : 1;
-    return {
-      streak: baseStreak,
-      todayXp: 0,
-      practicedToday: false,
-      isCold: true,
-      coldDaysLeft: Math.max(1, 3 - Math.min(daysSince, 2)),
-    };
-  }
-
+  // No streak, or it expired: nothing to save any more.
   return { streak: 0, todayXp: 0, practicedToday: false, isCold: false, coldDaysLeft: 0 };
 }
