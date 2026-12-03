@@ -401,7 +401,9 @@
   // ── Shadow DOM Host for Style Isolation ─────────────────────────────────
   const host = document.createElement("div");
   host.setAttribute("id", "wordtap-select-host");
-  host.style.cssText = "all:initial;position:fixed;z-index:2147483647;top:0;left:0;pointer-events:none;";
+  // NOTE: `all:initial` does NOT reset `direction` / `unicode-bidi`, so an RTL host
+  // page would flip the whole card. Force LTR chrome explicitly.
+  host.style.cssText = "all:initial;direction:ltr;unicode-bidi:isolate;position:fixed;z-index:2147483647;top:0;left:0;pointer-events:none;";
   const shadow = host.attachShadow({ mode: "open" });
 
   shadow.innerHTML = `
@@ -440,7 +442,8 @@
       flex-direction: column;
       gap: 6px;
       min-width: 210px;
-      max-width: 320px;
+      max-width: min(340px, calc(100vw - 16px));
+      direction: ltr;
       padding: 10px 13px 10px;
       background: rgba(14, 16, 34, 0.95);
       backdrop-filter: blur(20px);
@@ -464,18 +467,20 @@
     /* Draggable header row */
     .card-top {
       display: flex;
+      flex-wrap: wrap;            /* actions drop to their own line instead of overlapping */
       align-items: center;
       justify-content: space-between;
-      gap: 6px;
+      gap: 6px 8px;
       cursor: grab;
       user-select: none;
-      padding-right: 26px;
+      padding-right: 28px;        /* reserve room for the absolute close button */
     }
     .orig-wrap {
       display: flex;
+      flex-wrap: wrap;            /* badges wrap under the word on narrow cards */
       align-items: center;
-      gap: 4px;
-      flex: 1;
+      gap: 4px 6px;
+      flex: 1 1 140px;
       min-width: 0;
     }
     .orig {
@@ -593,6 +598,8 @@
       letter-spacing: 0.2px;
       white-space: nowrap;
       text-transform: lowercase;
+      flex: none;
+      unicode-bidi: isolate;      /* keep "noun · اسم" from reordering */
     }
 
     .vform-badge {
@@ -632,9 +639,11 @@
     .actions-wrap {
       display: flex;
       align-items: center;
-      gap: 4px;
+      gap: 6px;
       flex: none;
+      margin-left: auto;          /* stay right-aligned when wrapped to its own line */
     }
+    .wt-open-btn, .save-btn { white-space: nowrap; flex: none; }
 
     .save-btn {
       display: inline-flex;
@@ -775,6 +784,7 @@
       font-size: 11px;
       font-family: inherit;
       cursor: pointer;
+      unicode-bidi: plaintext;    /* each Arabic/English chip picks its own direction */
       transition: all 0.12s ease;
     }
     .alt-chip:hover {
