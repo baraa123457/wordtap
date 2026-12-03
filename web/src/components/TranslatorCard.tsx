@@ -1399,7 +1399,7 @@ type BrowserSpeechRecognitionConstructor = new () => BrowserSpeechRecognitionIns
                         badge: "bg-surface border-line text-muted",
                       };
                       const defKey = `${p}::${def.text}`;
-                      const isOpen = Boolean(openDefinitions[defKey]);
+                      const isOpen = openDefinitions[defKey] !== false;
                       return (
                         <div
                           key={`sdef-${dIdx}`}
