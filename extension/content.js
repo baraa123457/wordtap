@@ -176,10 +176,9 @@
       .pos-badge{display:none;align-items:center;gap:3px;font-size:9.5px;font-weight:700;padding:1px 6px;border-radius:999px;background:rgba(250,204,59,.15);color:#ffd23f;border:1px solid rgba(250,204,59,.35);white-space:nowrap;text-transform:lowercase}
       .vform-badge{display:none;align-items:center;gap:2px;font-size:9.5px;font-weight:800;padding:1px 6px;border-radius:999px;background:rgba(96,165,250,.18);color:#93c5fd;border:1px solid rgba(96,165,250,.4);white-space:nowrap;letter-spacing:.2px}
       .wt-footer{display:flex;align-items:center;justify-content:space-between;gap:8px;margin-top:6px}
-      .wt-open-btn{display:inline-flex;align-items:center;gap:4px;background:rgba(250,204,59,0.12);color:#facc3b;border:1px solid rgba(250,204,59,0.32);border-radius:6px;padding:2px 6px;font-size:10px;font-weight:700;cursor:pointer;transition:all .12s;margin-left:8px}
-      .wt-open-btn:hover{background:rgba(250,204,59,0.24);border-color:#facc3b;color:#fff;transform:translateY(-1px)}
-      .wt-open-btn svg:first-child{width:10px;height:10px}
-      .wt-open-btn svg:last-child{width:8px;height:8px}
+      .wt-open-btn{display:inline-flex;align-items:center;gap:3px;background:rgba(250,204,59,0.10);color:#facc3b;border:1px solid rgba(250,204,59,0.28);border-radius:5px;padding:1px 5px;font-size:9px;font-weight:700;cursor:pointer;transition:all .12s;margin-left:6px}
+      .wt-open-btn:hover{background:rgba(250,204,59,0.20);border-color:#facc3b;color:#fff;transform:translateY(-1px)}
+      .wt-open-btn svg{width:9px;height:9px}
       .spk-btn{background:none;border:none;color:#facc3b;cursor:pointer;padding:2px 4px;border-radius:5px;display:inline-flex;align-items:center;transition:transform .1s,color .1s}
       .spk-btn:hover{color:#ffe270;transform:scale(1.15)}
       .spk-btn.speaking{color:#facc3b}
@@ -243,12 +242,11 @@
       <div class="wt-footer">
         <div class="saved"></div>
         <button class="wt-open-btn" title="Open in WordTap Dashboard to see more details" aria-label="Open in WordTap Dashboard">
-          <svg width="12" height="12" viewBox="0 0 24 24" fill="none">
-            <rect width="24" height="24" rx="6" fill="#facc3b"/>
-            <path d="M5.5 7.5L8.5 16.5L12 10L15.5 16.5L18.5 7.5" stroke="#12152e" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"/>
+          <svg width="9" height="9" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round">
+            <path d="M5.5 7.5L8.5 16.5L12 10L15.5 16.5L18.5 7.5"/>
           </svg>
           <span>WordTap</span>
-          <svg width="10" height="10" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round">
+          <svg width="8" height="8" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round">
             <path d="M7 17L17 7"/><path d="M7 7h10v10"/>
           </svg>
         </button>
