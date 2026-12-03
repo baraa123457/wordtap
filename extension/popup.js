@@ -212,6 +212,10 @@ const DEFAULTS = {
   targetLang: "ar",
   selectionMode: "immediate",
   translationProvider: "google",
+  speechRate: 0.92,
+  voiceGender: "female",
+  voiceTone: "soft",
+  voiceURI: "",
 };
 
 chrome.storage.sync.get(DEFAULTS, (s) => {
@@ -512,6 +516,151 @@ const LANG_VOICES = {
   zh: "zh-CN",
 };
 
+const FEMALE_VOICE_HINTS = ["female", "woman", "zira", "samantha", "katja", "victoria", "karen", "fiona", "tessa", "helena", "hedda", "aria", "jenny", "michelle", "emily", "olivia", "emma", "ava", "sophia", "amira", "salma", "zeina", "fatima", "nour", "mariam", "hazel", "charlotte", "libby", "sonia", "hoda", "amany", "laila", "layla", "noora", "sana", "hala", "hanan", "rana", "tala", "rama", "muna"];
+const MALE_VOICE_HINTS = ["male", "man", "david", "george", "alex", "fred", "stefan", "daniel", "oliver", "tarik", "shakir", "mark", "richard", "thomas", "paul", "martin", "hans", "maged", "mehdi", "omar", "hassan", "ali", "khalid", "naayf", "pablo", "jorge", "alain", "guy", "james", "brian", "ryan", "tony", "hamed", "basil", "davis"];
+
+const SPEECH_DEFAULTS = { speechRate: 0.92, voiceGender: "female", voiceTone: "soft", voiceURI: "" };
+
+function detectVoiceGender(voice) {
+  const name = ((voice.name || "") + " " + (voice.voiceURI || "")).toLowerCase();
+  const isFemale = FEMALE_VOICE_HINTS.some((k) => name.includes(k));
+  const isMale = MALE_VOICE_HINTS.some((k) => name.includes(k));
+  if (isFemale && !isMale) return "female";
+  if (isMale && !isFemale) return "male";
+  return "unknown";
+}
+
+function voiceMatchesLang(voice, prefix) {
+  const lang = (voice.lang || "").toLowerCase().replace("_", "-");
+  return lang === prefix || lang.startsWith(prefix + "-");
+}
+
+function voiceQualityScore(voice) {
+  const name = (voice.name || "").toLowerCase();
+  let score = 0;
+  if (name.includes("natural") || name.includes("neural") || name.includes("premium")) score += 3;
+  if (name.includes("online")) score += 2;
+  if (name.includes("google")) score += 2;
+  if (name.includes("microsoft")) score += 1;
+  if (!voice.localService) score += 1;
+  return score;
+}
+
+// Mirrors web/src/lib/speech.ts: an explicit lock wins unless it contradicts
+// the chosen gender; exact gender matches are preferred and ties break
+// deterministically so the speaker never changes between plays.
+function pickConsistentVoice(voices, prefix, gender, voiceURI) {
+  const langVoices = voices.filter((v) => voiceMatchesLang(v, prefix));
+  if (voiceURI) {
+    const locked = voices.find((v) => v.voiceURI === voiceURI);
+    if (locked) {
+      const lockedGender = detectVoiceGender(locked);
+      const compatible = !gender || gender === "auto" || lockedGender === "unknown" || lockedGender === gender;
+      if (compatible) return locked;
+    }
+  }
+  if (langVoices.length === 0) return undefined;
+  const rank = (voice) => {
+    if (!gender || gender === "auto") return 0;
+    const detected = detectVoiceGender(voice);
+    if (detected === gender) return 0;
+    if (detected === "unknown") return 1;
+    return 2;
+  };
+  return langVoices.slice().sort((a, b) => {
+    const genderDiff = rank(a) - rank(b);
+    if (genderDiff !== 0) return genderDiff;
+    const qualityDiff = voiceQualityScore(b) - voiceQualityScore(a);
+    if (qualityDiff !== 0) return qualityDiff;
+    return (a.name || "").localeCompare(b.name || "");
+  })[0];
+}
+
+function shapeSpeech(prefs) {
+  let rate = typeof prefs.rate === "number" && prefs.rate > 0 ? prefs.rate : 0.92;
+  let pitch = 1;
+  const tone = prefs.tone || "soft";
+  if (tone === "soft") {
+    rate = Math.max(0.75, rate * 0.92);
+    pitch = pitch * 0.97;
+  } else if (tone === "deep") {
+    pitch = pitch * 0.82;
+  } else if (tone === "energetic") {
+    rate = rate * 1.08;
+    pitch = pitch * 1.1;
+  }
+  const gender = prefs.gender || "female";
+  if (gender === "male") pitch = Math.max(0.65, pitch * 0.88);
+  else if (gender === "female") pitch = Math.min(1.35, pitch * 1.12);
+  return { rate, pitch };
+}
+
+function readVoices() {
+  try {
+    return window.speechSynthesis.getVoices() || [];
+  } catch (_) {
+    return [];
+  }
+}
+
+// Chrome/Edge often return an empty voice list on the first call and fire
+// "voiceschanged" just after. Speaking immediately uses the OS default voice,
+// which is what made the speaker flip between a woman and a man.
+function withBestVoice(text, code, prefs, onEnd, onFallback) {
+  const synth = window.speechSynthesis;
+  let settled = false;
+  const begin = (voices) => {
+    if (settled) return;
+    settled = true;
+    if (!voices.some((v) => voiceMatchesLang(v, code))) {
+      onFallback();
+      return;
+    }
+    const voice = pickConsistentVoice(voices, code, prefs.gender || "female", prefs.voiceURI || "");
+    if (!voice) {
+      onFallback();
+      return;
+    }
+    const shaped = shapeSpeech(prefs);
+    const utterance = new SpeechSynthesisUtterance(text);
+    utterance.lang = LANG_VOICES[code] || "en-US";
+    utterance.rate = shaped.rate;
+    utterance.pitch = shaped.pitch;
+    utterance.voice = voice;
+    utterance.onend = onEnd;
+    utterance.onerror = onFallback;
+    try {
+      synth.cancel();
+      synth.speak(utterance);
+    } catch (_) {
+      onFallback();
+    }
+  };
+
+  const immediate = readVoices();
+  if (immediate.some((v) => voiceMatchesLang(v, code))) {
+    begin(immediate);
+    return;
+  }
+
+  let timer;
+  const finish = () => {
+    if (settled) return;
+    if (timer) clearTimeout(timer);
+    try {
+      synth.removeEventListener?.("voiceschanged", onChange);
+    } catch (_) {}
+    begin(readVoices());
+  };
+  const onChange = () => {
+    if (readVoices().some((v) => voiceMatchesLang(v, code))) finish();
+  };
+  try {
+    synth.addEventListener?.("voiceschanged", onChange);
+  } catch (_) {}
+  timer = setTimeout(finish, 1500);
+}
+
 function entries() {
   return Object.entries(words).sort((a, b) => (b[1].lastSeen || 0) - (a[1].lastSeen || 0));
 }
@@ -589,89 +738,44 @@ function render() {
       </svg>
     `;
     spk.addEventListener("click", (e) => {
-      e.stopPropagation();
-      const code = (w.src && w.src !== "auto" ? w.src : "en").toLowerCase().slice(0, 2);
-      const fallbackRemote = async () => {
-        try {
-          const res = await send({ type: "tts:speak", text: cleanText, lang: code });
-          if (res && res.ok && res.dataUrl) {
-            const audio = new Audio(res.dataUrl);
-            audio.onended = () => spk.classList.remove("speaking");
-            audio.onerror = () => spk.classList.remove("speaking");
-            await audio.play();
-            return;
-          }
-        } catch (_) {}
-        spk.classList.remove("speaking");
-      };
-
-      spk.classList.add("speaking");
-      if (!("speechSynthesis" in window)) {
-        void fallbackRemote();
-        return;
-      }
+    e.stopPropagation();
+    const code = (w.src && w.src !== "auto" ? w.src : "en").toLowerCase().slice(0, 2);
+    const fallbackRemote = async () => {
       try {
-        window.speechSynthesis.cancel();
-        const voices = window.speechSynthesis.getVoices();
-        const voice =
-          voices.find((v) => v.lang.toLowerCase().startsWith(code) && !v.localService) ||
-          voices.find((v) => v.lang.toLowerCase().startsWith(code));
-
-        if (!voice && voices.length > 0) {
-          void fallbackRemote();
+        const res = await send({ type: "tts:speak", text: cleanText, lang: code });
+        if (res && res.ok && res.dataUrl) {
+          const audio = new Audio(res.dataUrl);
+          audio.onended = () => spk.classList.remove("speaking");
+          audio.onerror = () => spk.classList.remove("speaking");
+          await audio.play();
           return;
         }
+      } catch (_) {}
+      spk.classList.remove("speaking");
+    };
 
-        const u = new SpeechSynthesisUtterance(cleanText);
-        u.lang = LANG_VOICES[code] || "en-US";
-        u.rate = 0.92;
-        if (voice) u.voice = voice;
+    spk.classList.add("speaking");
+    const onEnd = () => spk.classList.remove("speaking");
+    const onFallback = () => { void fallbackRemote(); };
 
-        u.onend = () => spk.classList.remove("speaking");
-        u.onerror = () => { void fallbackRemote(); };
-        window.speechSynthesis.speak(u);
-      } catch (_) {
-        void fallbackRemote();
-      }
-    });
+    if (!("speechSynthesis" in window)) {
+      void fallbackRemote();
+      return;
+    }
 
-    // Delete button (reveals on hover/focus)
-    const del = document.createElement("button");
-    del.type = "button";
-    del.className = "action-icon-btn del-btn";
-    del.title = `Delete "${cleanText}"`;
-    del.setAttribute("aria-label", `Delete word ${cleanText}`);
-    del.innerHTML = `
-      <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round">
-        <line x1="18" y1="6" x2="6" y2="18"></line>
-        <line x1="6" y1="6" x2="18" y2="18"></line>
-      </svg>
-    `;
-    del.addEventListener("click", (e) => {
-      e.stopPropagation();
-      const targetText = w.text;
-      const targetSrc = w.src;
-      const targetLang = w.lang;
-      delete words[key];
-      chrome.storage.local.set({ words }, () => { if (chrome.runtime.lastError) console.warn('Save error:', chrome.runtime.lastError.message); });
-      safeSendMessage({
-        type: "word:delete",
-        text: targetText,
-        srcLang: targetSrc,
-        targetLang: targetLang,
-      }, () => {});
-    });
-
-    actions.append(spk, del);
-    row.append(textCol, actions);
-    list.appendChild(row);
-  }
-}
-
-function loadWords() {
-  chrome.storage.local.get({ words: {} }, (v) => {
-    words = v.words || {};
-    render();
+    try {
+      chrome.storage.sync.get(SPEECH_DEFAULTS, (stored) => {
+        const prefs = {
+          rate: stored && typeof stored.speechRate === "number" ? stored.speechRate : 0.92,
+          gender: (stored && stored.voiceGender) || "female",
+          tone: (stored && stored.voiceTone) || "soft",
+          voiceURI: (stored && stored.voiceURI) || "",
+        };
+        withBestVoice(cleanText, code, prefs, onEnd, onFallback);
+      });
+    } catch (_) {
+      withBestVoice(cleanText, code, { rate: 0.92, gender: "female", tone: "soft", voiceURI: "" }, onEnd, onFallback);
+    }
   });
 }
 loadWords();

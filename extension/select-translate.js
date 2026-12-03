@@ -38,6 +38,18 @@
             if (parsed.targetLang) {
               updates.targetLang = parsed.targetLang;
             }
+        if (typeof parsed.speechRate === "number") {
+          updates.speechRate = parsed.speechRate;
+        }
+        if (parsed.voiceGender) {
+          updates.voiceGender = parsed.voiceGender;
+        }
+        if (parsed.voiceTone) {
+          updates.voiceTone = parsed.voiceTone;
+        }
+        if (typeof parsed.voiceURI === "string") {
+          updates.voiceURI = parsed.voiceURI;
+        }
             if (Object.keys(updates).length > 0) {
               chrome.storage.sync.set(updates);
             }
@@ -219,6 +231,10 @@
     translateSaveMode: "manual",
     targetLang: "ar",
     selectionMode: "immediate", // "immediate" | "icon" | "alt" | "off"
+    speechRate: 0.92,
+    voiceGender: "female",
+    voiceTone: "soft",
+    voiceURI: "",
   };
 
   let savedWordsSet = new Set();
@@ -1237,6 +1253,158 @@
   let lastSrcLang = "en";
 
   // ── Dynamic Text-to-Speech with Remote Audio Fallback ──────────────────────
+  const FEMALE_VOICE_HINTS = ["female", "woman", "zira", "samantha", "katja", "victoria", "karen", "fiona", "tessa", "helena", "hedda", "aria", "jenny", "michelle", "emily", "olivia", "emma", "ava", "sophia", "amira", "salma", "zeina", "fatima", "nour", "mariam", "hazel", "charlotte", "libby", "sonia", "hoda", "amany", "laila", "layla", "noora", "sana", "hala", "hanan", "rana", "tala", "rama", "muna"];
+  const MALE_VOICE_HINTS = ["male", "man", "david", "george", "alex", "fred", "stefan", "daniel", "oliver", "tarik", "shakir", "mark", "richard", "thomas", "paul", "martin", "hans", "maged", "mehdi", "omar", "hassan", "ali", "khalid", "naayf", "pablo", "jorge", "alain", "guy", "james", "brian", "ryan", "tony", "hamed", "basil", "davis"];
+
+  function detectVoiceGender(voice) {
+    const name = ((voice.name || "") + " " + (voice.voiceURI || "")).toLowerCase();
+    const isFemale = FEMALE_VOICE_HINTS.some((k) => name.includes(k));
+    const isMale = MALE_VOICE_HINTS.some((k) => name.includes(k));
+    if (isFemale && !isMale) return "female";
+    if (isMale && !isFemale) return "male";
+    return "unknown";
+  }
+
+  function voiceMatchesLang(voice, prefix) {
+    const lang = (voice.lang || "").toLowerCase().replace("_", "-");
+    return lang === prefix || lang.startsWith(prefix + "-");
+  }
+
+  function voiceQualityScore(voice) {
+    const name = (voice.name || "").toLowerCase();
+    let score = 0;
+    if (name.includes("natural") || name.includes("neural") || name.includes("premium")) score += 3;
+    if (name.includes("online")) score += 2;
+    if (name.includes("google")) score += 2;
+    if (name.includes("microsoft")) score += 1;
+    if (!voice.localService) score += 1;
+    return score;
+  }
+
+  // Mirrors web/src/lib/speech.ts: an explicit lock wins unless it contradicts
+  // the chosen gender; exact gender matches are preferred and ties break
+  // deterministically so the speaker never changes between plays.
+  function pickConsistentVoice(voices, prefix, gender, voiceURI) {
+    const langVoices = voices.filter((v) => voiceMatchesLang(v, prefix));
+    if (voiceURI) {
+      const locked = voices.find((v) => v.voiceURI === voiceURI);
+      if (locked) {
+        const lockedGender = detectVoiceGender(locked);
+        const compatible = !gender || gender === "auto" || lockedGender === "unknown" || lockedGender === gender;
+        if (compatible) return locked;
+      }
+    }
+    if (langVoices.length === 0) return undefined;
+    const rank = (voice) => {
+      if (!gender || gender === "auto") return 0;
+      const detected = detectVoiceGender(voice);
+      if (detected === gender) return 0;
+      if (detected === "unknown") return 1;
+      return 2;
+    };
+    return langVoices.slice().sort((a, b) => {
+      const genderDiff = rank(a) - rank(b);
+      if (genderDiff !== 0) return genderDiff;
+      const qualityDiff = voiceQualityScore(b) - voiceQualityScore(a);
+      if (qualityDiff !== 0) return qualityDiff;
+      return (a.name || "").localeCompare(b.name || "");
+    })[0];
+  }
+
+  function shapeSpeech(prefs) {
+    let rate = typeof prefs.rate === "number" && prefs.rate > 0 ? prefs.rate : 0.92;
+    let pitch = 1;
+    const tone = prefs.tone || "soft";
+    if (tone === "soft") {
+      rate = Math.max(0.75, rate * 0.92);
+      pitch = pitch * 0.97;
+    } else if (tone === "deep") {
+      pitch = pitch * 0.82;
+    } else if (tone === "energetic") {
+      rate = rate * 1.08;
+      pitch = pitch * 1.1;
+    }
+    const gender = prefs.gender || "female";
+    if (gender === "male") pitch = Math.max(0.65, pitch * 0.88);
+    else if (gender === "female") pitch = Math.min(1.35, pitch * 1.12);
+    return { rate, pitch };
+  }
+
+  function readVoices() {
+    try {
+      return window.speechSynthesis.getVoices() || [];
+    } catch (_) {
+      return [];
+    }
+  }
+
+  // Chrome/Edge often return an empty voice list on the first call and fire
+  // "voiceschanged" just after. Speaking immediately uses the OS default voice,
+  // which is what made the speaker flip between a woman and a man.
+  function withBestVoice(text, code, prefs, onEnd, onFallback) {
+    const synth = window.speechSynthesis;
+    let settled = false;
+    const begin = (voices) => {
+      if (settled) return;
+      settled = true;
+      if (!voices.some((v) => voiceMatchesLang(v, code))) {
+        onFallback();
+        return;
+      }
+      const voice = pickConsistentVoice(voices, code, prefs.gender || "female", prefs.voiceURI || "");
+      if (!voice) {
+        onFallback();
+        return;
+      }
+      const shaped = shapeSpeech(prefs);
+      const utterance = new SpeechSynthesisUtterance(text);
+      utterance.lang = LANG_VOICES[code] || "en-US";
+      utterance.rate = shaped.rate;
+      utterance.pitch = shaped.pitch;
+      utterance.voice = voice;
+      utterance.onend = onEnd;
+      utterance.onerror = onFallback;
+      try {
+        synth.cancel();
+        synth.speak(utterance);
+      } catch (_) {
+        onFallback();
+      }
+    };
+
+    const immediate = readVoices();
+    if (immediate.some((v) => voiceMatchesLang(v, code))) {
+      begin(immediate);
+      return;
+    }
+
+    let timer;
+    const finish = () => {
+      if (settled) return;
+      if (timer) clearTimeout(timer);
+      try {
+        synth.removeEventListener?.("voiceschanged", onChange);
+      } catch (_) {}
+      begin(readVoices());
+    };
+    const onChange = () => {
+      if (readVoices().some((v) => voiceMatchesLang(v, code))) finish();
+    };
+    try {
+      synth.addEventListener?.("voiceschanged", onChange);
+    } catch (_) {}
+    timer = setTimeout(finish, 1500);
+  }
+
+  function speechPrefsFromSettings() {
+    return {
+      rate: typeof settings.speechRate === "number" ? settings.speechRate : 0.92,
+      gender: settings.voiceGender || "female",
+      tone: settings.voiceTone || "soft",
+      voiceURI: settings.voiceURI || "",
+    };
+  }
+
   function playRemoteTts(text, code) {
     safeSendMessage({ type: "tts:speak", text, lang: code }, (res) => {
       if (!res || !res.ok || !res.dataUrl) {
@@ -1254,7 +1422,7 @@
     });
   }
 
-  function speakWord(text, lang) {
+    function speakWord(text, lang) {
     if (!text) return;
     const clean = text.replace(/<[^>]+>/g, "").trim();
     if (!clean) return;
@@ -1266,29 +1434,13 @@
       return;
     }
 
-    try {
-      window.speechSynthesis.cancel();
-      const voices = window.speechSynthesis.getVoices();
-      const voice = voices.find((v) => v.lang.toLowerCase().startsWith(code) && !v.localService) ||
-                    voices.find((v) => v.lang.toLowerCase().startsWith(code));
-
-      if (!voice && voices.length > 0) {
-        playRemoteTts(clean, code);
-        return;
-      }
-
-      const utterance = new SpeechSynthesisUtterance(clean);
-      utterance.lang = LANG_VOICES[code] || "en-US";
-      utterance.rate = 0.92;
-      if (voice) utterance.voice = voice;
-
-      utterance.onend = () => speakBtn.classList.remove("speaking");
-      utterance.onerror = () => playRemoteTts(clean, code);
-
-      window.speechSynthesis.speak(utterance);
-    } catch (_) {
-      playRemoteTts(clean, code);
-    }
+    withBestVoice(
+      clean,
+      code,
+      speechPrefsFromSettings(),
+      () => speakBtn.classList.remove("speaking"),
+      () => playRemoteTts(clean, code)
+    );
   }
 
   speakBtn.addEventListener("click", (e) => {
