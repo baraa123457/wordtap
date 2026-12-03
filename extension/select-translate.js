@@ -443,6 +443,8 @@
       gap: 10px;
       width: 320px;
       max-width: calc(100vw - 16px);
+      max-height: calc(100vh - 24px);   /* never taller than the screen; body scrolls */
+      transition: width 0.12s ease;
       padding: 12px 14px 12px;
       direction: ltr;
       background: rgba(16, 18, 38, 0.97);
@@ -463,6 +465,36 @@
       from { opacity: 0; transform: translateY(4px); }
       to { opacity: 1; transform: translateY(0); }
     }
+
+    /* Size adapts to the amount of text (set from JS via data-size) */
+    .card[data-size="lg"] { width: 380px; }
+    .card[data-size="xl"] { width: 440px; }
+    .card[data-size="lg"] .tr { font-size: 17px; line-height: 1.5; }
+    .card[data-size="xl"] .tr { font-size: 15px; line-height: 1.55; }
+    .card[data-size="lg"] .orig,
+    .card[data-size="xl"] .orig {
+      white-space: normal;
+      display: -webkit-box;
+      -webkit-box-orient: vertical;
+      -webkit-line-clamp: 2;            /* sentences: up to 2 lines, then ellipsis */
+      overflow-wrap: anywhere;
+      font-size: 13.5px;
+      flex: 1 1 140px;
+    }
+
+    /* Middle section scrolls; header and footer buttons always stay visible */
+    .card-body {
+      display: flex;
+      flex-direction: column;
+      gap: 10px;
+      flex: 1 1 auto;
+      min-height: 0;
+      overflow-x: hidden;
+      overflow-y: auto;
+      scrollbar-width: thin;
+      scrollbar-color: rgba(255,255,255,0.22) transparent;
+    }
+    .card-top, .actions-wrap { flex: none; }
 
     /* Header: word + speaker on the left, close button on the right (drag handle) */
     .card-top {
@@ -495,7 +527,7 @@
       white-space: nowrap;
       overflow: hidden;
       text-overflow: ellipsis;
-      max-width: 150px;
+      max-width: 100%;
       cursor: pointer;
       border-bottom: 1px dashed rgba(149, 156, 194, 0.4);
       padding-bottom: 1px;
@@ -534,7 +566,9 @@
       font-family: inherit;
       padding: 3px 7px;
       outline: none;
-      width: 150px;
+      flex: 1 1 120px;
+      width: auto;
+      min-width: 0;
       box-shadow: 0 0 0 2px rgba(250, 204, 59, 0.2);
     }
     .save-edit-btn {
@@ -654,7 +688,7 @@
       min-width: 0;
       font-size: 22px;
       font-weight: 700;
-      word-break: break-word;
+      overflow-wrap: anywhere;
       color: #ffffff;
       line-height: 1.35;
       font-family: "Readex Pro", -apple-system, BlinkMacSystemFont, system-ui, sans-serif;
@@ -695,6 +729,7 @@
       align-items: center;
       gap: 6px;
       font-size: 11.5px;
+      flex-wrap: wrap;
       color: #cbd5e1;
       background: rgba(250, 204, 59, 0.12);
       border: 1px solid rgba(250, 204, 59, 0.3);
@@ -726,7 +761,11 @@
       border: 1px solid rgba(255, 255, 255, 0.12);
       background: rgba(255, 255, 255, 0.05);
       color: #d1d5f0;
-      border-radius: 999px;
+      border-radius: 14px;
+      max-width: 100%;
+      white-space: normal;
+      overflow-wrap: anywhere;
+      text-align: start;
       padding: 3px 11px;
       font-family: "Readex Pro", -apple-system, BlinkMacSystemFont, system-ui, sans-serif;
       font-size: 12px;
@@ -934,6 +973,7 @@
         </svg>
       </button>
     </div>
+    <div class="card-body">
     <div class="tr-row">
       <div class="tr" id="tr" title="Click to edit translation"></div>
       <input type="text" class="tr-input" id="trInput" style="display:none;" />
@@ -948,6 +988,7 @@
     <span class="status" id="status"></span>
     <div class="corr-row" id="corrRow"></div>
     <div class="alts-row" id="altsRow"></div>
+    </div>
     <div class="actions-wrap">
       <button class="wt-open-btn" id="openDashBtn" title="Open in WordTap Dashboard to see more details" aria-label="Open in WordTap Dashboard">
         <svg width="13" height="13" viewBox="0 0 24 24" fill="none">
@@ -1266,6 +1307,13 @@
   function positionCard(rect) {
     mount();
     currentCardRect = rect;
+    // Adapt card width / font to the amount of text (word → sentence)
+    const textLen = Math.max(
+      (lastText || "").length,
+      (origEl.textContent || "").length,
+      (trEl.textContent || "").length,
+    );
+    card.dataset.size = textLen > 140 ? "xl" : textLen > 45 ? "lg" : "md";
     card.style.display = "flex";
     const r = card.getBoundingClientRect();
     const padding = 12;
