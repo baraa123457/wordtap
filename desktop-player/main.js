@@ -385,7 +385,9 @@ function handleDeepLinkUrl(rawUrl) {
         refresh_token: refreshToken || '',
         expires_at: Math.floor(Date.now() / 1000) + 3600,
         email: email,
-        user_id: userId || ''
+        user_id: userId || '',
+        // Desktop-owned session: never shared with the website's refresh token.
+        owned: true,
       };
 
       if (activeOAuthResolver) {
@@ -979,6 +981,25 @@ ipcMain.handle('auth:sign-in-google', async () => {
               let expiresIn = parseInt(params.get('expires_in') || body.expires_in || '3600', 10);
               const code = params.get('code') || body.code;
 
+ const tokenHash = params.get('token_hash') || body.token_hash;
+ if (!accessToken && tokenHash) {
+ const verifyRes = await fetch(`${SUPABASE_AUTH_URL}/auth/v1/verify`, {
+ method: 'POST',
+ headers: {
+ apikey: SUPABASE_ANON_KEY,
+ 'Content-Type': 'application/json'
+ },
+ body: JSON.stringify({ type: params.get('type') || body.type || 'magiclink', token_hash: tokenHash })
+ });
+ const verifyData = await verifyRes.json();
+ if (!verifyRes.ok) {
+ throw new Error(verifyData.error_description || verifyData.msg || 'Sign-in token is invalid or expired');
+ }
+ accessToken = verifyData.access_token;
+ refreshToken = verifyData.refresh_token;
+ expiresIn = verifyData.expires_in || 3600;
+ }
+
               if (!accessToken && code) {
                 const tokenRes = await fetch(`${SUPABASE_AUTH_URL}/auth/v1/token?grant_type=authorization_code`, {
                   method: 'POST',
@@ -1018,7 +1039,9 @@ ipcMain.handle('auth:sign-in-google', async () => {
                 refresh_token: refreshToken,
                 expires_at: Math.floor(Date.now() / 1000) + expiresIn,
                 email: userData.email,
-                user_id: userData.id
+                user_id: userData.id,
+                // Loopback/token_hash exchange: a fresh desktop session, not the website's.
+                owned: true,
               };
 
               res.writeHead(200, { 'Content-Type': 'application/json' });
@@ -1097,27 +1120,52 @@ ipcMain.handle('auth:sign-in-google', async () => {
 });
 
 ipcMain.handle('auth:import-session-key', async (_event, keyString) => {
-  if (!keyString || typeof keyString !== 'string') {
-    throw new Error('Please enter a valid sign-in key.');
-  }
-  try {
-    const jsonStr = Buffer.from(keyString.trim(), 'base64').toString('utf-8');
-    const data = JSON.parse(jsonStr);
-    if (!data.access_token || !data.email) {
-      throw new Error('Invalid key: missing access credentials.');
-    }
-    const session = {
-      access_token: data.access_token,
-      refresh_token: data.refresh_token || '',
-      expires_at: data.expires_at || (Math.floor(Date.now() / 1000) + (data.expires_in || 3600)),
-      email: data.email,
-      user_id: data.user_id || ''
-    };
-    return session;
-  } catch (err) {
-    throw new Error('Could not parse sign-in key: ' + (err.message || 'Invalid format'));
-  }
-});
+ if (!keyString || typeof keyString !== 'string') {
+ throw new Error('Please enter a valid sign-in key.');
+ }
+ try {
+ const jsonStr = Buffer.from(keyString.trim(), 'base64').toString('utf-8');
+ const data = JSON.parse(jsonStr);
+
+ if (!data.access_token && data.token_hash) {
+ const verifyRes = await fetch(`${SUPABASE_AUTH_URL}/auth/v1/verify`, {
+ method: 'POST',
+ headers: {
+ apikey: SUPABASE_ANON_KEY,
+ 'Content-Type': 'application/json'
+ },
+ body: JSON.stringify({ type: data.type || 'magiclink', token_hash: data.token_hash })
+ });
+ const verifyData = await verifyRes.json();
+ if (!verifyRes.ok) {
+ throw new Error(verifyData.error_description || verifyData.msg || 'Sign-in key is invalid or expired.');
+ }
+ return {
+ access_token: verifyData.access_token,
+ refresh_token: verifyData.refresh_token || '',
+ expires_at: verifyData.expires_at || (Math.floor(Date.now() / 1000) + (verifyData.expires_in || 3600)),
+ email: verifyData.user ? verifyData.user.email : (data.email || ''),
+ user_id: verifyData.user ? verifyData.user.id : (data.user_id || ''),
+ // Minted independently for this device; safe to refresh here.
+ owned: true,
+ };
+ }
+
+ if (!data.access_token || !data.email) {
+ throw new Error('Invalid key: missing access credentials.');
+ }
+ const session = {
+ access_token: data.access_token,
+ refresh_token: data.refresh_token || '',
+ expires_at: data.expires_at || (Math.floor(Date.now() / 1000) + (data.expires_in || 3600)),
+ email: data.email,
+ user_id: data.user_id || ''
+ };
+ return session;
+ } catch (err) {
+ throw new Error('Could not parse sign-in key: ' + (err.message || 'Invalid format'));
+ }
+ });
 
 ipcMain.handle('app:quit', async () => {
   app.quit();

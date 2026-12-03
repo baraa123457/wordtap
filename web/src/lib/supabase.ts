@@ -1,4 +1,5 @@
 import { createClient, type SupabaseClient } from "@supabase/supabase-js";
+import { recordAuthFailure } from "./auth-diagnostics";
 
 let client: SupabaseClient | null = null;
 
@@ -45,6 +46,39 @@ export function sanitizeNextPath(next: string | null | undefined, fallback = "/d
   return trimmed;
 }
 
+/**
+ * Wraps fetch so a failed refresh-token request leaves behind the reason. Supabase hides it
+ * by only emitting SIGNED_OUT, which is why unexpected logouts were previously unexplainable.
+ */
+function authAwareFetch(input: RequestInfo | URL, init?: RequestInit): Promise<Response> {
+  return fetch(input, init).then((response) => {
+    try {
+      const url =
+        typeof input === "string" ? input : input instanceof URL ? input.href : input.url;
+      if (
+        !response.ok &&
+        url.includes("/auth/v1/token") &&
+        url.includes("grant_type=refresh_token")
+      ) {
+        const record = (body: { error_code?: string; error?: string; msg?: string; error_description?: string } | null) =>
+          recordAuthFailure({
+            status: response.status,
+            code: body?.error_code || body?.error,
+            message: body?.msg || body?.error_description,
+          });
+        response
+          .clone()
+          .json()
+          .then((body) => record(body as Parameters<typeof record>[0]))
+          .catch(() => record(null));
+      }
+    } catch {
+      // Never let diagnostics break an auth request.
+    }
+    return response;
+  });
+}
+
 /** Lazily creates the browser client so pages can still be prerendered without env vars. */
 export function getSupabase(): SupabaseClient {
   if (client) return client;
@@ -61,6 +95,7 @@ export function getSupabase(): SupabaseClient {
       persistSession: true,
       autoRefreshToken: true,
     },
+    global: { fetch: authAwareFetch },
   });
   return client;
 }
