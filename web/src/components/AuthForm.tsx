@@ -5,6 +5,7 @@ import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { useAuth } from "@/context/AuthContext";
 import { trackEvent } from "@/lib/analytics";
+import { clearAuthFailure, describeAuthFailure, readRecentAuthFailure } from "@/lib/auth-diagnostics";
 import { Logo } from "./Logo";
 import { GoogleIcon } from "./Icons";
 
@@ -22,6 +23,13 @@ export function AuthForm({ mode }: { mode: Mode }) {
   const [showPassword, setShowPassword] = useState(false);
   const [confirmSent, setConfirmSent] = useState(false);
   const [forgotMode, setForgotMode] = useState(false);
+  const [sessionNotice, setSessionNotice] = useState<string | null>(null);
+
+  useEffect(() => {
+    if (mode !== "login") return;
+    const failure = readRecentAuthFailure();
+    if (failure) setSessionNotice(describeAuthFailure(failure));
+  }, [mode]);
 
   useEffect(() => {
     if (state.status === "signed-in") router.replace("/dashboard");
@@ -39,12 +47,19 @@ export function AuthForm({ mode }: { mode: Mode }) {
         else setStatusMessage(`Password reset link sent to ${email.trim()}. Check your inbox.`);
       } else if (mode === "login") {
         const message = await signIn(email.trim(), password);
-        if (message) setError(message);
+        if (message) {
+          setError(message);
+        } else {
+          clearAuthFailure();
+          setSessionNotice(null);
+        }
       } else {
         const result = await signUp(email.trim(), password);
         if (result.error) {
           setError(result.error);
         } else {
+          clearAuthFailure();
+          setSessionNotice(null);
           void trackEvent("signup", { emailDomain: email.split("@")[1] || "unknown" });
           if (result.needsConfirmation) setConfirmSent(true);
         }
@@ -133,6 +148,21 @@ export function AuthForm({ mode }: { mode: Mode }) {
             </div>
           ) : (
             <>
+              {sessionNotice ? (
+                <div
+                  role="status"
+                  className="rounded-2xl border border-line bg-black/[0.03] dark:bg-white/5 p-3.5 sm:p-4 text-xs sm:text-sm text-muted"
+                >
+                  <p>{sessionNotice}</p>
+                  <button
+                    type="button"
+                    onClick={() => setSessionNotice(null)}
+                    className="mt-2 text-xs font-semibold text-ink underline underline-offset-4 cursor-pointer"
+                  >
+                    Dismiss
+                  </button>
+                </div>
+              ) : null}
               <div>
                 <h1 className="text-2xl sm:text-3xl font-extrabold tracking-tight text-ink">
                   {forgotMode ? "Reset password" : isLogin ? "Welcome back" : "Create your account"}

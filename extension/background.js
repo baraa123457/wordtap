@@ -744,7 +744,9 @@ async function signInWithGoogle() {
 
 async function signOut() {
   const token = await getToken().catch(() => null);
-  if (token) await request("/auth/v1/logout", { token }).catch(() => {});
+  // "local" clears only the extension's own session. A global logout would also revoke the
+  // user's independent website/desktop sessions and look like a random website sign-out.
+  if (token) await request("/auth/v1/logout?scope=local", { token }).catch(() => {});
   await chrome.storage.local.remove("session");
   return { ok: true, ...(await status()) };
 }

@@ -885,7 +885,7 @@
         try {
           const session = await window.WordTapAPI.signInWithGoogle();
           if (session && session.access_token) {
-            userSession = session;
+            userSession = { ...session, owned: true };
             connectionIssue = null;
             if (window.WordTapAPI.saveConfig) {
               await window.WordTapAPI.saveConfig({ session: userSession });
@@ -921,7 +921,7 @@
         }
         const session = await window.WordTapAPI.importSessionKey(raw.trim());
         if (session && session.email) {
-          userSession = session;
+          userSession = { ...session, owned: true };
           connectionIssue = null;
           if (window.WordTapAPI.saveConfig) {
             await window.WordTapAPI.saveConfig({ session: userSession });
@@ -1020,7 +1020,9 @@
             refresh_token: data.refresh_token,
             expires_at: data.expires_at || Math.floor(Date.now() / 1000) + (data.expires_in || 3600),
             email: data.user ? data.user.email : email,
-            user_id: data.user ? data.user.id : ''
+            user_id: data.user ? data.user.id : '',
+            // Signed in inside the desktop app: never shared with the website.
+            owned: true,
           };
           connectionIssue = null;
 
@@ -1081,7 +1083,7 @@
     if (window.WordTapAPI && window.WordTapAPI.onAuthSession) {
       window.WordTapAPI.onAuthSession(async (session) => {
         if (session && session.email) {
-          userSession = session;
+          userSession = { ...session, owned: true };
           connectionIssue = null;
           if (window.WordTapAPI.saveConfig) {
             await window.WordTapAPI.saveConfig({ session: userSession });
@@ -1113,6 +1115,13 @@
 
     try {
       const config = await window.WordTapAPI.getConfig();
+      if (config && config.session && config.session.access_token && config.session.owned !== true) {
+       // Legacy session copied from the website by older builds: refreshing it here rotates
+       // the same refresh token the website uses and can silently sign the website out.
+       // Drop it and ask for a fresh, desktop-owned sign-in instead.
+       config.session = null;
+       if (window.WordTapAPI.saveConfig) await window.WordTapAPI.saveConfig({ session: null });
+      }
       if (config && config.session && config.session.access_token) {
         userSession = config.session;
         updateAccountUI();
@@ -1959,6 +1968,17 @@
 
   async function getValidToken(force = false) {
     if (!userSession) return null;
+    if (userSession.owned !== true) {
+     // Never refresh a session shared with the website: rotating its refresh token here
+     // would silently sign the website out. Require a fresh, desktop-owned sign-in.
+     userSession = null;
+     if (window.WordTapAPI && window.WordTapAPI.saveConfig) {
+     await window.WordTapAPI.saveConfig({ session: null });
+     }
+     updateAccountUI();
+     showLoginGate();
+     return null;
+    }
     const now = Math.floor(Date.now() / 1000);
 
     if (!force && userSession.access_token && userSession.expires_at && (userSession.expires_at - 60 > now)) {
@@ -2361,7 +2381,9 @@
         refresh_token: data.refresh_token,
         expires_at: data.expires_at || Math.floor(Date.now() / 1000) + (data.expires_in || 3600),
         email: data.user ? data.user.email : email,
-        user_id: data.user ? data.user.id : ''
+        user_id: data.user ? data.user.id : '',
+        // Signed in inside the desktop app: never shared with the website.
+        owned: true,
       };
       connectionIssue = null;
 
@@ -4101,7 +4123,7 @@
         try {
           const session = await window.WordTapAPI.signInWithGoogle();
           if (session && session.access_token) {
-            userSession = session;
+            userSession = { ...session, owned: true };
             connectionIssue = null;
             if (window.WordTapAPI.saveConfig) {
               await window.WordTapAPI.saveConfig({ session: userSession });
@@ -4139,7 +4161,7 @@
               try {
                 const session = await window.WordTapAPI.signInWithGoogle();
                 if (session && session.access_token) {
-                  userSession = session;
+                  userSession = { ...session, owned: true };
                   connectionIssue = null;
                   if (window.WordTapAPI.saveConfig) {
                     await window.WordTapAPI.saveConfig({ session: userSession });

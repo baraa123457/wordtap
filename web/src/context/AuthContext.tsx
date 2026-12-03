@@ -128,7 +128,10 @@ export function AuthProvider({ children }: { children: ReactNode }) {
   }, []);
 
   const signOut = useCallback(async () => {
-    await getSupabase().auth.signOut();
+    // "local" revokes only this browser's session. The Supabase default is "global", which
+    // would also sign the user out of WordTap on every other device — including the
+    // extension and desktop player, whose sessions are independent on purpose.
+    await getSupabase().auth.signOut({ scope: "local" });
   }, []);
 
   const value = useMemo(

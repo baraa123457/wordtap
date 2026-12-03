@@ -55,17 +55,32 @@ function DesktopAuthContent() {
         setStatus("redirecting");
         setEmail(session.user.email || null);
 
+        // Mint a one-time sign-in token for the desktop player. The player exchanges it for its
+        // own Supabase session. Handing over the website refresh token made both clients rotate
+        // the same token and invalidate each other, which surfaced as random website logouts.
+        const handoffRes = await fetch("/api/auth/desktop-token", {
+          method: "POST",
+          headers: { Authorization: `Bearer ${session.access_token}` },
+        });
+        const handoff = (await handoffRes.json().catch(() => ({}))) as {
+          token_hash?: string;
+          error?: string;
+        };
+        if (!active) return;
+        if (!handoffRes.ok || !handoff.token_hash) {
+          throw new Error(handoff.error || "Could not create a desktop sign-in link.");
+        }
+        const tokenHash = handoff.token_hash;
+
         const payload = {
-          access_token: session.access_token,
-          refresh_token: session.refresh_token,
-          expires_in: session.expires_in || 3600,
-          expires_at: session.expires_at,
+          token_hash: tokenHash,
+          type: "magiclink",
           email: session.user.email,
           user_id: session.user.id,
         };
 
         // Construct direct loopback navigation URL (leaves HTTPS to avoid Mixed Content block)
-        const targetLoopback = `http://127.0.0.1:${port}/auth/callback#access_token=${encodeURIComponent(session.access_token)}&refresh_token=${encodeURIComponent(session.refresh_token || "")}&expires_in=${session.expires_in || 3600}&email=${encodeURIComponent(session.user.email || "")}&user_id=${encodeURIComponent(session.user.id || "")}`;
+        const targetLoopback = `http://127.0.0.1:${port}/auth/callback#token_hash=${encodeURIComponent(tokenHash)}&type=magiclink&email=${encodeURIComponent(session.user.email || "")}&user_id=${encodeURIComponent(session.user.id || "")}`;
         setLoopbackUrl(targetLoopback);
 
         // Also prepare Base64 token payload for 1-click manual fallback
