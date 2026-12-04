@@ -7,6 +7,7 @@ import { playKeyClickSound } from "@/lib/typing-sound";
 import { levenshtein } from "@/lib/text";
 import type { Word } from "@/lib/schemas";
 import { SpeakerIcon, TrashIcon } from "@/components/Icons";
+import { usePostCheckKeyboardNav } from "./usePostCheckKeyboardNav";
 
 function normalizeTyped(value: string): string {
   return value
@@ -90,16 +91,17 @@ export function TypingRound({
     }
   };
 
-  useEffect(() => {
-    if (checked === "idle") return;
-    const onKeyDown = (e: KeyboardEvent) => {
-      if (e.key === "Enter" && !e.repeat) {
-        e.preventDefault();
-        handleNext();
-      }
-    };
-    window.addEventListener("keydown", onKeyDown);
-    return () => window.removeEventListener("keydown", onKeyDown);
+  const handleRewrite = () => {
+    setTyped("");
+    setFeedbackReason("");
+    setChecked("idle");
+    window.setTimeout(() => inputRef.current?.focus(), 0);
+  };
+
+  const { rewriteBtnRef, nextBtnRef } = usePostCheckKeyboardNav({
+    active: checked !== "idle",
+    onRewrite: handleRewrite,
+    onNext: handleNext,
   });
 
   if (!current) return null;
@@ -435,18 +437,15 @@ export function TypingRound({
             </div>
             <div className="flex flex-wrap items-center gap-2 shrink-0">
               <button
+                ref={rewriteBtnRef}
                 type="button"
-                onClick={() => {
-                  setTyped("");
-                  setFeedbackReason("");
-                  setChecked("idle");
-                  window.setTimeout(() => inputRef.current?.focus(), 0);
-                }}
+                onClick={handleRewrite}
                 className="btn min-h-11 px-4 text-sm font-semibold cursor-pointer"
               >
                 Rewrite
               </button>
               <button
+                ref={nextBtnRef}
                 type="button"
                 autoFocus
                 onClick={handleNext}
