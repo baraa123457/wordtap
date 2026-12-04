@@ -1576,7 +1576,11 @@ type BrowserSpeechRecognitionConstructor = new () => BrowserSpeechRecognitionIns
                 onClick={() =>
                   handleSpeak(
                     inputText,
-                    srcLang === "auto" ? result?.detectedSrcLang || "en" : srcLang,
+                    srcLang === "auto"
+                      ? result && result.text === inputText.trim()
+                        ? result.detectedSrcLang || "en"
+                        : "en"
+                      : srcLang,
                   )
                 }
                 disabled={!inputText}
