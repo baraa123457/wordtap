@@ -1253,13 +1253,13 @@
   let lastSrcLang = "en";
 
   // ── Dynamic Text-to-Speech with Remote Audio Fallback ──────────────────────
-  const FEMALE_VOICE_HINTS = ["female", "woman", "zira", "samantha", "katja", "victoria", "karen", "fiona", "tessa", "helena", "hedda", "aria", "jenny", "michelle", "emily", "olivia", "emma", "ava", "sophia", "amira", "salma", "zeina", "fatima", "nour", "mariam", "hazel", "charlotte", "libby", "sonia", "hoda", "amany", "laila", "layla", "noora", "sana", "hala", "hanan", "rana", "tala", "rama", "muna"];
-  const MALE_VOICE_HINTS = ["male", "man", "david", "george", "alex", "fred", "stefan", "daniel", "oliver", "tarik", "shakir", "mark", "richard", "thomas", "paul", "martin", "hans", "maged", "mehdi", "omar", "hassan", "ali", "khalid", "naayf", "pablo", "jorge", "alain", "guy", "james", "brian", "ryan", "tony", "hamed", "basil", "davis"];
+  const FEMALE_VOICE_RE = /(\bfemale\b|\bwoman\b|google\s*us\s*english|\b(zira|samantha|katja|victoria|karen|fiona|tessa|helena|hedda|aria|jenny|michelle|emily|olivia|emma|ava|sophia|amira|salma|zeina|fatima|nour|mariam|hazel|charlotte|libby|sonia|hoda|amany|laila|layla|noora|sana|hala|hanan|rana|tala|rama|muna)\b)/i;
+  const MALE_VOICE_RE = /(\bmale\b|\bman\b|\b(david|george|alex|fred|stefan|daniel|oliver|tarik|shakir|mark|richard|thomas|paul|martin|hans|maged|mehdi|omar|hassan|ali|khalid|naayf|pablo|jorge|alain|guy|james|brian|ryan|tony|hamed|basil|davis)\b)/i;
 
   function detectVoiceGender(voice) {
-    const name = ((voice.name || "") + " " + (voice.voiceURI || "")).toLowerCase();
-    const isFemale = FEMALE_VOICE_HINTS.some((k) => name.includes(k));
-    const isMale = MALE_VOICE_HINTS.some((k) => name.includes(k));
+    const raw = (voice.name || "") + " " + (voice.voiceURI || "");
+    const isFemale = FEMALE_VOICE_RE.test(raw);
+    const isMale = MALE_VOICE_RE.test(raw);
     if (isFemale && !isMale) return "female";
     if (isMale && !isFemale) return "male";
     return "unknown";
@@ -1338,11 +1338,22 @@
     }
   }
 
-  // Chrome/Edge often return an empty voice list on the first call and fire
-  // "voiceschanged" just after. Speaking immediately uses the OS default voice,
-  // which is what made the speaker flip between a woman and a man.
+  // Warm up Chrome/Edge voice list early so voices are ready before first click.
+  readVoices();
+
+  // Chrome/Edge often return an empty or partial (local-only) voice list on the
+  // first call and fire "voiceschanged" just after. Waiting briefly for the
+  // preferred gender prevents flipping between a local male voice and a remote female voice.
   function withBestVoice(text, code, prefs, onEnd, onFallback) {
     const synth = window.speechSynthesis;
+    const desiredGender = prefs.gender || "female";
+    const hasPreferredVoice = (voices) => {
+      if (!voices.some((v) => voiceMatchesLang(v, code))) return false;
+      if (!desiredGender || desiredGender === "auto") return true;
+      if (prefs.voiceURI && voices.some((v) => v.voiceURI === prefs.voiceURI)) return true;
+      return voices.some((v) => voiceMatchesLang(v, code) && detectVoiceGender(v) === desiredGender);
+    };
+
     let settled = false;
     const begin = (voices) => {
       if (settled) return;
@@ -1351,7 +1362,7 @@
         onFallback();
         return;
       }
-      const voice = pickConsistentVoice(voices, code, prefs.gender || "female", prefs.voiceURI || "");
+      const voice = pickConsistentVoice(voices, code, desiredGender, prefs.voiceURI || "");
       if (!voice) {
         onFallback();
         return;
@@ -1363,17 +1374,33 @@
       utterance.pitch = shaped.pitch;
       utterance.voice = voice;
       utterance.onend = onEnd;
-      utterance.onerror = onFallback;
+      utterance.onerror = (e) => {
+        if (e && (e.error === "interrupted" || e.error === "canceled")) {
+          onEnd();
+          return;
+        }
+        onFallback();
+      };
       try {
-        synth.cancel();
-        synth.speak(utterance);
+        if (synth.speaking || synth.pending) {
+          synth.cancel();
+          setTimeout(() => {
+            try {
+              synth.speak(utterance);
+            } catch (_) {
+              onFallback();
+            }
+          }, 20);
+        } else {
+          synth.speak(utterance);
+        }
       } catch (_) {
         onFallback();
       }
     };
 
     const immediate = readVoices();
-    if (immediate.some((v) => voiceMatchesLang(v, code))) {
+    if (hasPreferredVoice(immediate)) {
       begin(immediate);
       return;
     }
@@ -1388,12 +1415,13 @@
       begin(readVoices());
     };
     const onChange = () => {
-      if (readVoices().some((v) => voiceMatchesLang(v, code))) finish();
+      if (hasPreferredVoice(readVoices())) finish();
     };
     try {
       synth.addEventListener?.("voiceschanged", onChange);
     } catch (_) {}
-    timer = setTimeout(finish, 1500);
+    const hasAnyLang = immediate.some((v) => voiceMatchesLang(v, code));
+    timer = setTimeout(finish, hasAnyLang ? 600 : 1500);
   }
 
   function speechPrefsFromSettings() {
@@ -1862,7 +1890,8 @@
     saveEditBtn.style.display = "inline-flex";
     origInput.value = lastText || origEl.textContent || "";
     origInput.focus();
-    origInput.select();
+    const origLen = origInput.value.length;
+    origInput.setSelectionRange(origLen, origLen);
   }
 
   function exitOrigEdit(apply) {
@@ -1913,7 +1942,8 @@
     trInput.value = trEl.textContent || "";
     trInput.dir = trEl.dir || "rtl";
     trInput.focus();
-    trInput.select();
+    const trLen = trInput.value.length;
+    trInput.setSelectionRange(trLen, trLen);
   }
 
   function exitTrEdit(apply) {

@@ -693,12 +693,22 @@ async function signInWithGoogle() {
   }
 
   const redirectTo = chrome.identity.getRedirectURL();
+  const webUrl = await getWebsiteUrl();
+  const bridgeUrl = `${webUrl}/auth/extension?redirect_uri=${encodeURIComponent(redirectTo)}`;
   const authUrl =
     `${CONFIG.SUPABASE_URL}/auth/v1/authorize?provider=google` +
     `&redirect_to=${encodeURIComponent(redirectTo)}`;
 
+  // Prefer the website's /auth/extension bridge because Supabase only allows
+  // pre-registered redirect URLs (which breaks unpacked/local extension IDs).
+  let selectedAuthUrl = authUrl;
+  try {
+    const probe = await fetch(`${webUrl}/auth/extension`, { method: "HEAD" });
+    if (probe.ok) selectedAuthUrl = bridgeUrl;
+  } catch {}
+
   const responseUrl = await new Promise((resolve, reject) => {
-    chrome.identity.launchWebAuthFlow({ url: authUrl, interactive: true }, (cbUrl) => {
+    chrome.identity.launchWebAuthFlow({ url: selectedAuthUrl, interactive: true }, (cbUrl) => {
       if (chrome.runtime.lastError) {
         reject(new Error(chrome.runtime.lastError.message || "Google sign-in was cancelled."));
         return;
@@ -721,6 +731,15 @@ async function signInWithGoogle() {
     queryParams.get("error");
   if (oauthError) {
     throw new Error(oauthError);
+  }
+
+  const tokenHash = hashParams.get("token_hash") || queryParams.get("token_hash");
+  if (tokenHash) {
+    const tokenType = hashParams.get("type") || queryParams.get("type") || "magiclink";
+    const verified = await request("/auth/v1/verify", {
+      body: { token_hash: tokenHash, type: tokenType },
+    });
+    return finalizeSignIn(verified);
   }
 
   const accessToken = hashParams.get("access_token");
