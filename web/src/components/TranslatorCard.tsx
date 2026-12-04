@@ -1025,7 +1025,10 @@ type BrowserSpeechRecognitionConstructor = new () => BrowserSpeechRecognitionIns
       sv: "sv-SE",
     };
     if (langCode === "auto") {
-      return (typeof navigator !== "undefined" && navigator.language) || "en-US";
+      // WordTap is an English-learning app and the source defaults to "auto".
+      // Using navigator.language here made English speech get recognized as the
+      // browser's UI language (e.g. Arabic), producing a completely different word.
+      return "en-US";
     }
     return map[langCode] || langCode;
   }, []);

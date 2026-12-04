@@ -95,7 +95,7 @@
     targetLang: "ar",
     subFontSize: 0,
     speechRate: 0.92,
-    voiceGender: "female",
+    voiceGender: "male",
     voiceTone: "soft",
     voiceURI: "",
   };
@@ -320,11 +320,13 @@
   function voiceQualityScore(voice) {
     const name = (voice.name || "").toLowerCase();
     let score = 0;
+    // Local voices start instantly and never depend on the network. Remote
+    // voices often fail to load, leaving Chrome on its default (often female)
+    // voice or silent even when "Man" is selected.
+    if (voice.localService) score += 10;
     if (name.includes("natural") || name.includes("neural") || name.includes("premium")) score += 3;
-    if (name.includes("online")) score += 2;
     if (name.includes("google")) score += 2;
     if (name.includes("microsoft")) score += 1;
-    if (!voice.localService) score += 1;
     return score;
   }
 
@@ -334,7 +336,7 @@
   function pickConsistentVoice(voices, prefix, gender, voiceURI) {
     const langVoices = voices.filter((v) => voiceMatchesLang(v, prefix));
     if (voiceURI) {
-      const locked = voices.find((v) => v.voiceURI === voiceURI);
+      const locked = voices.find((v) => v.voiceURI === voiceURI && voiceMatchesLang(v, prefix));
       if (locked) {
         const lockedGender = detectVoiceGender(locked);
         const compatible = !gender || gender === "auto" || lockedGender === "unknown" || lockedGender === gender;
@@ -371,7 +373,7 @@
       rate = rate * 1.08;
       pitch = pitch * 1.1;
     }
-    const gender = prefs.gender || "female";
+    const gender = prefs.gender || "male";
     if (gender === "male") pitch = Math.max(0.65, pitch * 0.88);
     else if (gender === "female") pitch = Math.min(1.35, pitch * 1.12);
     return { rate, pitch };
@@ -393,11 +395,11 @@
   // preferred gender prevents flipping between a local male voice and a remote female voice.
   function withBestVoice(text, code, prefs, onEnd, onFallback) {
     const synth = window.speechSynthesis;
-    const desiredGender = prefs.gender || "female";
+    const desiredGender = prefs.gender || "male";
     const hasPreferredVoice = (voices) => {
       if (!voices.some((v) => voiceMatchesLang(v, code))) return false;
       if (!desiredGender || desiredGender === "auto") return true;
-      if (prefs.voiceURI && voices.some((v) => v.voiceURI === prefs.voiceURI)) return true;
+      if (prefs.voiceURI && voices.some((v) => v.voiceURI === prefs.voiceURI && voiceMatchesLang(v, code))) return true;
       return voices.some((v) => voiceMatchesLang(v, code) && detectVoiceGender(v) === desiredGender);
     };
 
@@ -431,14 +433,17 @@
       try {
         if (synth.speaking || synth.pending) {
           synth.cancel();
+          // Chrome can silently drop speak() issued in the same tick as cancel().
           setTimeout(() => {
             try {
+              synth.resume();
               synth.speak(utterance);
             } catch (_) {
               onFallback();
             }
-          }, 20);
+          }, 90);
         } else {
+          synth.resume();
           synth.speak(utterance);
         }
       } catch (_) {
@@ -474,7 +479,7 @@
   function speechPrefsFromSettings() {
     return {
       rate: typeof settings.speechRate === "number" ? settings.speechRate : 0.92,
-      gender: settings.voiceGender || "female",
+      gender: settings.voiceGender || "male",
       tone: settings.voiceTone || "soft",
       voiceURI: settings.voiceURI || "",
     };
@@ -500,7 +505,7 @@
     spkBtn.addEventListener("click", (e) => {
     e.stopPropagation();
     if (!currentOrigText) return;
-    const code = (currentSrcLang && currentSrcLang !== "auto" ? currentSrcLang : "en").toLowerCase().slice(0, 2);
+    const code = (/[\u0600-\u06FF]/.test(currentOrigText) ? "ar" : (currentSrcLang && currentSrcLang !== "auto" ? currentSrcLang : "en")).toLowerCase().slice(0, 2);
     spkBtn.classList.add("speaking");
 
     if (!("speechSynthesis" in window)) {

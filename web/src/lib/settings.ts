@@ -39,7 +39,7 @@ export const DEFAULT_SETTINGS: UserSettings = {
   enableChoice: true,
   enableTyping: true,
   speechRate: 0.92,
-  voiceGender: "female",
+  voiceGender: "male",
   voiceTone: "soft",
   voiceURI: "",
   targetLang: "ar",
