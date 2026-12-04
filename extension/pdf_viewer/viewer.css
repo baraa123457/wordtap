@@ -591,7 +591,13 @@ body[data-dark-page="true"] .pdfViewer .canvasWrapper {
 /* Crisp white document page with ambient soft shadow */
 .pdfViewer .page {
   background-color: #ffffff !important;
-  border: 1px solid var(--page-border) !important;
+  /* No real border: with the global border-box reset, a 1px border shrinks the
+     content box by 2px, so the canvas (width/height 100%) gets resampled to a
+     non-integer size and text turns soft/jagged. A 1px outline draws the same
+     edge without touching layout. */
+  border: 0 !important;
+  box-sizing: content-box !important;
+  outline: 1px solid var(--page-border);
   border-radius: 3px;
   box-shadow: var(--page-shadow) !important;
   margin: 0 auto 20px !important;
@@ -599,21 +605,19 @@ body[data-dark-page="true"] .pdfViewer .canvasWrapper {
   transition: box-shadow 0.2s ease;
 }
 
+/* Leave canvas scaling to the browser's smooth resampler. `image-rendering:
+   crisp-edges` is nearest-neighbour: any time the canvas bitmap is not exactly
+   1:1 with the screen it drops pixels and glyph strokes get uneven. Also no
+   translateZ/backface-visibility layer promotion, which can blur text. */
 .pdfViewer .page canvas {
   margin: 0;
   display: block;
-  image-rendering: -webkit-optimize-contrast;
-  image-rendering: crisp-edges;
-  transform: translateZ(0);
-  backface-visibility: hidden;
 }
 
 .pdfViewer .canvasWrapper {
   overflow: hidden;
   width: 100%;
   height: 100%;
-  transform: translateZ(0);
-  backface-visibility: hidden;
 }
 
 /* ── PDF.js Text Layer (Guaranteed Transparent for Crisp Glyphs) ─────────── */
