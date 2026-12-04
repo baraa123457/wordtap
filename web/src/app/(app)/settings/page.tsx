@@ -1117,7 +1117,7 @@ export default function SettingsPage() {
               { id: "male", label: "Man (Male)", desc: "Deeper resonant tone" },
               { id: "auto", label: "Auto / Default", desc: "System voice" },
             ].map((g) => {
-              const isSelected = (settings.voiceGender || "female") === g.id;
+              const isSelected = (settings.voiceGender || "male") === g.id;
               return (
                 <button
                   key={g.id}

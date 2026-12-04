@@ -213,7 +213,7 @@ const DEFAULTS = {
   selectionMode: "immediate",
   translationProvider: "google",
   speechRate: 0.92,
-  voiceGender: "female",
+  voiceGender: "male",
   voiceTone: "soft",
   voiceURI: "",
 };
@@ -519,7 +519,7 @@ const LANG_VOICES = {
 const FEMALE_VOICE_RE = /(\bfemale\b|\bwoman\b|google\s*us\s*english|\b(zira|samantha|katja|victoria|karen|fiona|tessa|helena|hedda|aria|jenny|michelle|emily|olivia|emma|ava|sophia|amira|salma|zeina|fatima|nour|mariam|hazel|charlotte|libby|sonia|hoda|amany|laila|layla|noora|sana|hala|hanan|rana|tala|rama|muna)\b)/i;
 const MALE_VOICE_RE = /(\bmale\b|\bman\b|\b(david|george|alex|fred|stefan|daniel|oliver|tarik|shakir|mark|richard|thomas|paul|martin|hans|maged|mehdi|omar|hassan|ali|khalid|naayf|pablo|jorge|alain|guy|james|brian|ryan|tony|hamed|basil|davis)\b)/i;
 
-const SPEECH_DEFAULTS = { speechRate: 0.92, voiceGender: "female", voiceTone: "soft", voiceURI: "" };
+const SPEECH_DEFAULTS = { speechRate: 0.92, voiceGender: "male", voiceTone: "soft", voiceURI: "" };
 
 function detectVoiceGender(voice) {
   const raw = (voice.name || "") + " " + (voice.voiceURI || "");
@@ -538,11 +538,13 @@ function voiceMatchesLang(voice, prefix) {
 function voiceQualityScore(voice) {
   const name = (voice.name || "").toLowerCase();
   let score = 0;
+  // Local voices start instantly and never depend on the network. Remote
+  // voices often fail to load, leaving Chrome on its default (often female)
+  // voice or silent even when "Man" is selected.
+  if (voice.localService) score += 10;
   if (name.includes("natural") || name.includes("neural") || name.includes("premium")) score += 3;
-  if (name.includes("online")) score += 2;
   if (name.includes("google")) score += 2;
   if (name.includes("microsoft")) score += 1;
-  if (!voice.localService) score += 1;
   return score;
 }
 
@@ -552,7 +554,7 @@ function voiceQualityScore(voice) {
 function pickConsistentVoice(voices, prefix, gender, voiceURI) {
   const langVoices = voices.filter((v) => voiceMatchesLang(v, prefix));
   if (voiceURI) {
-    const locked = voices.find((v) => v.voiceURI === voiceURI);
+    const locked = voices.find((v) => v.voiceURI === voiceURI && voiceMatchesLang(v, prefix));
     if (locked) {
       const lockedGender = detectVoiceGender(locked);
       const compatible = !gender || gender === "auto" || lockedGender === "unknown" || lockedGender === gender;
@@ -589,7 +591,7 @@ function shapeSpeech(prefs) {
     rate = rate * 1.08;
     pitch = pitch * 1.1;
   }
-  const gender = prefs.gender || "female";
+  const gender = prefs.gender || "male";
   if (gender === "male") pitch = Math.max(0.65, pitch * 0.88);
   else if (gender === "female") pitch = Math.min(1.35, pitch * 1.12);
   return { rate, pitch };
@@ -611,11 +613,11 @@ readVoices();
 // preferred gender prevents flipping between a local male voice and a remote female voice.
 function withBestVoice(text, code, prefs, onEnd, onFallback) {
   const synth = window.speechSynthesis;
-  const desiredGender = prefs.gender || "female";
+  const desiredGender = prefs.gender || "male";
   const hasPreferredVoice = (voices) => {
     if (!voices.some((v) => voiceMatchesLang(v, code))) return false;
     if (!desiredGender || desiredGender === "auto") return true;
-    if (prefs.voiceURI && voices.some((v) => v.voiceURI === prefs.voiceURI)) return true;
+    if (prefs.voiceURI && voices.some((v) => v.voiceURI === prefs.voiceURI && voiceMatchesLang(v, code))) return true;
     return voices.some((v) => voiceMatchesLang(v, code) && detectVoiceGender(v) === desiredGender);
   };
 
@@ -649,14 +651,17 @@ function withBestVoice(text, code, prefs, onEnd, onFallback) {
     try {
       if (synth.speaking || synth.pending) {
         synth.cancel();
+        // Chrome can silently drop speak() issued in the same tick as cancel().
         setTimeout(() => {
           try {
+            synth.resume();
             synth.speak(utterance);
           } catch (_) {
             onFallback();
           }
-        }, 20);
+        }, 90);
       } else {
+        synth.resume();
         synth.speak(utterance);
       }
     } catch (_) {
@@ -767,7 +772,7 @@ function render() {
     `;
     spk.addEventListener("click", (e) => {
     e.stopPropagation();
-    const code = (w.src && w.src !== "auto" ? w.src : "en").toLowerCase().slice(0, 2);
+    const code = (/[\u0600-\u06FF]/.test(cleanText) ? "ar" : (w.src && w.src !== "auto" ? w.src : "en")).toLowerCase().slice(0, 2);
     const fallbackRemote = async () => {
       try {
         const res = await send({ type: "tts:speak", text: cleanText, lang: code });
@@ -794,7 +799,7 @@ function render() {
       chrome.storage.sync.get(SPEECH_DEFAULTS, (stored) => {
         const prefs = {
           rate: stored && typeof stored.speechRate === "number" ? stored.speechRate : 0.92,
-          gender: (stored && stored.voiceGender) || "female",
+          gender: (stored && stored.voiceGender) || "male",
           tone: (stored && stored.voiceTone) || "soft",
           voiceURI: (stored && stored.voiceURI) || "",
         };

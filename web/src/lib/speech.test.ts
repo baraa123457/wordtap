@@ -47,6 +47,18 @@ describe("pickConsistentVoice", () => {
     expect(first?.voiceURI).toBe(second?.voiceURI);
   });
 
+  it("prefers an installed local voice over a remote one for reliability", () => {
+    // Remote voices frequently fail to load; Chrome then falls back to its
+    // default (often female) voice or stays silent. Local voices always start.
+    const male = pickConsistentVoice(VOICES, "en", "male");
+    expect(male?.voiceURI).toBe("Microsoft David - English (United States)");
+    expect(male?.localService).toBe(true);
+
+    const female = pickConsistentVoice(VOICES, "en", "female");
+    expect(female?.voiceURI).toBe("Microsoft Hazel - English (United Kingdom)");
+    expect(female?.localService).toBe(true);
+  });
+
   it("ignores a locked voice that contradicts the chosen gender", () => {
     const hazel = "Microsoft Hazel - English (United Kingdom)";
     const picked = pickConsistentVoice(VOICES, "en", "male", hazel);
@@ -67,5 +79,12 @@ describe("pickConsistentVoice", () => {
   it("filters by language before applying gender", () => {
     const picked = pickConsistentVoice(VOICES, "ar", "male");
     expect(picked?.lang.startsWith("ar")).toBe(true);
+  });
+
+  it("does not apply a voice locked for one language to another language", () => {
+    const david = "Microsoft David - English (United States)";
+    const picked = pickConsistentVoice(VOICES, "ar", "male", david);
+    expect(picked?.lang.startsWith("ar")).toBe(true);
+    expect(picked?.voiceURI).not.toBe(david);
   });
 });

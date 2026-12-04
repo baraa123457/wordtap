@@ -66,11 +66,14 @@ export function detectVoiceGender(voice: SpeechSynthesisVoice): "female" | "male
 function voiceQualityScore(name: string, localService: boolean): number {
   const n = name.toLowerCase();
   let score = 0;
+  // Local voices start instantly and never depend on the network. Remote
+  // "natural"/Google voices sound nice but often fail to load; when that
+  // happened Chrome silently fell back to its default voice (usually a woman)
+  // or produced no sound at all, even when "Man" was selected.
+  if (localService) score += 10;
   if (n.includes("natural") || n.includes("neural") || n.includes("premium")) score += 3;
-  if (n.includes("online")) score += 2;
   if (n.includes("google")) score += 2;
   if (n.includes("microsoft")) score += 1;
-  if (!localService) score += 1; // remote voices typically sound better
   return score;
 }
 
@@ -91,11 +94,12 @@ export function pickConsistentVoice(
 ): SpeechSynthesisVoice | undefined {
   const langVoices = voices.filter((v) => voiceMatchesLang(v, prefix));
 
-  // 1. An explicitly locked voice wins, unless it contradicts the selected
-  //    gender (e.g. a female voice locked while "Man" is selected). That
-  //    conflict is what made the same word speak with different genders.
+  // 1. An explicitly locked voice wins for its own language, unless it
+  //    contradicts the selected gender (e.g. a female voice locked while "Man"
+  //    is selected). Applying an English lock to Arabic made the speaker read
+  //    the wrong language, which sounded like a completely different word.
   if (voiceURI) {
-    const locked = voices.find((v) => v.voiceURI === voiceURI);
+    const locked = voices.find((v) => v.voiceURI === voiceURI && voiceMatchesLang(v, prefix));
     if (locked) {
       const lockedGender = detectVoiceGender(locked);
       const compatible = gender === "auto" || lockedGender === "unknown" || lockedGender === gender;
@@ -173,6 +177,24 @@ function readVoices(): SpeechSynthesisVoice[] {
   }
 }
 
+let cachedVoices: SpeechSynthesisVoice[] = [];
+let activeUtterance: SpeechSynthesisUtterance | null = null;
+
+function refreshVoiceCache(): SpeechSynthesisVoice[] {
+  const voices = readVoices();
+  if (voices.length > 0) cachedVoices = voices;
+  return voices.length > 0 ? voices : cachedVoices;
+}
+
+if (typeof window !== "undefined" && "speechSynthesis" in window) {
+  try {
+    refreshVoiceCache();
+    window.speechSynthesis.addEventListener?.("voiceschanged", refreshVoiceCache);
+  } catch {
+    // ignore
+  }
+}
+
 function hasLanguageVoice(voices: SpeechSynthesisVoice[], prefix: string): boolean {
   return voices.some((voice) => voiceMatchesLang(voice, prefix));
 }
@@ -187,7 +209,9 @@ export function speak(text: string, lang: string, options?: SpeakOptions | numbe
   if (!cleanText) return;
 
   const hasArabic = /[\u0600-\u06FF]/.test(cleanText);
-  const effectiveLang = lang && lang !== "auto" ? lang : hasArabic ? "ar" : "en";
+  // Arabic text must use the Arabic voice even if a stale detected language was
+  // passed in; otherwise an English voice reads Arabic and sounds like gibberish.
+  const effectiveLang = hasArabic ? "ar" : lang && lang !== "auto" ? lang : "en";
   const prefix = effectiveLang.toLowerCase().slice(0, 2);
 
   if (!("speechSynthesis" in window)) {
@@ -209,7 +233,7 @@ export function speak(text: string, lang: string, options?: SpeakOptions | numbe
 
   const synth = window.speechSynthesis;
   const sequence = ++speakSequence;
-  const gender = opts.gender || "female";
+  const gender = opts.gender || "male";
 
   const startWithVoices = (voices: SpeechSynthesisVoice[]) => {
     if (sequence !== speakSequence) return;
@@ -262,39 +286,97 @@ export function speak(text: string, lang: string, options?: SpeakOptions | numbe
       activeAudio = null;
     }
 
-    try {
-      synth.cancel();
-      synth.speak(utterance);
-    } catch {
-      playRemoteTTS(cleanText, prefix);
-    }
+    let started = false;
+    utterance.onstart = () => {
+      started = true;
+    };
+    utterance.onerror = (event) => {
+      const error = event.error;
+      // "interrupted"/"canceled" happen when the user clicks another word.
+      if (error === "interrupted" || error === "canceled") return;
+      if (sequence === speakSequence) playRemoteTTS(cleanText, prefix);
+    };
+
+    // Chrome garbage-collects utterances that are not referenced while queued,
+    // which made the speaker randomly stay silent.
+    activeUtterance = utterance;
+
+    const start = () => {
+      if (sequence !== speakSequence) return;
+      try {
+        if (synth.speaking || synth.pending) {
+          synth.cancel();
+          // Chrome can silently drop a speak() issued in the same tick as cancel().
+          setTimeout(() => {
+            if (sequence !== speakSequence) return;
+            try {
+              synth.resume();
+              synth.speak(utterance);
+            } catch {
+              playRemoteTTS(cleanText, prefix);
+            }
+          }, 90);
+        } else {
+          synth.resume();
+          synth.speak(utterance);
+        }
+      } catch {
+        playRemoteTTS(cleanText, prefix);
+      }
+    };
+
+    start();
+
+    // A known Chrome stall: the utterance is accepted but never starts. Retry
+    // once, then use the remote voice instead of staying silent.
+    setTimeout(() => {
+      if (sequence !== speakSequence || started || synth.speaking || synth.pending) return;
+      if (activeUtterance !== utterance) return;
+      try {
+        synth.cancel();
+        synth.speak(utterance);
+      } catch {
+        playRemoteTTS(cleanText, prefix);
+      }
+    }, 900);
   };
 
-  const voices = readVoices();
-  if (hasLanguageVoice(voices, prefix)) {
-    startWithVoices(voices);
+  const immediate = refreshVoiceCache();
+  const hasPreferredVoice = (voices: SpeechSynthesisVoice[]): boolean => {
+    if (!hasLanguageVoice(voices, prefix)) return false;
+    if (gender === "auto") return true;
+    if (opts.voiceURI && voices.some((voice) => voice.voiceURI === opts.voiceURI && voiceMatchesLang(voice, prefix))) return true;
+    return voices.some(
+      (voice) => voiceMatchesLang(voice, prefix) && detectVoiceGender(voice) === gender,
+    );
+  };
+
+  if (hasPreferredVoice(immediate)) {
+    startWithVoices(immediate);
     return;
   }
 
-  // Chrome/Edge frequently return an empty voice list on the first call and
-  // fire "voiceschanged" shortly after. Speaking in that window silently uses
-  // the OS default voice — exactly what made the speaker flip between a woman
-  // and a man depending on timing. Wait for the list before deciding.
+  // Chrome/Edge frequently return an empty or partial voice list on the first
+  // call. Starting with that partial list silently used the OS default voice
+  // (often a woman) even when "Man" was selected. Wait for the requested
+  // gender, then fall back after a short timeout.
   let settled = false;
+  let timer: ReturnType<typeof setTimeout> | null = null;
 
   const finish = () => {
     if (settled) return;
     settled = true;
+    if (timer) clearTimeout(timer);
     try {
       synth.removeEventListener?.("voiceschanged", onVoicesChanged);
     } catch {
       // ignore
     }
-    startWithVoices(readVoices());
+    startWithVoices(refreshVoiceCache());
   };
 
   const onVoicesChanged = () => {
-    if (hasLanguageVoice(readVoices(), prefix)) finish();
+    if (hasPreferredVoice(refreshVoiceCache())) finish();
   };
 
   try {
@@ -304,7 +386,7 @@ export function speak(text: string, lang: string, options?: SpeakOptions | numbe
   }
   // Last-resort timeout: speak with whatever voice list the platform has, or
   // fall back to the remote voice when the language still has no voice.
-  setTimeout(finish, 1500);
+  timer = setTimeout(finish, hasLanguageVoice(immediate, prefix) ? 700 : 1500);
 }
 
 /** Immediately cancels all active audio and synthetic speech */
