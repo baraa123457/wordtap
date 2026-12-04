@@ -940,9 +940,7 @@ class OutputScale {
     return false;
   }
   static get pixelRatio() {
-    const dpr = globalThis.devicePixelRatio || 1;
-    // Supersample at 2x minimum for razor-sharp typography and crisp serif rendering
-    return Math.max(dpr * 1.5, 2);
+    return globalThis.devicePixelRatio || 1;
   }
   static capPixels(maxPixels, capAreaFactor) {
     if (capAreaFactor >= 0) {
