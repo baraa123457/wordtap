@@ -37,6 +37,7 @@ if (typeof Math !== "undefined" && !Math.sumPrecise) {
 }
 
 import * as pdfjsLib from "./lib/pdf.mjs";
+import { normalizePdfUrl } from "../config.js";
 
 // Make pdfjsLib globally accessible before dynamically loading pdf_viewer.mjs
 globalThis.pdfjsLib = pdfjsLib;
@@ -160,7 +161,10 @@ function hashString(str) {
 }
 
 // ── State ───────────────────────────────────────────────────────────────────
-const rawFileUrl = getQueryParam("file");
+// GitHub/GitLab blob pages serve HTML, which PDF.js reports as "Invalid PDF
+// structure". Normalise them to the raw file URL before loading.
+const requestedFileUrl = getQueryParam("file");
+const rawFileUrl = normalizePdfUrl(requestedFileUrl);
 const fileName = getDecodedFileName(rawFileUrl);
 const isFileScheme = Boolean(rawFileUrl && rawFileUrl.startsWith("file://"));
 
@@ -181,16 +185,38 @@ if (docNameEl) {
   docNameEl.title = fileName;
 }
 
-if (openOriginalBtn && rawFileUrl) {
-  openOriginalBtn.addEventListener("click", () => {
-    try {
-      chrome.runtime.sendMessage({ type: "wordtap:skip-pdf-redirect-once" }, () => {
-        window.location.href = rawFileUrl;
+function openOriginalPdf() {
+  if (!rawFileUrl) return;
+  let navigated = false;
+  const navigateOnce = () => {
+    if (navigated) return;
+    navigated = true;
+    window.location.href = rawFileUrl;
+  };
+  try {
+    if (chrome?.tabs?.getCurrent) {
+      chrome.tabs.getCurrent((tab) => {
+        try {
+          // The reader itself is an extension page, so sender.tab is missing;
+          // pass the tab id explicitly or the redirect bypass never applies.
+          chrome.runtime.sendMessage(
+            { type: "wordtap:skip-pdf-redirect-once", tabId: tab?.id },
+            navigateOnce,
+          );
+        } catch (_) {
+          navigateOnce();
+        }
       });
-    } catch (_) {
-      window.location.href = rawFileUrl;
+      // Never leave the button dead if the service worker is restarting.
+      setTimeout(navigateOnce, 1500);
+      return;
     }
-  });
+  } catch (_) {}
+  navigateOnce();
+}
+
+if (openOriginalBtn && rawFileUrl) {
+  openOriginalBtn.addEventListener("click", openOriginalPdf);
 }
 
 // ── Viewer Initialization ───────────────────────────────────────────────────
@@ -464,6 +490,17 @@ function showError(title, message, isFileAccessError = false) {
       retryBtn.addEventListener("click", () => {
         loadPdfDocument();
       });
+
+      if (rawFileUrl) {
+        const originalBtn = document.createElement("button");
+        originalBtn.className = "error-btn";
+        originalBtn.style.background = "var(--surface-elevated)";
+        originalBtn.style.color = "var(--ink)";
+        originalBtn.textContent = "Open Original";
+        originalBtn.addEventListener("click", openOriginalPdf);
+        actions.appendChild(originalBtn);
+      }
+
       actions.appendChild(retryBtn);
     }
   }

@@ -1,5 +1,5 @@
 // Service worker: translation, TTS audio, context menus, and syncing saved words to WordTap.
-import { CONFIG, getWebsiteUrl } from "./config.js";
+import { CONFIG, getWebsiteUrl, normalizePdfUrl } from "./config.js";
 
 // ---------------------------------------------------------------------------
 // Translation & TTS
@@ -1258,14 +1258,14 @@ if (chrome.contextMenus?.onClicked) {
     if (info.menuItemId === "wordtap-translate-selection" && info.selectionText) {
       handleSelectionTranslation(tab, info.selectionText);
     } else if (info.menuItemId === "wordtap-open-pdf-page") {
-      const target = tab.url;
+      const target = normalizePdfUrl(tab.url);
       if (target) {
         chrome.tabs.create({
           url: chrome.runtime.getURL("pdf_viewer/viewer.html?file=" + encodeURIComponent(target)),
         });
       }
     } else if (info.menuItemId === "wordtap-open-pdf-link") {
-      const target = info.linkUrl;
+      const target = normalizePdfUrl(info.linkUrl);
       if (target) {
         chrome.tabs.create({
           url: chrome.runtime.getURL("pdf_viewer/viewer.html?file=" + encodeURIComponent(target)),
@@ -1294,36 +1294,70 @@ setupContextMenus();
 dropLegacySharedSession().then(() => flush(true)).then(pullCloudWords).catch(() => {});
 
 // ── Automatic PDF Redirection to WordTap Reader ───────────────────────────
-const skipRedirectTabs = new Set();
+const skipRedirectTabs = new Map(); // tabId -> bypass expiry (10s)
+const redirectOriginTabs = new Map(); // tabId -> URL that opened the reader
+
+const PDF_REDIRECT_BYPASS_MS = 10000;
+
+function skipPdfRedirectForTab(tabId) {
+  if (tabId != null) skipRedirectTabs.set(tabId, Date.now() + PDF_REDIRECT_BYPASS_MS);
+}
+
+function shouldSkipPdfRedirect(tabId) {
+  const expires = skipRedirectTabs.get(tabId);
+  if (!expires) return false;
+  if (Date.now() > expires) {
+    skipRedirectTabs.delete(tabId);
+    return false;
+  }
+  return true;
+}
+
+function buildPdfViewerUrl(target) {
+  return (
+    chrome.runtime.getURL("pdf_viewer/viewer.html") +
+    "?file=" +
+    encodeURIComponent(normalizePdfUrl(target))
+  );
+}
+
+function openPdfInReader(tabId, originalUrl) {
+  if (tabId == null || !originalUrl) return;
+  // Remember where we came from so the Back button can return to the website
+  // instead of being captured by this redirect again.
+  redirectOriginTabs.set(tabId, originalUrl);
+  chrome.tabs.update(tabId, { url: buildPdfViewerUrl(originalUrl) });
+}
 
 chrome.tabs.onUpdated.addListener((tabId, changeInfo, tab) => {
-  if (changeInfo.status === "loading" && tab && tab.url) {
-    const url = tab.url;
-    if (url.includes("pdf_viewer/viewer.html")) return;
-    if (skipRedirectTabs.has(tabId)) {
-      skipRedirectTabs.delete(tabId);
-      return;
-    }
+  if (changeInfo.status === "complete") {
+    skipRedirectTabs.delete(tabId);
+    return;
+  }
+  if (changeInfo.status !== "loading" || !tab || !tab.url) return;
 
-    if (/\.pdf($|[?#])/i.test(url)) {
-      if (url.startsWith("file://")) {
-        try {
-          if (chrome.extension && typeof chrome.extension.isAllowedFileSchemeAccess === 'function') {
-            chrome.extension.isAllowedFileSchemeAccess((isAllowed) => {
-              if (isAllowed) {
-                const viewerUrl =
-                  chrome.runtime.getURL("pdf_viewer/viewer.html") + "?file=" + encodeURIComponent(url);
-                chrome.tabs.update(tabId, { url: viewerUrl });
-              }
-            });
-          }
-        } catch (_) {}
-      } else if (url.startsWith("http://") || url.startsWith("https://")) {
-        const viewerUrl =
-          chrome.runtime.getURL("pdf_viewer/viewer.html") + "?file=" + encodeURIComponent(url);
-        chrome.tabs.update(tabId, { url: viewerUrl });
+  const url = tab.url;
+  if (url.includes("pdf_viewer/viewer.html")) return;
+
+  if (redirectOriginTabs.get(tabId) === url) {
+    redirectOriginTabs.delete(tabId);
+    return;
+  }
+
+  if (shouldSkipPdfRedirect(tabId)) return;
+
+  if (!/\.pdf($|[?#])/i.test(url)) return;
+
+  if (url.startsWith("file://")) {
+    try {
+      if (chrome.extension && typeof chrome.extension.isAllowedFileSchemeAccess === "function") {
+        chrome.extension.isAllowedFileSchemeAccess((isAllowed) => {
+          if (isAllowed) openPdfInReader(tabId, url);
+        });
       }
-    }
+    } catch (_) {}
+  } else if (url.startsWith("http://") || url.startsWith("https://")) {
+    openPdfInReader(tabId, url);
   }
 });
 
@@ -1827,9 +1861,9 @@ chrome.runtime.onMessage.addListener((msg, sender, sendResponse) => {
     case "sync":
       return reply(syncNow());
     case "wordtap:skip-pdf-redirect-once": {
-      if (sender.tab?.id) {
-        skipRedirectTabs.add(sender.tab.id);
-      }
+      // Messages sent from the reader page itself have no sender.tab, so the
+      // viewer passes its tab id explicitly.
+      skipPdfRedirectForTab(msg.tabId ?? sender.tab?.id);
       return reply(Promise.resolve({ ok: true }));
     }
     default:
