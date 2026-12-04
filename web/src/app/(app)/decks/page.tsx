@@ -2,13 +2,6 @@
 
 import { useEffect, useMemo, useState } from "react";
 import {
-  deckWordsToPracticeWords,
-  getCuratedDecks,
-  importDeckToUserVocabulary,
-  type CuratedDeck,
-  type CuratedDeckCategory,
-} from "@/lib/curated-decks";
-import {
   groupWordsIntoMediaDecks,
   type MediaDeck,
 } from "@/lib/media-decks";
@@ -17,22 +10,18 @@ import type { Word } from "@/lib/schemas";
 import { canSpeak, speak } from "@/lib/speech";
 import { InteractiveLearningSession } from "@/components/learn/InteractiveLearningSession";
 import { ReviewSession } from "@/components/review/ReviewSession";
-import { useAuth } from "@/context/AuthContext";
 import { SegmentedControl } from "@/components/SegmentedControl";
 import {
   AcademicIcon,
   BookOpenIcon,
   BriefcaseIcon,
-  CheckIcon,
   CloseIcon,
-  DownloadIcon,
   FilmIcon,
   GlobeIcon,
   LayersIcon,
   PlayIcon,
   SearchIcon,
   SpeakerIcon,
-  SparklesIcon,
   TrashIcon,
   TvIcon,
   YoutubeIcon,
@@ -79,21 +68,16 @@ function deckMatchesMediaCategory(deck: MediaDeck, category: string): boolean {
 }
 
 export default function DecksPage() {
-  const { state: authState } = useAuth();
-
   // User's own words and auto-grouped media decks
   const [userWords, setUserWords] = useState<Word[]>([]);
   const [loadingWords, setLoadingWords] = useState(true);
 
-  // View state: "media" (user's shows/sources) or "curated" (Friends, Suits, etc.)
-  const [deckView, setDeckView] = useState<"media" | "curated">("media");
   const [mediaCategory, setMediaCategory] = useState<string>("all");
-  const [selectedCategory, setSelectedCategory] = useState<CuratedDeckCategory>("all");
   const [searchQuery, setSearchQuery] = useState("");
 
   // Inspect modal, practice setup modal & active practice queue
-  const [inspectingDeck, setInspectingDeck] = useState<CuratedDeck | MediaDeck | null>(null);
-  const [configuringDeck, setConfiguringDeck] = useState<CuratedDeck | MediaDeck | null>(null);
+  const [inspectingDeck, setInspectingDeck] = useState<MediaDeck | null>(null);
+  const [configuringDeck, setConfiguringDeck] = useState<MediaDeck | null>(null);
   const [primaryMode, setPrimaryMode] = useState<"easy" | "hard">("easy");
   const [localStudiedIds, setLocalStudiedIds] = useState<Set<string>>(() => {
     if (typeof window === "undefined") return new Set();
@@ -116,14 +100,12 @@ export default function DecksPage() {
     title: string;
     queue: Array<{ mode: "easy" | "hard"; words: Word[]; allDeckWords?: Word[] }>;
   } | null>(null);
-  const [practicingDeck, setPracticingDeck] = useState<CuratedDeck | MediaDeck | null>(null);
+  const [practicingDeck, setPracticingDeck] = useState<MediaDeck | null>(null);
   const [editingWordId, setEditingWordId] = useState<string | null>(null);
   const [editWordText, setEditWordText] = useState("");
   const [editWordTranslation, setEditWordTranslation] = useState("");
   const [wordActionBusyId, setWordActionBusyId] = useState<string | null>(null);
   const [wordActionError, setWordActionError] = useState<string | null>(null);
-  const [importingId, setImportingId] = useState<string | null>(null);
-  const [importMessage, setImportMessage] = useState<{ id: string; text: string; isError?: boolean } | null>(null);
   const [speakingWord, setSpeakingWord] = useState<string | null>(null);
 
   // Restore any unfinished practice queue on mount
@@ -214,12 +196,6 @@ export default function DecksPage() {
         if (!active) return;
         setUserWords(words || []);
         setLoadingWords(false);
-        // If user already has words, show their media decks first!
-        if (words && words.length > 0) {
-          setDeckView("media");
-        } else {
-          setDeckView("curated");
-        }
       })
       .catch(() => {
         if (active) setLoadingWords(false);
@@ -282,23 +258,7 @@ export default function DecksPage() {
     return list;
   }, [userMediaDecks, mediaCategory, searchQuery]);
 
-  // Filter curated decks
-  const filteredCuratedDecks = useMemo(() => {
-    let list = getCuratedDecks(selectedCategory);
-    if (searchQuery.trim()) {
-      const q = searchQuery.toLowerCase().trim();
-      list = list.filter(
-        (d) =>
-          d.title.toLowerCase().includes(q) ||
-          d.subtitle.toLowerCase().includes(q) ||
-          d.description.toLowerCase().includes(q) ||
-          d.words.some((w) => w.text.toLowerCase().includes(q) || (w.translation || "").includes(q)),
-      );
-    }
-    return list;
-  }, [selectedCategory, searchQuery]);
-
-  function getDeckWordKey(w: Word | CuratedDeck["words"][number], idx: number) {
+  function getDeckWordKey(w: Word, idx: number) {
     return "id" in w && typeof w.id === "string" ? w.id : `${w.text}-${idx}`;
   }
 
@@ -316,7 +276,7 @@ export default function DecksPage() {
     return !Number.isFinite(dueMs) || dueMs > Date.now();
   }
 
-  function openPracticeSetup(deck: CuratedDeck | MediaDeck) {
+  function openPracticeSetup(deck: MediaDeck) {
     setPrimaryMode("easy");
     setOverrideKeys(new Set());
     setConfiguringDeck(deck);
@@ -333,28 +293,21 @@ export default function DecksPage() {
 
   function startConfiguredPractice() {
     if (!configuringDeck) return;
-    const allWords: Word[] =
-      "wordCount" in configuringDeck
-        ? configuringDeck.words
-        : deckWordsToPracticeWords(configuringDeck);
+    const allWords: Word[] = configuringDeck.words;
 
     const oppositeMode: "easy" | "hard" = primaryMode === "easy" ? "hard" : "easy";
     const primaryWords: Word[] = [];
     const oppositeWords: Word[] = [];
 
-    const isMediaDeck = "wordCount" in configuringDeck;
-    const hasPendingInMedia =
-      isMediaDeck && configuringDeck.words.some((w) => !isWordAlreadyStudied(w));
+    const hasPendingInMedia = configuringDeck.words.some(
+      (w) => !isWordAlreadyStudied(w),
+    );
 
     configuringDeck.words.forEach((rawWord, idx) => {
       const key = getDeckWordKey(rawWord, idx);
       const practiceWord = allWords[idx];
       if (!practiceWord) return;
-      if (
-        isMediaDeck &&
-        hasPendingInMedia &&
-        isWordAlreadyStudied(practiceWord)
-      ) {
+      if (hasPendingInMedia && isWordAlreadyStudied(practiceWord)) {
         return;
       }
       if (overrideKeys.has(key)) {
@@ -419,27 +372,16 @@ export default function DecksPage() {
     });
   }
 
-  function handlePracticeSingleWord(w: Word | CuratedDeck["words"][number]) {
+  function handlePracticeSingleWord(w: Word) {
     if (!inspectingDeck) return;
-    if ("wordCount" in inspectingDeck) {
-      const wordObj = w as Word;
-      const singleDeck: MediaDeck = {
-        ...inspectingDeck,
-        words: [wordObj],
-        wordCount: 1,
-        subtitle: "1 word selected",
-      };
-      setInspectingDeck(null);
-      setPracticingDeck(singleDeck);
-    } else {
-      const curatedWord = w as CuratedDeck["words"][number];
-      const singleCurated: CuratedDeck = {
-        ...inspectingDeck,
-        words: [curatedWord],
-      };
-      setInspectingDeck(null);
-      setPracticingDeck(singleCurated);
-    }
+    const singleDeck: MediaDeck = {
+      ...inspectingDeck,
+      words: [w],
+      wordCount: 1,
+      subtitle: "1 word selected",
+    };
+    setInspectingDeck(null);
+    setPracticingDeck(singleDeck);
   }
 
   async function handleSaveInspectWord(w: Word) {
@@ -517,46 +459,9 @@ export default function DecksPage() {
     }
   }
 
-  const handleImport = async (deck: CuratedDeck) => {
-    if (authState.status !== "signed-in") {
-      setImportMessage({
-        id: deck.id,
-        text: "Please sign in or create an account to save decks to your library.",
-        isError: true,
-      });
-      return;
-    }
-
-    setImportingId(deck.id);
-    setImportMessage(null);
-    const res = await importDeckToUserVocabulary(deck.id);
-    setImportingId(null);
-    if (res.success) {
-      setImportMessage({
-        id: deck.id,
-        text: `✓ Added all ${res.count} words from "${deck.title}" to your library!`,
-        isError: false,
-      });
-      // Refresh user words to update media decks
-      fetchWords().then((w) => setUserWords(w || [])).catch(() => {});
-    } else {
-      setImportMessage({
-        id: deck.id,
-        text: res.error || "Could not add deck to your library.",
-        isError: true,
-      });
-    }
-  };
-
-  // Extract practice words from either MediaDeck or CuratedDeck
+  // Practice words for the single-word quick session
   const wordsForPractice = useMemo(() => {
-    if (!practicingDeck) return [];
-    if ("wordCount" in practicingDeck) {
-      // It's a MediaDeck (words are already full Word objects)
-      return practicingDeck.words;
-    }
-    // It's a CuratedDeck
-    return deckWordsToPracticeWords(practicingDeck);
+    return practicingDeck ? practicingDeck.words : [];
   }, [practicingDeck]);
 
   return (
@@ -573,45 +478,6 @@ export default function DecksPage() {
         <p className="max-w-2xl text-sm sm:text-base text-muted leading-relaxed">
           Organize and practice the words you tapped while watching shows, movies, and YouTube videos — or while reading books and PDFs.
         </p>
-      </div>
-
-      {/* Main Deck Mode Switcher Tabs */}
-      <div className="w-full max-w-md mx-0">
-        <SegmentedControl
-          ariaLabel="Main deck mode"
-          fill
-          value={deckView}
-          onChange={(val) => {
-            setDeckView(val as "media" | "curated");
-            setSearchQuery("");
-          }}
-          options={[
-            {
-              value: "media",
-              label: (
-                <span className="inline-flex items-center justify-center gap-2 min-w-0 truncate">
-                  <FilmIcon size={14} className="shrink-0 text-amber-700 dark:text-subtitle" />
-                  <span className="truncate">My Decks</span>
-                  {userMediaDecks.length > 0 ? (
-                    <span className="rounded-full bg-subtitle/20 px-1.5 py-0.5 text-[length:var(--text-label)] font-bold text-amber-900 dark:text-subtitle shrink-0">
-                      {userMediaDecks.length}
-                    </span>
-                  ) : null}
-                </span>
-              ),
-            },
-            {
-              value: "curated",
-              label: (
-                <span className="inline-flex items-center justify-center gap-2 min-w-0 truncate">
-                  <SparklesIcon size={14} className="shrink-0 text-amber-700 dark:text-subtitle" />
-                  <span className="sm:hidden truncate">Curated</span>
-                  <span className="hidden sm:inline truncate">Curated Decks</span>
-                </span>
-              ),
-            },
-          ]}
-        />
       </div>
 
       {/* Resume Unfinished Practice Banner */}
@@ -656,9 +522,8 @@ export default function DecksPage() {
 
       {/* Filter and Search Bar */}
       <div className="flex flex-col sm:flex-row items-stretch sm:items-center justify-between gap-3">
-        {deckView === "media" ? (
-          /* Media Category Pills */
-          <SegmentedControl
+        {/* Media Category Pills */}
+        <SegmentedControl
             ariaLabel="Filter media decks"
             value={mediaCategory}
             onChange={setMediaCategory}
@@ -720,52 +585,13 @@ export default function DecksPage() {
               },
             ]}
           />
-        ) : (
-          /* Curated Category Pills */
-          <SegmentedControl
-            ariaLabel="Filter curated decks"
-            value={selectedCategory}
-            onChange={(val) => setSelectedCategory(val as CuratedDeckCategory)}
-            options={[
-              { value: "all", label: "All Categories" },
-              {
-                value: "tv_shows",
-                label: (
-                  <span className="inline-flex items-center gap-1.5">
-                    <TvIcon size={13} className="shrink-0" />
-                    <span>TV Shows</span>
-                  </span>
-                ),
-              },
-              {
-                value: "career_tech",
-                label: (
-                  <span className="inline-flex items-center gap-1.5">
-                    <BriefcaseIcon size={13} className="shrink-0" />
-                    <span>Career & Tech</span>
-                  </span>
-                ),
-              },
-              {
-                value: "ielts_academic",
-                label: (
-                  <span className="inline-flex items-center gap-1.5">
-                    <AcademicIcon size={13} className="shrink-0" />
-                    <span>IELTS & Academic</span>
-                  </span>
-                ),
-              },
-            ]}
-          />
-        )}
-
         {/* Search Input with Clear Button */}
         <div className="relative w-full sm:w-72">
           <input
             type="search"
             value={searchQuery}
             onChange={(e) => setSearchQuery(e.target.value)}
-            placeholder={deckView === "media" ? "Search decks or words…" : "Search words or shows…"}
+            placeholder="Search decks or words…"
             className="field w-full py-2 ps-9 pe-8 text-xs sm:text-sm rounded-xl border border-line bg-surface/70 focus:bg-surface transition-all"
             aria-label="Search decks"
           />
@@ -786,7 +612,7 @@ export default function DecksPage() {
       </div>
 
       {/* SKELETON LOADING STATE (Eliminates Cumulative Layout Shift) */}
-      {loadingWords && deckView === "media" ? (
+      {loadingWords ? (
         <div className="grid gap-5 md:grid-cols-2">
           {[1, 2, 3, 4].map((i) => (
             <div
@@ -814,7 +640,7 @@ export default function DecksPage() {
             </div>
           ))}
         </div>
-      ) : deckView === "media" ? (
+      ) : (
         /* CONTENT: MY MEDIA DECKS */
         filteredMediaDecks.length > 0 ? (
           <div key={mediaCategory} className="grid gap-5 md:grid-cols-2">
@@ -945,147 +771,6 @@ export default function DecksPage() {
             <p className="max-w-md text-xs sm:text-sm text-muted mt-2 mb-6 leading-relaxed">
               Watch videos in <strong>WordTap VLC Player</strong>, Netflix, or YouTube — or read a PDF in WordTap Reader — and click any word. Its deck will automatically appear right here!
             </p>
-            <div className="flex flex-wrap items-center justify-center gap-3">
-              <button
-                type="button"
-                onClick={() => setDeckView("curated")}
-                className="btn btn-primary min-h-11 px-5 text-[length:var(--text-control)] font-bold cursor-pointer inline-flex items-center gap-2"
-              >
-                <SparklesIcon size={14} />
-                <span>Browse Curated Decks</span>
-              </button>
-            </div>
-          </div>
-        )
-      ) : (
-        /* CONTENT: CURATED SHOW DECKS */
-        filteredCuratedDecks.length > 0 ? (
-          <div className="grid gap-5 md:grid-cols-2">
-            {filteredCuratedDecks.map((deck) => (
-              <div
-                key={deck.id}
-                className="apple-card relative flex flex-col justify-between overflow-hidden p-5 sm:p-6 transition-all hover:border-subtitle/50 shadow-xs"
-              >
-                {/* Top decorative gradient glow */}
-                <div
-                  className={`absolute inset-x-0 top-0 h-24 bg-gradient-to-b ${deck.gradient} pointer-events-none opacity-40`}
-                />
-
-                <div className="relative z-10 flex flex-col gap-3">
-                  {/* Header tags */}
-                  <div className="flex items-center justify-between gap-2">
-                    <span className="inline-flex items-center gap-1.5 text-xs font-bold text-muted">
-                      {getDeckCategoryIcon(deck.category)}
-                      <span>{deck.categoryLabel.replace(/^[^\w\s]+\s*/, "")}</span>
-                    </span>
-                    <span className="rounded-full bg-subtitle/15 border border-subtitle/30 px-2.5 py-0.5 text-[length:var(--text-label)] font-bold text-amber-900 dark:text-subtitle">
-                      {deck.badge}
-                    </span>
-                  </div>
-
-                  {/* Title & Description */}
-                  <div>
-                    <h2 className="text-lg sm:text-xl font-bold text-ink">{deck.title}</h2>
-                    <p className="text-xs font-semibold text-amber-700 dark:text-subtitle">{deck.subtitle}</p>
-                    <p className="mt-1.5 text-xs sm:text-sm text-muted line-clamp-2 leading-relaxed">
-                      {deck.description}
-                    </p>
-                  </div>
-
-                  {/* Sample word preview chips with interactive pronunciation */}
-                  <div className="flex flex-wrap items-center gap-1.5 pt-1">
-                    {deck.words.slice(0, 4).map((w, i) => (
-                      <button
-                        key={i}
-                        type="button"
-                        onClick={(e) => {
-                          e.stopPropagation();
-                          handleSpeak(w.text, "en");
-                        }}
-                        className={`inline-flex items-center gap-1.5 rounded-lg border border-line/80 bg-surface/90 hover:bg-surface-elevated hover:border-subtitle/50 px-2.5 py-1 text-xs font-semibold text-ink cursor-pointer transition-all active:scale-95 ${
-                          speakingWord === w.text ? "ring-2 ring-subtitle/60 border-subtitle bg-subtitle/10" : ""
-                        }`}
-                        title={`Click to listen: "${w.text}"`}
-                      >
-                        <span>{w.text}</span>
-                        <span className="text-[length:var(--text-label)] text-muted font-normal" dir="rtl">
-                          ({w.translation})
-                        </span>
-                      </button>
-                    ))}
-                    {deck.words.length > 4 ? (
-                      <button
-                        type="button"
-                        onClick={() => setInspectingDeck(deck)}
-                        className="text-xs font-bold text-amber-700 dark:text-subtitle hover:underline cursor-pointer ps-1.5 py-1 inline-flex items-center"
-                      >
-                        +{deck.words.length - 4} more
-                      </button>
-                    ) : null}
-                  </div>
-
-                  {/* Import status message */}
-                  {importMessage?.id === deck.id ? (
-                    <p
-                      className={`text-xs font-medium rounded-lg px-2.5 py-1.5 flex items-center gap-1.5 ${
-                        importMessage.isError
-                          ? "bg-bad-soft text-bad-ink"
-                          : "bg-ok/15 text-ok-ink"
-                      }`}
-                    >
-                      {!importMessage.isError ? <CheckIcon size={13} className="shrink-0 text-ok" /> : null}
-                      <span>{importMessage.text}</span>
-                    </p>
-                  ) : null}
-                </div>
-
-                {/* Actions Footer */}
-                <div className="relative z-10 flex flex-wrap items-center justify-between gap-2.5 border-t border-line/60 pt-4 mt-4">
-                  <button
-                    type="button"
-                    onClick={() => setInspectingDeck(deck)}
-                    className="btn btn-quiet min-h-11 px-3.5 text-[length:var(--text-control)] font-semibold cursor-pointer"
-                  >
-                    Preview Words
-                  </button>
-
-                  <div className="flex items-center gap-2 ms-auto">
-                    <button
-                      type="button"
-                      disabled={importingId === deck.id}
-                      onClick={() => void handleImport(deck)}
-                      className="btn btn-quiet border border-line min-h-11 px-3.5 text-[length:var(--text-control)] font-semibold cursor-pointer hover:border-subtitle/40 inline-flex items-center gap-1.5"
-                      title="Save all words into your personal library"
-                    >
-                      <DownloadIcon size={13} />
-                      <span>{importingId === deck.id ? "Adding…" : "Add to Words"}</span>
-                    </button>
-                    <button
-                      type="button"
-                      onClick={() => openPracticeSetup(deck)}
-                      className="btn btn-primary min-h-11 px-4 text-[length:var(--text-control)] font-bold cursor-pointer inline-flex items-center gap-1.5"
-                    >
-                      <PlayIcon size={11} />
-                      <span>Practice</span>
-                    </button>
-                  </div>
-                </div>
-              </div>
-            ))}
-          </div>
-        ) : (
-          /* Empty Search Results for Curated */
-          <div className="apple-card flex flex-col items-center justify-center p-10 text-center">
-            <SearchIcon size={28} className="text-muted mb-2 opacity-60" />
-            <h3 className="font-bold text-ink text-base">No curated decks matching &ldquo;{searchQuery}&rdquo;</h3>
-            <p className="text-xs text-muted mt-1 mb-4">Try searching for another word or topic.</p>
-            <button
-              type="button"
-              onClick={() => setSearchQuery("")}
-              className="btn btn-quiet border border-line text-xs font-semibold px-4 py-2 cursor-pointer"
-            >
-              Clear search
-            </button>
           </div>
         )
       )}
@@ -1109,7 +794,7 @@ export default function DecksPage() {
               <div className="space-y-1">
                 <div className="flex items-center gap-2">
                   <span className="p-1.5 rounded-lg bg-subtitle/15 text-amber-700 dark:text-subtitle">
-                    {getDeckCategoryIcon("category" in inspectingDeck ? inspectingDeck.category : "", "sourceType" in inspectingDeck ? inspectingDeck.sourceType : undefined)}
+                    {getDeckCategoryIcon("", inspectingDeck.sourceType)}
                   </span>
                   <h2 id="modal-deck-title" className="text-xl font-extrabold text-ink tracking-tight">
                     {inspectingDeck.title}
