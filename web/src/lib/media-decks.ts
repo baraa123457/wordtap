@@ -71,8 +71,8 @@ export function cleanMediaTitle(rawTitle: string, rawUrl: string = ""): {
     emoji = "🍿";
   } else if (url.includes(".pdf") || url === "pdf" || text.toLowerCase().endsWith(".pdf")) {
     sourceType = "pdf";
-    categoryLabel = "PDF Document";
-    emoji = "📄";
+    categoryLabel = "Book / PDF";
+    emoji = "📖";
     text = text.replace(/\.pdf$/i, "").trim();
   } else if (url.startsWith("http://") || url.startsWith("https://")) {
     sourceType = "web";
@@ -123,6 +123,7 @@ export function cleanMediaTitle(rawTitle: string, rawUrl: string = ""): {
     else if (sourceType === "youtube") text = "YouTube";
     else if (sourceType === "vlc") text = "VLC Movie / Series";
     else if (sourceType === "prime") text = "Prime Video";
+    else if (sourceType === "pdf") text = "My Book";
     else text = "My Collection";
   }
 
@@ -163,8 +164,10 @@ export function groupWordsIntoMediaDecks(words: Word[]): MediaDeck[] {
     const rawUrl = word.source_url || "";
     const { cleanTitle, sourceType, categoryLabel, emoji } = cleanMediaTitle(rawTitle, rawUrl);
 
-    // Group key (case-insensitive title)
-    const key = cleanTitle.toLowerCase();
+    // Group by source type + title (case-insensitive). Keying by title alone
+    // merged a YouTube video and a VLC file with the same name, so a deck
+    // could appear under the wrong source filter.
+    const key = `${sourceType}::${cleanTitle.toLowerCase()}`;
     const existing = groups.get(key);
 
     if (existing) {
@@ -186,15 +189,17 @@ export function groupWordsIntoMediaDecks(words: Word[]): MediaDeck[] {
 
   // Convert to array of MediaDeck
   const decks: MediaDeck[] = Array.from(groups.values()).map((g, idx) => {
-    const id = `media-${g.cleanTitle.toLowerCase().replace(/[^a-z0-9]+/g, "-")}`;
+    const id = `media-${g.sourceType}-${g.cleanTitle.toLowerCase().replace(/[^a-z0-9]+/g, "-")}`;
     const wordCount = g.words.length;
     const gradient = DECK_GRADIENTS[idx % DECK_GRADIENTS.length];
+    const isReading = g.sourceType === "pdf" || g.sourceType === "web";
+    const activity = isReading ? "reading" : "watching";
 
     return {
       id,
       title: g.cleanTitle,
-      subtitle: `${wordCount} word${wordCount === 1 ? "" : "s"} collected while watching`,
-      description: `Practice native vocabulary and expressions you saved while watching ${g.cleanTitle}.`,
+      subtitle: `${wordCount} word${wordCount === 1 ? "" : "s"} collected while ${activity}`,
+      description: `Practice native vocabulary and expressions you saved while ${activity} ${g.cleanTitle}.`,
       categoryLabel: g.categoryLabel,
       badge: `${wordCount} Word${wordCount === 1 ? "" : "s"}`,
       emoji: g.emoji,

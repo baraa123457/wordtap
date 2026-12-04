@@ -63,6 +63,21 @@ function getDeckCategoryIcon(category: string, sourceType?: string) {
   return <LayersIcon size={14} className="shrink-0 text-amber-700 dark:text-subtitle" />;
 }
 
+/** Deck categories are derived from the source URL, but older saved words can
+ * carry a stale/legacy label. Match both so a filter never shows a deck from a
+ * different source (e.g. YouTube decks under VLC Player). */
+function deckMatchesMediaCategory(deck: MediaDeck, category: string): boolean {
+  if (category === "all") return true;
+  if (deck.sourceType === category) return true;
+  const label = (deck.categoryLabel || "").toLowerCase();
+  if (category === "pdf") return label.includes("pdf") || label.includes("book");
+  if (category === "vlc") return label.includes("vlc");
+  if (category === "netflix") return label.includes("netflix");
+  if (category === "youtube") return label.includes("youtube");
+  if (category === "web") return label.includes("web");
+  return false;
+}
+
 export default function DecksPage() {
   const { state: authState } = useAuth();
 
@@ -229,12 +244,27 @@ export default function DecksPage() {
     return groupWordsIntoMediaDecks(userWords);
   }, [userWords]);
 
+  // Counts per source keep the filter pills honest and make misplaced decks
+  // obvious at a glance.
+  const mediaCategoryCounts = useMemo(() => {
+    const counts: Record<string, number> = {
+      all: userMediaDecks.length,
+      netflix: 0,
+      youtube: 0,
+      vlc: 0,
+      web: 0,
+      pdf: 0,
+      general: 0,
+    };
+    for (const deck of userMediaDecks) {
+      counts[deck.sourceType] = (counts[deck.sourceType] || 0) + 1;
+    }
+    return counts;
+  }, [userMediaDecks]);
+
   // Filter user media decks by platform & search
   const filteredMediaDecks = useMemo(() => {
-    let list = userMediaDecks;
-    if (mediaCategory !== "all") {
-      list = list.filter((d) => d.sourceType === mediaCategory);
-    }
+    let list = userMediaDecks.filter((d) => deckMatchesMediaCategory(d, mediaCategory));
     if (searchQuery.trim()) {
       const q = searchQuery.toLowerCase().trim();
       list = list.filter(
@@ -538,10 +568,10 @@ export default function DecksPage() {
           <span>Authentic Entertainment Vocabulary</span>
         </div>
         <h1 className="text-2xl sm:text-4xl font-extrabold tracking-tight text-ink">
-          Vocabulary Decks by Show &amp; Media
+          Vocabulary Decks by Show, Book &amp; Media
         </h1>
         <p className="max-w-2xl text-sm sm:text-base text-muted leading-relaxed">
-          Organize and practice the words you tapped while watching your favorite shows, movies, and YouTube videos.
+          Organize and practice the words you tapped while watching shows, movies, and YouTube videos — or while reading books and PDFs.
         </p>
       </div>
 
@@ -561,8 +591,7 @@ export default function DecksPage() {
               label: (
                 <span className="inline-flex items-center justify-center gap-2 min-w-0 truncate">
                   <FilmIcon size={14} className="shrink-0 text-amber-700 dark:text-subtitle" />
-                  <span className="sm:hidden truncate">My Decks</span>
-                  <span className="hidden sm:inline truncate">My Show Decks</span>
+                  <span className="truncate">My Decks</span>
                   {userMediaDecks.length > 0 ? (
                     <span className="rounded-full bg-subtitle/20 px-1.5 py-0.5 text-[length:var(--text-label)] font-bold text-amber-900 dark:text-subtitle shrink-0">
                       {userMediaDecks.length}
@@ -634,7 +663,21 @@ export default function DecksPage() {
             value={mediaCategory}
             onChange={setMediaCategory}
             options={[
-              { value: "all", label: `All Shows (${userMediaDecks.length})` },
+              {
+                value: "all",
+                label: "All Sources",
+                count: userMediaDecks.length,
+              },
+              {
+                value: "pdf",
+                label: (
+                  <span className="inline-flex items-center gap-1.5">
+                    <BookOpenIcon size={13} className="shrink-0" />
+                    <span>Books / PDF</span>
+                  </span>
+                ),
+                count: mediaCategoryCounts.pdf,
+              },
               {
                 value: "netflix",
                 label: (
@@ -643,6 +686,7 @@ export default function DecksPage() {
                     <span>Netflix</span>
                   </span>
                 ),
+                count: mediaCategoryCounts.netflix,
               },
               {
                 value: "youtube",
@@ -652,6 +696,7 @@ export default function DecksPage() {
                     <span>YouTube</span>
                   </span>
                 ),
+                count: mediaCategoryCounts.youtube,
               },
               {
                 value: "vlc",
@@ -661,6 +706,7 @@ export default function DecksPage() {
                     <span>VLC Player</span>
                   </span>
                 ),
+                count: mediaCategoryCounts.vlc,
               },
               {
                 value: "web",
@@ -670,6 +716,7 @@ export default function DecksPage() {
                     <span>Web</span>
                   </span>
                 ),
+                count: mediaCategoryCounts.web,
               },
             ]}
           />
@@ -718,7 +765,7 @@ export default function DecksPage() {
             type="search"
             value={searchQuery}
             onChange={(e) => setSearchQuery(e.target.value)}
-            placeholder={deckView === "media" ? "Search shows or words…" : "Search words or shows…"}
+            placeholder={deckView === "media" ? "Search decks or words…" : "Search words or shows…"}
             className="field w-full py-2 ps-9 pe-8 text-xs sm:text-sm rounded-xl border border-line bg-surface/70 focus:bg-surface transition-all"
             aria-label="Search decks"
           />
@@ -770,7 +817,7 @@ export default function DecksPage() {
       ) : deckView === "media" ? (
         /* CONTENT: MY MEDIA DECKS */
         filteredMediaDecks.length > 0 ? (
-          <div className="grid gap-5 md:grid-cols-2">
+          <div key={mediaCategory} className="grid gap-5 md:grid-cols-2">
             {filteredMediaDecks.map((deck) => (
               <div
                 key={deck.id}
@@ -863,7 +910,7 @@ export default function DecksPage() {
           /* Empty Search Results */
           <div className="apple-card flex flex-col items-center justify-center p-10 text-center">
             <SearchIcon size={28} className="text-muted mb-2 opacity-60" />
-            <h3 className="font-bold text-ink text-base">No show decks matching &ldquo;{searchQuery}&rdquo;</h3>
+            <h3 className="font-bold text-ink text-base">No decks matching &ldquo;{searchQuery}&rdquo;</h3>
             <p className="text-xs text-muted mt-1 mb-4">Try searching for another word or clear your search query.</p>
             <button
               type="button"
@@ -873,6 +920,19 @@ export default function DecksPage() {
               Clear search
             </button>
           </div>
+        ) : mediaCategory === "pdf" ? (
+          /* Empty State for Book/PDF Decks */
+          <div className="apple-card flex flex-col items-center justify-center p-8 sm:p-14 text-center">
+            <div className="w-14 h-14 rounded-2xl bg-subtitle/15 border border-subtitle/30 flex items-center justify-center text-amber-700 dark:text-subtitle mb-4 shadow-sm">
+              <BookOpenIcon size={28} />
+            </div>
+            <h3 className="text-lg sm:text-xl font-bold text-ink">
+              No words saved from books yet
+            </h3>
+            <p className="max-w-md text-xs sm:text-sm text-muted mt-2 mb-6 leading-relaxed">
+              Open a PDF or book in <strong>WordTap Reader</strong>, select any word, and it will be grouped here under the book&apos;s name.
+            </p>
+          </div>
         ) : (
           /* Empty State for Media Decks */
           <div className="apple-card flex flex-col items-center justify-center p-8 sm:p-14 text-center">
@@ -880,10 +940,10 @@ export default function DecksPage() {
               <FilmIcon size={28} />
             </div>
             <h3 className="text-lg sm:text-xl font-bold text-ink">
-              No words saved from shows yet
+              No words saved from shows or books yet
             </h3>
             <p className="max-w-md text-xs sm:text-sm text-muted mt-2 mb-6 leading-relaxed">
-              When you watch videos in <strong>WordTap VLC Player</strong>, Netflix, or YouTube and click on subtitle words, custom show decks will automatically appear right here!
+              Watch videos in <strong>WordTap VLC Player</strong>, Netflix, or YouTube — or read a PDF in WordTap Reader — and click any word. Its deck will automatically appear right here!
             </p>
             <div className="flex flex-wrap items-center justify-center gap-3">
               <button
