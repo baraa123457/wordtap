@@ -12,6 +12,7 @@ import { PracticeSession } from "@/components/practice/PracticeSession";
 import { ReviewSession } from "@/components/review/ReviewSession";
 import { SAMPLE_WORDS } from "@/lib/sampleWords";
 import { getStoredSettings } from "@/lib/settings";
+import { sortWordsOldestFirst } from "@/lib/word-order";
 import { FilmIcon } from "@/components/Icons";
 import type { Stats, Word } from "@/lib/schemas";
 
@@ -234,6 +235,10 @@ function PracticeLoader() {
     const subset = filteredWords.filter((w) => idSet.has(w.id));
     if (subset.length > 0) filteredWords = subset;
   }
+
+  // Practice always starts with the word that was saved first. Spaced review
+  // still re-sorts by due date, but new/initial learning keeps this order.
+  filteredWords = sortWordsOldestFirst(filteredWords);
 
   // Optional legacy dictation mode when explicitly requested
   if (useClassic) {

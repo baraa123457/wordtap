@@ -7,6 +7,7 @@ import {
 } from "@/lib/media-decks";
 import { deleteWord, fetchWords, updateWordDetails } from "@/lib/api";
 import type { Word } from "@/lib/schemas";
+import { sortWordsOldestFirst } from "@/lib/word-order";
 import { canSpeak, speak } from "@/lib/speech";
 import { InteractiveLearningSession } from "@/components/learn/InteractiveLearningSession";
 import { ReviewSession } from "@/components/review/ReviewSession";
@@ -293,7 +294,11 @@ export default function DecksPage() {
 
   function startConfiguredPractice() {
     if (!configuringDeck) return;
-    const allWords: Word[] = configuringDeck.words;
+    // Practice the oldest saved word first. Keep the override keys tied to the
+    // original array positions so sorting never changes which words are picked.
+    const keyByWord = new Map<Word, string>();
+    configuringDeck.words.forEach((w, idx) => keyByWord.set(w, getDeckWordKey(w, idx)));
+    const allWords: Word[] = sortWordsOldestFirst(configuringDeck.words);
 
     const oppositeMode: "easy" | "hard" = primaryMode === "easy" ? "hard" : "easy";
     const primaryWords: Word[] = [];
@@ -303,19 +308,17 @@ export default function DecksPage() {
       (w) => !isWordAlreadyStudied(w),
     );
 
-    configuringDeck.words.forEach((rawWord, idx) => {
-      const key = getDeckWordKey(rawWord, idx);
-      const practiceWord = allWords[idx];
-      if (!practiceWord) return;
+    for (const practiceWord of allWords) {
       if (hasPendingInMedia && isWordAlreadyStudied(practiceWord)) {
-        return;
+        continue;
       }
+      const key = keyByWord.get(practiceWord) ?? getDeckWordKey(practiceWord, 0);
       if (overrideKeys.has(key)) {
         oppositeWords.push(practiceWord);
       } else {
         primaryWords.push(practiceWord);
       }
-    });
+    }
 
     const queue: Array<{ mode: "easy" | "hard"; words: Word[]; allDeckWords?: Word[] }> = [];
     const enqueueSegment = (mode: "easy" | "hard", segmentWords: Word[]) => {
