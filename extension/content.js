@@ -76,6 +76,21 @@
     "[aria-haspopup]",
     '[data-uia*="control"]',
     ".player-controls",
+    // YouTube controls are sometimes plain divs with the ytp-button class,
+    // not real <button> elements. Their aria-label also contains
+    // "captions"/"subtitles", so cover the whole control bar explicitly.
+    '[class*="ytp-button"]',
+    ".ytp-subtitles-button",
+    ".ytp-settings-button",
+    ".ytp-chrome-bottom",
+    ".ytp-chrome-controls",
+    ".ytp-chrome-top",
+    ".ytp-right-controls",
+    ".ytp-left-controls",
+    '[class*="vjs-control"]',
+    '[class*="player-controls"]',
+    '[class*="control-bar"]',
+    '[class*="controls-bar"]',
   ].join(",");
 
   function isPlayerControl(el) {
@@ -1758,6 +1773,12 @@
     (e) => {
       if (!settings.enabled) return;
       if (e.composedPath().includes(host)) return; // clicks inside our tooltip
+
+      // Let the player own its controls (YouTube CC, Netflix subtitles, etc.).
+      if (isPlayerControl(e.target)) {
+        if (tip.style.display === "block") hideTip();
+        return;
+      }
 
       const inSubs = findSubtitleTarget(e);
       if (!inSubs) {
