@@ -245,7 +245,19 @@ export const WordTabVideoPlayer = forwardRef<WordTabVideoPlayerHandle, WordTabVi
     const playInternal = useCallback(() => {
       if (!ready) return;
       if (clipRef.current.mediaType === "direct_video") {
-        void htmlVideoRef.current?.play().catch(() => {});
+        const v = htmlVideoRef.current;
+        if (!v) return;
+        // Replaying after the subtitle window ended should restart the clip,
+        // not instantly stop again.
+        const end = clipRef.current.endSeconds;
+        if (
+          typeof end === "number" &&
+          end > clipRef.current.timestampSeconds &&
+          v.currentTime >= end - 0.05
+        ) {
+          v.currentTime = clipRef.current.timestampSeconds;
+        }
+        void v.play().catch(() => {});
       } else {
         try {
           ytPlayerRef.current?.playVideo();
@@ -357,6 +369,21 @@ export const WordTabVideoPlayer = forwardRef<WordTabVideoPlayerHandle, WordTabVi
       const v = htmlVideoRef.current;
       if (!v) return;
       v.playbackRate = speedRef.current;
+      // Seeking only on loadedmetadata is not enough: switching to another
+      // subtitle inside the same video keeps the same <video> element, so the
+      // player stayed on the previous frame while the UI showed the new clip.
+      const start = clip.timestampSeconds;
+      if (start > 0) {
+        const seekToClip = () => {
+          try {
+            v.currentTime = start;
+          } catch {
+            // ignore
+          }
+        };
+        if (v.readyState >= 1) seekToClip();
+        else v.addEventListener("loadedmetadata", seekToClip, { once: true });
+      }
       // eslint-disable-next-line react-hooks/exhaustive-deps
     }, [isDirectVideo, clip.mediaUrl, clip.timestampSeconds]);
 
@@ -727,7 +754,21 @@ export const WordTabVideoPlayer = forwardRef<WordTabVideoPlayerHandle, WordTabVi
                     setBuffering(false);
                     notifyPlaying(false);
                   }}
-                  onTimeUpdate={(e) => onTimeUpdate?.(e.currentTarget.currentTime)}
+                  onTimeUpdate={(e) => {
+                    const v = e.currentTarget;
+                    onTimeUpdate?.(v.currentTime);
+                    const end = clipRef.current.endSeconds;
+                    if (
+                      typeof end === "number" &&
+                      end > clipRef.current.timestampSeconds &&
+                      v.currentTime >= end &&
+                      !v.paused
+                    ) {
+                      // Stop at the end of the subtitle window instead of
+                      // running into unrelated speech.
+                      v.pause();
+                    }
+                  }}
                   onError={() => {
                     if (currentMediaUrl !== clip.mediaUrl) {
                       // Transcode unavailable for this file; gracefully fallback to original

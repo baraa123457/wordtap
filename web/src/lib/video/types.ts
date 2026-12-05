@@ -78,6 +78,7 @@ export type VideoDiscoveryResponse = {
 
 export type TranscriptMatchResult = {
   timestampSeconds: number;
+  endSeconds: number;
   contextSentence: string;
   verifiedTranscript: string;
   targetWordPosition: number;

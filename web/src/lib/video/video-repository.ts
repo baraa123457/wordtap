@@ -59,7 +59,7 @@ function parseCaptionCues(raw: unknown, fallbackStart: number, fallbackText: str
 }
 
 function mapRowToExample(row: DbVideoRow): VerifiedVideoExample {
-  const ts = Math.max(0, Number(row.timestamp_seconds) || 0);
+  let ts = Math.max(0, Number(row.timestamp_seconds) || 0);
   const mediaType: VideoMediaType =
     row.media_type === "direct_video" || row.source === "wikimedia_commons"
       ? "direct_video"
@@ -89,6 +89,33 @@ function mapRowToExample(row: DbVideoRow): VerifiedVideoExample {
     ? (row.source as VideoDiscoverySource)
     : "youtube_supadata";
 
+  const captionCues = parseCaptionCues(row.caption_cues, ts, row.context_sentence);
+
+  // Wikimedia rows cached before clip windows were stored still point one
+  // second early (showing the previous slide). Re-derive the exact subtitle
+  // window from the saved cues so cached clips stay in sync too.
+  let endSeconds: number | undefined;
+  if (source === "wikimedia_commons") {
+    const normalizedSentence = row.context_sentence.replace(/\s+/g, " ").trim().toLowerCase();
+    const sentenceKey = normalizedSentence.slice(0, 24);
+    const startIndex = sentenceKey
+      ? captionCues.findIndex((cue) =>
+          cue.text.replace(/\s+/g, " ").toLowerCase().includes(sentenceKey),
+        )
+      : -1;
+    if (startIndex >= 0) {
+      const startCue = captionCues[startIndex]!;
+      let endCue = startCue;
+      for (let i = startIndex + 1; i < captionCues.length; i += 1) {
+        const cueText = captionCues[i]!.text.replace(/\s+/g, " ").trim().toLowerCase();
+        if (cueText && normalizedSentence.includes(cueText)) endCue = captionCues[i]!;
+        else break;
+      }
+      ts = Math.max(0, Math.floor(startCue.start));
+      endSeconds = Math.max(ts + 2, Math.ceil(endCue.end));
+    }
+  }
+
   return {
     id: row.id,
     wordId: row.word_id ?? null,
@@ -102,10 +129,11 @@ function mapRowToExample(row: DbVideoRow): VerifiedVideoExample {
     license: row.license || undefined,
     source,
     timestampSeconds: ts,
+    endSeconds,
     verifiedTranscript: row.verified_transcript,
     contextSentence: row.context_sentence,
     targetWordPosition: Math.max(0, Number(row.target_word_position) || 0),
-    captionCues: parseCaptionCues(row.caption_cues, ts, row.context_sentence),
+    captionCues,
     transcriptVerified: row.transcript_verified ?? true,
     captionAvailable: row.caption_available ?? true,
     videoAvailable: row.video_available ?? true,
