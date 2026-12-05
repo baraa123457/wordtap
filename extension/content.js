@@ -301,10 +301,14 @@
   const altsEl = shadow.querySelector(".alts-row");
   const saveBtn = shadow.querySelector(".save-btn");
   const savedEl = shadow.querySelector(".saved");
-  shadow.querySelector(".x").addEventListener("click", (e) => {
+  const closeTipBtn = shadow.querySelector(".x");
+  const closeTip = (e) => {
     e.stopPropagation();
-    hideTip();
-  });
+    hideTip(true);
+  };
+  // pointerdown makes closing reliable even when the player consumes the click.
+  closeTipBtn.addEventListener("pointerdown", closeTip);
+  closeTipBtn.addEventListener("click", closeTip);
   wtOpenBtn.addEventListener("click", (e) => {
     e.stopPropagation();
     safeSendMessage({ type: "open:dashboard", word: currentOrigText || "" });
@@ -578,8 +582,12 @@
     return v ? v.paused : false;
   }
 
-  function hideTip() {
-    if (tip.dataset.editing) return;
+  function hideTip(force = false) {
+    if (tip.dataset.editing && !force) return;
+    // Invalidate any in-flight translation reply. Without this, clicking the
+    // X while a translation is still loading hides the card, then the reply
+    // arrives and re-opens it — which feels like the X does nothing.
+    tipToken++;
     clearTimeout(hideTimer);
     origInput.style.display = "none";
     saveOrigBtn.style.display = "none";
