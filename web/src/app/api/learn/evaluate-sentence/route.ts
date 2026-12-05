@@ -7,6 +7,7 @@ import {
   evaluateGrammarLocally,
   detectDeterminerIssues,
   buildNaturalAlternative,
+  isNumberLabelFalsePositive,
 } from "@/lib/grammar";
 
 export async function OPTIONS(req: Request) {
@@ -130,6 +131,15 @@ function isIgnoredLanguageToolMatch(match: LanguageToolMatch, originalSentence: 
 
   const ruleId = match.rule?.id || "";
   if (IGNORED_LT_RULE_RE.test(ruleId)) return true;
+
+  // "vitamin b 12 deficiency" -> "12 deficiencies" style false positives
+  if (
+    typeof match.offset === "number" &&
+    typeof match.length === "number" &&
+    isNumberLabelFalsePositive(originalSentence, match.offset, match.length, ruleId)
+  ) {
+    return true;
+  }
 
   const combinedMsg = `${match.shortMessage || ""} ${match.message || ""}`;
   if (IGNORED_LT_MESSAGE_RE.test(combinedMsg)) return true;

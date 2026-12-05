@@ -405,6 +405,45 @@ const VERB_INFLECTION_RE =
 const COMMON_VERB_RE =
   /\b(is|are|was|were|am|be|been|being|have|has|had|having|do|does|did|done|will|would|shall|should|can|could|may|might|must|study|studied|studies|studying|learn|learned|learns|learning|read|reads|reading|write|wrote|written|writing|eat|ate|eaten|eating|take|took|taken|taking|make|made|makes|making|give|gave|given|giving|see|saw|seen|seeing|look|looked|looks|looking|watch|watched|watches|watching|go|went|gone|going|goes|come|came|comes|coming|get|got|gotten|getting|gets|put|puts|tell|told|tells|telling|ask|asked|asks|asking|work|worked|works|working|feel|felt|feels|feeling|try|tried|tries|trying|use|used|uses|using|find|found|finds|finding|know|knew|known|knows|knowing|think|thought|thinks|thinking|need|needed|needs|needing|want|wanted|wants|wanting|wanna|gonna|gotta|help|helped|helps|helping|buy|bought|buys|buying|play|played|plays|playing|run|ran|runs|running|walk|walked|walks|walking|speak|spoke|spoken|speaks|speaking|talk|talked|talks|talking|show|showed|shown|shows|showing|call|called|calls|calling|keep|kept|keeps|keeping|leave|left|leaves|leaving|bring|brought|brings|bringing|begin|began|begun|begins|beginning|start|started|starts|starting|stand|stood|stands|standing|hear|heard|hears|hearing|let|lets|letting|mean|meant|means|meaning|set|sets|setting|meet|met|meets|meeting|pay|paid|pays|paying|sit|sat|sits|sitting|grow|grew|grown|grows|growing|lose|lost|loses|losing|fall|fell|fallen|falls|falling|send|sent|sends|sending|build|built|builds|building|understand|understood|understands|understanding|draw|drew|drawn|draws|drawing|break|broke|broken|breaks|breaking|spend|spent|spends|spending|cut|cuts|cutting|rise|rose|risen|rises|rising|drive|drove|driven|drives|driving|wear|wore|worn|wears|wearing|choose|chose|chosen|chooses|choosing|eliminate|eliminated|eliminates|eliminating|contain|contained|contains|containing|include|included|includes|including|provide|provided|provides|providing|require|required|requires|requiring|reduce|reduced|reduces|reducing|increase|increased|increases|increasing|improve|improved|improves|improving)\b/i;
 
+// Words that, right before a number, mean the number really is a quantity
+// ("I have 3 apple" is an agreement error; "vitamin b 12 deficiency" is not).
+const QUANTITY_LEAD_WORDS = new Set([
+  "i", "you", "he", "she", "we", "they", "it",
+  "have", "has", "had", "got", "get", "gets", "take", "took", "takes",
+  "need", "needs", "needed", "buy", "bought", "eat", "ate", "read", "wrote",
+  "see", "saw", "add", "is", "are", "was", "were", "with", "of", "for", "in",
+  "at", "by", "from", "to", "than", "only", "just", "about", "around", "over",
+  "under", "nearly", "almost", "and", "or", "these", "those", "the", "a", "an",
+]);
+
+/**
+ * LanguageTool's CD_NN rule ("number followed by a singular noun") fires on names that
+ * contain a number, e.g. "vitamin b 12 deficiency" -> "12 deficiencies", "Windows 10 update",
+ * "type 2 ...". When the number is attached to a label word (not a quantity lead-in),
+ * the suggestion is a false positive and must be ignored.
+ */
+export function isNumberLabelFalsePositive(
+  sentence: string,
+  offset: number,
+  length: number,
+  ruleId?: string,
+): boolean {
+  if ((ruleId || "").toUpperCase() !== "CD_NN") return false;
+  const end = offset + length;
+  const numRe = /\b\d+(?:[.,]\d+)?\b/g;
+  let m: RegExpExecArray | null;
+  while ((m = numRe.exec(sentence)) !== null) {
+    const numEnd = m.index + m[0].length;
+    // Only numbers inside, or directly before, the flagged span matter.
+    if (numEnd < offset - 1 || numEnd > end) continue;
+    const prev = sentence.slice(0, m.index).trimEnd().match(/([A-Za-z]+)$/)?.[1]?.toLowerCase();
+    if (!prev) continue; // number opens the phrase -> genuine quantity
+    if (QUANTITY_LEAD_WORDS.has(prev)) continue;
+    return true;
+  }
+  return false;
+}
+
 export function isPluralNoun(token: string): boolean {
   const w = token.toLowerCase();
   const nonPlurals = new Set([
