@@ -244,6 +244,7 @@ export function findVerifiedWordInCues(
     const next = nextCue && nextCue.start - cur.end <= 3 ? cleanCaptionText(nextCue.text) : "";
     let combined = text;
     let leadCueStart = cur.start;
+    let leadCueEnd = cur.end;
 
     if (prev && (text.length < 52 || !/^[A-Z"“]/.test(text)) && !/[.!?]$/.test(prev)) {
       combined = `${prev} ${combined}`;
@@ -253,6 +254,7 @@ export function findVerifiedWordInCues(
     }
     if (next && !/[.!?]$/.test(combined) && combined.length < 120) {
       combined = `${combined} ${next}`;
+      if (nextCue) leadCueEnd = nextCue.end;
     }
 
     combined = combined.replace(/\s+/g, " ").trim().slice(0, 320);
@@ -278,7 +280,11 @@ export function findVerifiedWordInCues(
     if (best && score <= best.qualityScore) continue;
 
     const cueStart = Math.max(0, Math.floor(leadCueStart));
-    const clipStart = Math.max(0, cueStart - 1);
+    // Start at the cue itself (not a full second early) so the paused frame and
+    // the displayed sentence belong to the same subtitle. Flooring still gives
+    // a sub-second lead-in without ever clipping the first syllable.
+    const clipStart = cueStart;
+    const clipEnd = Math.max(clipStart + 2, Math.ceil(leadCueEnd));
 
     const windowCues = cues
       .filter((c) => c.end >= Math.max(0, cueStart - 15) && c.start <= cueStart + 25)
@@ -292,6 +298,7 @@ export function findVerifiedWordInCues(
 
     best = {
       timestampSeconds: clipStart,
+      endSeconds: clipEnd,
       contextSentence: combined,
       verifiedTranscript: combined,
       targetWordPosition: masked.position,

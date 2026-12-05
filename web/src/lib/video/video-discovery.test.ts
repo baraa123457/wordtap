@@ -34,7 +34,8 @@ describe("TranscriptProvider cue verification & URL extraction", () => {
 
     const match = findVerifiedWordInCues(cues, "crowded", "youtube_supadata");
     expect(match).not.toBeNull();
-    expect(match?.timestampSeconds).toBe(12); // 13s - 1s lead-in
+    expect(match?.timestampSeconds).toBe(13); // starts exactly at the subtitle cue
+    expect(match?.endSeconds).toBe(21); // stops at the end of the joined cue window
     expect(match?.contextSentence).toContain("now-crowded commuter trains");
     expect(match?.captionCues.length).toBe(3); // excludes 80s cue outside window
 
@@ -72,7 +73,8 @@ He began writing his speech early in the morning.
       durationSec: 200,
     });
     expect(ranked?.contextSentence).toContain("Many new editors feel reluctant");
-    expect(ranked?.timestampSeconds).toBe(61);
+    expect(ranked?.timestampSeconds).toBe(62);
+    expect(ranked?.endSeconds).toBe(67);
 
     // Doubled consonant inflection: stop -> stopped
     expect(findVerifiedWordInCues(cues, "stop", "wikimedia_commons")?.contextSentence).toContain(

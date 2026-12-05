@@ -649,6 +649,7 @@ export class WikimediaCommonsVideoProvider implements IVideoDiscoveryProvider {
           license: fileInfo.license,
           source: "wikimedia_commons",
           timestampSeconds: match.timestampSeconds,
+          endSeconds: match.endSeconds,
           verifiedTranscript: match.verifiedTranscript,
           contextSentence: match.contextSentence,
           targetWordPosition: match.targetWordPosition,
