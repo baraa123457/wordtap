@@ -178,6 +178,7 @@ export const WordTabVideoPlayer = forwardRef<WordTabVideoPlayerHandle, WordTabVi
     const ytPlayerRef = useRef<YTPlayerInstance | null>(null);
     const htmlVideoRef = useRef<HTMLVideoElement | null>(null);
     const autoPlayedClipRef = useRef<string | null>(null);
+    const loadedMediaUrlRef = useRef<string | null>(null);
 
     const [showQualityMenu, setShowQualityMenu] = useState(false);
 
@@ -359,28 +360,42 @@ export const WordTabVideoPlayer = forwardRef<WordTabVideoPlayerHandle, WordTabVi
         onUnavailable?.(clipRef.current);
         return;
       }
-      setEmbedError(null);
-      setBuffering(true);
-      setFrameReady(false);
-      notifyReady(false);
+      // Switching between subtitles of the same video keeps the same <video>
+      // element, so metadata/canplay events never fire again. Resetting readiness
+      // in that case left the player stuck on "Buffering…" over the old frame.
+      const mediaChanged = loadedMediaUrlRef.current !== clip.mediaUrl;
+      if (mediaChanged) {
+        loadedMediaUrlRef.current = clip.mediaUrl;
+        setEmbedError(null);
+        setBuffering(true);
+        setFrameReady(false);
+        notifyReady(false);
+      }
       notifyPlaying(false);
       onTimeUpdate?.(clip.timestampSeconds);
 
       const v = htmlVideoRef.current;
       if (!v) return;
       v.playbackRate = speedRef.current;
-      // Seeking only on loadedmetadata is not enough: switching to another
-      // subtitle inside the same video keeps the same <video> element, so the
-      // player stayed on the previous frame while the UI showed the new clip.
       const start = clip.timestampSeconds;
-      if (start > 0) {
-        const seekToClip = () => {
-          try {
-            v.currentTime = start;
-          } catch {
-            // ignore
-          }
-        };
+      const seekToClip = () => {
+        try {
+          v.currentTime = start;
+        } catch {
+          // ignore
+        }
+      };
+      if (!mediaChanged) {
+        // Same video, new subtitle: always re-seek (even to 0) and resume only
+        // when autoplay is on, so the paused frame matches the new sentence.
+        v.pause();
+        if (v.readyState >= 1) seekToClip();
+        else v.addEventListener("loadedmetadata", seekToClip, { once: true });
+        if (autoPlayOnChange) {
+          autoPlayedClipRef.current = clip.id;
+          void v.play().catch(() => {});
+        }
+      } else if (start > 0) {
         if (v.readyState >= 1) seekToClip();
         else v.addEventListener("loadedmetadata", seekToClip, { once: true });
       }
