@@ -55,6 +55,34 @@
     '[aria-label*="subtitles" i]',
   ].join(",");
 
+  // Player controls (play/pause, subtitles menu, volume, settings, fullscreen…)
+  // often carry aria-label="Subtitles"/"Captions", so they also match
+  // SUBTITLE_SELECTOR above. WordTap must never treat them as caption cues or
+  // swallow their clicks — otherwise Netflix's subtitle menu never opens.
+  const PLAYER_CONTROL_SELECTOR = [
+    "button",
+    "a[href]",
+    "input",
+    "select",
+    "textarea",
+    "summary",
+    '[role="button"]',
+    '[role="link"]',
+    '[role="menuitem"]',
+    '[role="menu"]',
+    '[role="tab"]',
+    '[role="slider"]',
+    '[role="switch"]',
+    "[aria-haspopup]",
+    '[data-uia*="control"]',
+    ".player-controls",
+  ].join(",");
+
+  function isPlayerControl(el) {
+    if (!el || typeof el.closest !== "function") return false;
+    return !!el.closest(PLAYER_CONTROL_SELECTOR);
+  }
+
   const WORD_CHAR = /[\p{L}\p{M}\p{N}'’-]/u;
   const RTL_LANGS = ["ar", "fa", "ur", "he"];
 
@@ -1204,13 +1232,21 @@
   }
 
   function findSubtitleTarget(e) {
+    // Clicks on player controls belong to the player, not to WordTap.
+    if (isPlayerControl(e.target)) return null;
     if (e.target && e.target.closest) {
       const direct = e.target.closest(SUBTITLE_SELECTOR);
-      if (direct) return direct;
+      if (direct && !isPlayerControl(direct)) return direct;
     }
     if (typeof e.composedPath === "function") {
       for (const el of e.composedPath()) {
-        if (el && el.nodeType === Node.ELEMENT_NODE && el.matches && el.matches(SUBTITLE_SELECTOR)) {
+        if (
+          el &&
+          el.nodeType === Node.ELEMENT_NODE &&
+          el.matches &&
+          !isPlayerControl(el) &&
+          el.matches(SUBTITLE_SELECTOR)
+        ) {
           return el;
         }
       }
@@ -1218,9 +1254,9 @@
     if (typeof document.elementsFromPoint === "function") {
       const stack = document.elementsFromPoint(e.clientX, e.clientY);
       for (const el of stack) {
-        if (!el || el === host) continue;
+        if (!el || el === host || isPlayerControl(el)) continue;
         const match = el.closest ? el.closest(SUBTITLE_SELECTOR) : null;
-        if (match && (match.textContent || "").trim().length > 0) {
+        if (match && !isPlayerControl(match) && (match.textContent || "").trim().length > 0) {
           return match;
         }
       }
