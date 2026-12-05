@@ -206,52 +206,58 @@
   const shadow = host.attachShadow({ mode: "open" });
   shadow.innerHTML = `
     <style>
-      .tip{position:fixed;display:none;max-width:320px;min-width:140px;padding:12px 14px;
-        background:rgba(14, 16, 34, 0.94);backdrop-filter:blur(16px);-webkit-backdrop-filter:blur(16px);color:#ffffff;
-        border-radius:14px;font:13.5px/1.4 -apple-system,BlinkMacSystemFont,"SF Pro Text","Readex Pro",system-ui,sans-serif;
-        box-shadow:0 12px 36px rgba(0,0,0,.55), 0 2px 6px rgba(0,0,0,.3);border:1px solid rgba(255,255,255,0.12);pointer-events:auto;
+      .tip{position:fixed;display:none;flex-direction:column;gap:6px;min-width:210px;max-width:min(340px, calc(100vw - 16px));padding:10px 13px;
+        background:rgba(14, 16, 34, 0.95);backdrop-filter:blur(20px);-webkit-backdrop-filter:blur(20px);color:#ffffff;direction:ltr;
+        border-radius:16px;font:13px/1.4 -apple-system,BlinkMacSystemFont,"SF Pro Text","Readex Pro",system-ui,sans-serif;
+        box-shadow:0 16px 40px rgba(0,0,0,.6), 0 2px 6px rgba(0,0,0,.3);border:1px solid rgba(255,255,255,0.14);pointer-events:auto;user-select:text;
         animation:tipFadeIn 0.12s ease-out}
       @keyframes tipFadeIn{from{opacity:0;transform:translateY(4px)}to{opacity:1;transform:translateY(0)}}
-      .orig-line{display:flex;align-items:center;gap:4px;margin-bottom:5px;padding-right:16px}
-      .orig{color:#959cc2;font-size:12px;font-weight:600;word-break:break-word;cursor:pointer;border-bottom:1px dashed rgba(149,156,194,0.4);padding-bottom:1px;transition:color .12s,border-color .12s}
-      .orig:hover{color:#ffffff;border-bottom-color:#facc3b}
-      .orig-input{background:rgba(14,16,34,0.95);border:1px solid #facc3b;border-radius:5px;color:#ffffff;font-size:11.5px;font-weight:600;padding:1px 5px;outline:none;width:105px}
-      .edit-btn{background:none;border:none;color:#959cc2;cursor:pointer;padding:1px 3px;border-radius:3px;display:inline-flex;align-items:center;opacity:0.65;transition:all .12s}
-      .edit-btn:hover{opacity:1;color:#facc3b;background:rgba(250,204,59,0.15)}
-      .save-edit-btn{background:#facc3b;color:#12152e;border:none;border-radius:4px;padding:1px 5px;font-size:10.5px;font-weight:700;cursor:pointer;transition:background .12s}
+      .orig-line{display:flex;flex-wrap:wrap;align-items:center;gap:4px 6px;padding-right:28px}
+      .orig{color:#ffffff;font-size:15px;font-weight:700;line-height:1.35;word-break:break-word;cursor:pointer;border-bottom:1px dashed transparent;padding-bottom:0;transition:border-color .15s}
+      .orig:hover{border-bottom-color:rgba(250,204,59,0.6)}
+      .orig-input{background:rgba(14,16,34,0.95);border:1px solid #facc3b;border-radius:5px;color:#ffffff;font-size:13px;font-weight:600;padding:2px 6px;outline:none;width:130px}
+      .edit-btn{background:none;border:none;color:#959cc2;cursor:pointer;padding:3px;border-radius:6px;display:inline-flex;align-items:center;transition:all .15s}
+      .edit-btn:hover{color:#facc3b;background:rgba(250,204,59,0.16)}
+      .save-edit-btn{background:#facc3b;color:#12152e;border:none;border-radius:4px;padding:1px 6px;font-size:10.5px;font-weight:700;cursor:pointer;transition:background .12s}
       .save-edit-btn:hover{background:#ffe270}
-      .pos-badge{display:none;align-items:center;gap:3px;font-size:9.5px;font-weight:700;padding:1px 6px;border-radius:999px;background:rgba(250,204,59,.15);color:#ffd23f;border:1px solid rgba(250,204,59,.35);white-space:nowrap;text-transform:lowercase}
-      .vform-badge{display:none;align-items:center;gap:2px;font-size:9.5px;font-weight:800;padding:1px 6px;border-radius:999px;background:rgba(96,165,250,.18);color:#93c5fd;border:1px solid rgba(96,165,250,.4);white-space:nowrap;letter-spacing:.2px}
-      .wt-footer{display:flex;align-items:center;justify-content:space-between;gap:8px;margin-top:6px}
-      .wt-open-btn{display:inline-flex;align-items:center;gap:3px;background:rgba(250,204,59,0.10);color:#facc3b;border:1px solid rgba(250,204,59,0.28);border-radius:5px;padding:1px 5px;font-size:9px;font-weight:700;cursor:pointer;transition:all .12s;margin-left:6px}
-      .wt-open-btn:hover{background:rgba(250,204,59,0.20);border-color:#facc3b;color:#fff;transform:translateY(-1px)}
-      .wt-open-btn svg{width:9px;height:9px}
-      .spk-btn{background:none;border:none;color:#facc3b;cursor:pointer;padding:2px 4px;border-radius:5px;display:inline-flex;align-items:center;transition:transform .1s,color .1s}
-      .spk-btn:hover{color:#ffe270;transform:scale(1.15)}
-      .spk-btn.speaking{color:#facc3b}
-      .tr-line{display:flex;align-items:center;gap:6px}
-      .tr{font-size:18px;font-weight:700;color:#ffffff;word-break:break-word;font-family:"Readex Pro",-apple-system,BlinkMacSystemFont,system-ui,sans-serif;line-height:1.4;cursor:pointer;border-bottom:1px dashed transparent;transition:border-color .15s}
+      .pos-badge{display:none;align-items:center;gap:3px;font-size:10.5px;font-weight:700;padding:2px 8px;border-radius:999px;background:rgba(250,204,59,.16);color:#ffd23f;border:1px solid rgba(250,204,59,.4);white-space:nowrap;text-transform:lowercase;unicode-bidi:isolate}
+      .vform-badge{display:none;align-items:center;gap:2px;font-size:10.5px;font-weight:800;padding:2px 8px;border-radius:999px;background:rgba(96,165,250,.18);color:#93c5fd;border:1px solid rgba(96,165,250,.4);white-space:nowrap;letter-spacing:.2px}
+      .wt-footer{display:flex;gap:8px;margin-top:4px;padding-top:10px;border-top:1px solid rgba(255,255,255,0.1)}
+      .wt-open-btn{display:inline-flex;align-items:center;justify-content:center;gap:4px;flex:1 1 0;min-width:0;height:36px;padding:0 10px;background:rgba(255,255,255,0.04);color:#ffffff;border:1px solid rgba(255,255,255,0.18);border-radius:10px;font:700 13px/1 inherit;cursor:pointer;white-space:nowrap;transition:background .12s,border-color .12s,color .12s}
+      .wt-open-btn:hover{background:rgba(250,204,59,0.14);border-color:#facc3b}
+      .wt-open-btn svg{width:14px;height:14px}
+      .spk-btn{background:none;border:none;color:#facc3b;cursor:pointer;padding:3px;border-radius:6px;display:inline-flex;align-items:center;transition:color .15s,transform .1s,background-color .15s}
+      .spk-btn:hover{color:#ffe270;background:rgba(250,204,59,0.16);transform:scale(1.1)}
+      .spk-btn.speaking{color:#facc3b;background:rgba(250,204,59,0.18)}
+      .tr-line{display:flex;align-items:flex-start;gap:6px;min-width:0}
+      .tr-line .edit-tr-btn{order:-1;margin-top:5px}
+      .tr{flex:1 1 auto;min-width:0;font-size:21px;font-weight:700;color:#ffffff;word-break:break-word;font-family:"Readex Pro",-apple-system,BlinkMacSystemFont,system-ui,sans-serif;line-height:1.4;cursor:pointer;border-bottom:1px dashed transparent;transition:border-color .15s;white-space:pre-wrap}
       .tr:hover{border-bottom-color:rgba(250,204,59,0.4)}
       .tr[dir=rtl]{text-align:right}
+      .tr[dir=ltr]{text-align:left}
       .tr-input{background:rgba(14,16,34,0.95);border:1px solid #facc3b;border-radius:5px;color:#ffffff;font-size:15px;font-weight:700;font-family:"Readex Pro",system-ui,sans-serif;padding:2px 6px;outline:none;width:125px}
-      .corr-row{display:none;align-items:center;gap:5px;font-size:11px;color:#cbd5e1;background:rgba(250,204,59,0.12);border:1px solid rgba(250,204,59,0.3);padding:3px 8px;border-radius:6px;margin-top:5px}
-      .corr-link{background:none;border:none;padding:0;color:#facc3b;font:inherit;font-weight:700;text-decoration:underline;cursor:pointer}
+      .corr-row{display:none;flex-wrap:wrap;align-items:center;gap:4px 6px;font-size:11.5px;color:#cbd5e1;background:rgba(250,204,59,0.12);border:1px solid rgba(250,204,59,0.3);padding:4px 9px;border-radius:8px}
+      .corr-link{background:none;border:none;padding:0;color:#ffd23f;font:inherit;font-weight:700;text-decoration:underline;cursor:pointer}
       .corr-link:hover{color:#ffffff}
-      .alts-row{display:none;flex-wrap:wrap;gap:4px;margin-top:6px;max-width:280px}
+      .alts-row{display:none;flex-wrap:wrap;gap:6px}
       .alts-row[dir=rtl]{direction:rtl}
-      .alt-chip{border:1px solid rgba(255,255,255,0.16);background:rgba(255,255,255,0.08);color:#d1d5f0;border-radius:999px;padding:2px 8px;font-size:11.5px;font-family:"Readex Pro",system-ui,sans-serif;cursor:pointer;transition:all .12s ease;outline:none;user-select:none}
-      .alt-chip:hover{border-color:#facc3b;color:#ffffff;background:rgba(250,204,59,0.2);transform:scale(1.04)}
+      .alt-chip{max-width:100%;border:1px solid rgba(255,255,255,0.16);background:rgba(255,255,255,0.06);color:#d1d5f0;border-radius:14px;padding:4px 12px;font-size:12.5px;line-height:1.35;font-family:inherit;cursor:pointer;transition:all .12s ease;outline:none;user-select:none;unicode-bidi:plaintext}
+      .alt-chip:hover{border-color:#facc3b;color:#ffffff;background:rgba(250,204,59,0.15)}
       .alt-chip.active{border-color:#facc3b;background:#facc3b;color:#12152e;font-weight:700}
-      .saved{margin-top:0;font-size:11px;font-weight:600;color:#4ade80;display:none}
+      .saved{display:none;font-size:11px;font-weight:600;color:#4ade80;overflow-wrap:anywhere}
       .saved[data-warn="true"]{color:#fbbf24}
-      .save-btn{background:#facc3b;color:#12152e;border:1px solid #d4a311;cursor:pointer;padding:5px 12px;border-radius:8px;font-size:11.5px;font-weight:700;display:none;align-items:center;gap:4px;margin-top:8px;box-shadow:0 1px 3px rgba(0,0,0,0.2), 0 2px 6px rgba(250,204,59,0.3);transition:background .1s,transform .1s}
-      .save-btn:hover{background:#ffe270;transform:scale(1.03)}
-      .save-btn.saved{background:rgba(34,197,94,.16);color:#4ade80;border:1px solid rgba(34,197,94,.38);cursor:default;transform:none;box-shadow:none}
-      .x{position:absolute;top:6px;right:6px;width:20px;height:20px;display:flex;align-items:center;justify-content:center;cursor:pointer;color:#959cc2;border-radius:5px;background:rgba(255,255,255,0.06);border:1px solid rgba(255,255,255,0.1);font-size:14px;line-height:1;transition:all .12s}
-      .x:hover{color:#ffffff;background:rgba(239,68,68,0.3);border-color:rgba(239,68,68,0.5);transform:scale(1.1)}
+      .save-btn{display:none;align-items:center;justify-content:center;gap:4px;flex:1 1 0;min-width:0;height:36px;padding:0 10px;background:#facc3b;color:#12152e;border:1px solid #d4a311;border-radius:10px;font:700 13px/1 inherit;cursor:pointer;white-space:nowrap;transition:background .12s}
+      .save-btn:hover{background:#ffe270}
+      .save-btn.saved{background:rgba(34,197,94,.16);color:#4ade80;border:1px solid rgba(34,197,94,.38);cursor:default}
+      .x{position:absolute;top:8px;right:8px;width:24px;height:24px;display:flex;align-items:center;justify-content:center;cursor:pointer;color:#959cc2;border-radius:6px;background:none;border:none;padding:0;line-height:1;transition:all .15s ease}
+      .x:hover{color:#ffffff;background:rgba(239,68,68,0.35)}
     </style>
     <div class="tip">
-      <span class="x">×</span>
+      <button type="button" class="x" title="Close" aria-label="Close">
+        <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round">
+          <path d="M6 6l12 12M18 6L6 18"></path>
+        </svg>
+      </button>
       <div class="orig-line">
         <div class="orig" title="Click to edit word"></div>
         <input type="text" class="orig-input" style="display:none;" />
@@ -285,9 +291,8 @@
       </div>
       <div class="corr-row"></div>
       <div class="alts-row"></div>
-      <button class="save-btn" title="Save word to My Words">+ Save to My Words</button>
+      <div class="saved"></div>
       <div class="wt-footer">
-        <div class="saved"></div>
         <button class="wt-open-btn" title="Open in WordTap Dashboard to see more details" aria-label="Open in WordTap Dashboard">
           <svg width="9" height="9" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round">
             <path d="M5.5 7.5L8.5 16.5L12 10L15.5 16.5L18.5 7.5"/>
@@ -297,6 +302,7 @@
             <path d="M7 17L17 7"/><path d="M7 7h10v10"/>
           </svg>
         </button>
+        <button class="save-btn" title="Save word to My Words">+ Save to My Words</button>
       </div>
     </div>`;
   const tip = shadow.querySelector(".tip");
@@ -632,7 +638,7 @@
     "play",
     (e) => {
       if (e.target && e.target.tagName === "VIDEO") {
-        if (tip && tip.style.display === "block" && !tip.dataset.hovered && !tip.dataset.editing) {
+        if (tip && tip.style.display === "flex" && !tip.dataset.hovered && !tip.dataset.editing) {
           clearTimeout(hideTimer);
           hideTimer = setTimeout(hideTip, AUTO_CLOSE_DELAY_MS);
         }
@@ -1099,7 +1105,7 @@
     saveBtn.style.display = "none";
     saveBtn.classList.remove("saved");
     saveBtn.textContent = "+ Save to My Words";
-    tip.style.display = "block";
+    tip.style.display = "flex";
     const r = tip.getBoundingClientRect();
     const left = Math.min(Math.max(8, x - r.width / 2), window.innerWidth - r.width - 8);
     let top = y - r.height - 14;
@@ -1776,13 +1782,13 @@
 
       // Let the player own its controls (YouTube CC, Netflix subtitles, etc.).
       if (isPlayerControl(e.target)) {
-        if (tip.style.display === "block") hideTip();
+        if (tip.style.display === "flex") hideTip();
         return;
       }
 
       const inSubs = findSubtitleTarget(e);
       if (!inSubs) {
-        if (tip.style.display === "block") hideTip();
+        if (tip.style.display === "flex") hideTip();
         return;
       }
 
