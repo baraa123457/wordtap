@@ -22,8 +22,12 @@ function contextSentence(word: { sentence?: string | null; source_title?: string
   return quoted ? quoted[1]!.trim() : "";
 }
 
-/** Letters no native English word uses, so they name the language on their own. */
-const GERMAN_LETTERS = /[äöüß]/i;
+// High-confidence vocabulary also works for a single tap without a subtitle.
+const wordHints: Record<string, ReadonlySet<string>> = {
+  en: new Set("thrust into wanna everything coming something anything nothing gonna through without together because should could would they them myself yourself".split(" ")),
+  es: new Set("quiero tienes tengo muchas gracias nunca siempre mientras porque entonces aunque puedo nosotros vosotros".split(" ")),
+  de: new Set("möchte können vielleicht trotzdem überhaupt wirklich zwischen deshalb zusammen manchmal brauchen natürlich".split(" ")),
+};
 
 /**
  * Language of the sentence the word was tapped in, when it is decisive.
@@ -40,16 +44,6 @@ export function contextLanguage(word: {
   return detected && CONCRETE_LANGUAGES.has(detected) ? detected : null;
 }
 
-/**
- * The language a word is actually in.
- *
- * `src_lang` alone is not trustworthy: every older save path fell back to
- * "en" (or "auto") when detection was missing, so German words saved from
- * subtitles could be filed as English and then show up in the English
- * practice session. An explicit `::de` tag wins (it carries the user's own
- * choice), then the sentence the word came from, then the stored value.
- * A specific stored language is never overridden.
- */
 export function resolveWordLanguage(word: {
   text: string;
   sentence?: string | null;
@@ -59,11 +53,18 @@ export function resolveWordLanguage(word: {
   const tagged = taggedLanguage(word.text);
   if (tagged) return tagged;
 
-  const stored = (word.src_lang || "auto").toLowerCase();
-  if (stored === "en" || stored === "auto") {
-    if (GERMAN_LETTERS.test(word.text)) return "de";
-    const detected = contextLanguage(word);
-    if (detected && detected !== stored) return detected;
+  const stored = (word.src_lang || "auto").trim().toLowerCase().split(/[-_]/)[0] || "auto";
+  const token = word.text.trim().toLowerCase().normalize("NFC");
+  if (!["en", "de", "es", "auto", "und"].includes(stored)) return stored;
+
+  for (const [lang, words] of Object.entries(wordHints)) {
+    if (words.has(token)) return lang;
   }
-  return stored;
+
+  const detected = contextLanguage(word);
+  const tokens = contextSentence(word).toLowerCase().normalize("NFC").match(/\p{L}+/gu) || [];
+  if (detected && (stored === "en" || stored === "auto" || tokens.some(t => t === token))) return detected;
+  if (/[\u00df\u00e4\u00f6]/u.test(token)) return "de";
+  if (/[\u00f1\u00bf\u00a1]/u.test(token)) return "es";
+  return stored === "und" ? "auto" : stored;
 }

@@ -1018,6 +1018,9 @@ export default function WordsPage() {
                         backgroundPosition: "right 3px center",
                       }}
                     >
+                      {w.src_lang && !["de", "en", "fr", "es", "it", "pt", "tr", "ru", "ja", "ko", "zh", "auto"].includes(w.src_lang.toLowerCase()) && (
+                        <option value={w.src_lang.toLowerCase()}>{w.src_lang.toUpperCase()}</option>
+                      )}
                       <option value="de">DE</option>
                       <option value="en">EN</option>
                       <option value="fr">FR</option>

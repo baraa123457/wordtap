@@ -32,6 +32,16 @@ describe("contextLanguage", () => {
 });
 
 describe("resolveWordLanguage", () => {
+  it.each(["thrust", "into", "wanna", "everything", "coming"])("recovers English %s filed under DE", text => {
+    expect(resolveWordLanguage({ text, src_lang: "de" })).toBe("en");
+  });
+
+  it("uses the source sentence for shared words and normalizes regional tags", () => {
+    expect(resolveWordLanguage({ text: "pan", sentence: "El pan con queso es delicioso", src_lang: "de" })).toBe("es");
+    expect(resolveWordLanguage({ text: "Gift", sentence: "Das Gift ist nicht hier", src_lang: "es" })).toBe("de");
+    expect(resolveWordLanguage({ text: "gift", src_lang: "en-US" })).toBe("en");
+  });
+
   it("rescues a German word that was filed as English", () => {
     expect(
       resolveWordLanguage({
