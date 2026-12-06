@@ -13,6 +13,8 @@
     return (
       hn === "localhost" ||
       hn === "127.0.0.1" ||
+      hn === "wordtap.tech" ||
+      hn.endsWith(".wordtap.tech") ||
       hn === "wordtap.vercel.app" ||
       hn.endsWith(".wordtap.vercel.app")
     );
@@ -563,6 +565,9 @@
       resize: none;
       overflow-y: auto;
       field-sizing: content;       /* grows with the text (Chrome 123+) */
+      user-select: text;           /* the header disables selection; the editor must not */
+      -webkit-user-select: text;
+      cursor: text;
       background: rgba(14, 16, 34, 0.95);
       border: 1px solid #facc3b;
       border-radius: 8px;
@@ -939,24 +944,26 @@
   <div class="card" id="card" role="dialog" aria-label="WordTap Translation">
     <div class="card-top" title="Drag to move card">
       <div class="orig-wrap">
-        <span class="orig" id="orig" title="Click to edit word"></span>
-        <textarea rows="1" class="orig-input" id="origInput" style="display:none;"></textarea>
-        <button class="edit-btn" id="editOrigBtn" title="Edit word" aria-label="Edit word">
-          <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
-            <path d="M11 4H4a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h14a2 2 0 0 0 2-2v-7"></path>
-            <path d="M18.5 2.5a2.121 2.121 0 0 1 3 3L12 15l-4 1 1-4 9.5-9.5z"></path>
-          </svg>
-        </button>
-        <button class="save-edit-btn" id="saveEditBtn" title="Apply change" style="display:none;" aria-label="Apply change">✓</button>
-        <span class="pos-badge" id="posBadge"></span>
-        <span class="vform-badge" id="vformBadge"></span>
-        <button class="speak-btn" id="speakBtn" title="Pronounce in English" aria-label="Pronounce in English">
-          <svg class="speaker-svg" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
-            <polygon points="11 5 6 9 2 9 2 15 6 15 11 19 11 5"></polygon>
-            <path class="wave wave-1" d="M15.54 8.46a5 5 0 0 1 0 7.07"></path>
-            <path class="wave wave-2" d="M19.07 4.93a10 10 0 0 1 0 14.14"></path>
-          </svg>
-        </button>
+        <div class="word-line">
+          <span class="orig" id="orig" title="Click to edit word"></span>
+          <textarea rows="1" class="orig-input" id="origInput" style="display:none;"></textarea>
+          <button class="edit-btn" id="editOrigBtn" title="Edit word" aria-label="Edit word">
+            <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+              <path d="M11 4H4a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h14a2 2 0 0 0 2-2v-7"></path>
+              <path d="M18.5 2.5a2.121 2.121 0 0 1 3 3L12 15l-4 1 1-4 9.5-9.5z"></path>
+            </svg>
+          </button>
+          <button class="save-edit-btn" id="saveEditBtn" title="Apply change" style="display:none;" aria-label="Apply change">✓</button>
+          <span class="pos-badge" id="posBadge"></span>
+          <span class="vform-badge" id="vformBadge"></span>
+          <button class="speak-btn" id="speakBtn" title="Pronounce in English" aria-label="Pronounce in English">
+            <svg class="speaker-svg" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+              <polygon points="11 5 6 9 2 9 2 15 6 15 11 19 11 5"></polygon>
+              <path class="wave wave-1" d="M15.54 8.46a5 5 0 0 1 0 7.07"></path>
+              <path class="wave wave-2" d="M19.07 4.93a10 10 0 0 1 0 14.14"></path>
+            </svg>
+          </button>
+        </div>
       </div>
       <button class="close-btn" id="closeBtn" title="Close (Esc)" aria-label="Close">
         <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round">
@@ -1539,7 +1546,9 @@
     }
 
     cardTop.addEventListener("mousedown", (e) => {
-      if (e.target.closest("button") || e.target.closest("input") || e.target.closest(".orig")) return;
+      // Anything the user can click, type in or select text inside must not start a
+      // drag: `preventDefault()` here is what killed text selection in the editor.
+      if (e.target.closest("button, a, input, textarea, select, .orig, [contenteditable='true']")) return;
       isDragging = true;
       cardTop.style.cursor = "grabbing";
       dragStartX = e.clientX;

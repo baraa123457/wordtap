@@ -2,6 +2,12 @@ import { NextResponse } from "next/server";
 import { getCorsHeaders, guardApiRequestShared, handleCorsPreflight } from "@/lib/api-guard";
 import { getVerbConjugation } from "@/lib/verbs";
 import { levenshtein } from "@/lib/text";
+import {
+  TRANSLATION_CACHE_HEADERS,
+  cacheKeyOf,
+  translationCache,
+} from "@/lib/translation-cache";
+import { readCachedTranslation, writeCachedTranslation } from "@/lib/translation-store";
 
 export async function OPTIONS(req: Request) {
   return handleCorsPreflight(req);
@@ -22,7 +28,7 @@ function getErrorMessage(err: unknown, fallback: string): string {
 }
 
 export async function GET(req: Request) {
-  const blocked = await guardApiRequestShared(req, "translate", 60);
+  const blocked = await guardApiRequestShared(req, "translate", 60, 6000);
   if (blocked) return blocked;
 
   const corsHeaders = getCorsHeaders(req);
@@ -34,11 +40,11 @@ export async function GET(req: Request) {
   const provider = (url.searchParams.get("provider") || "google").toLowerCase();
   const context = (url.searchParams.get("context") || "").trim();
   const apiKey = (url.searchParams.get("apiKey") || req.headers.get("x-api-key") || "").trim();
-  return handleTranslate(text, src, target, forceExact, provider, corsHeaders, context, apiKey);
+  return handleTranslateCached(req, text, src, target, forceExact, provider, corsHeaders, context, apiKey);
 }
 
 export async function POST(req: Request) {
-  const blocked = await guardApiRequestShared(req, "translate", 60);
+  const blocked = await guardApiRequestShared(req, "translate", 60, 6000);
   if (blocked) return blocked;
 
   const corsHeaders = getCorsHeaders(req);
@@ -59,7 +65,7 @@ export async function POST(req: Request) {
     const provider = (body.provider || "google").toLowerCase();
     const context = (body.context || "").trim();
     const apiKey = (body.apiKey || req.headers.get("x-api-key") || "").trim();
-    return handleTranslate(text, src, target, forceExact, provider, corsHeaders, context, apiKey);
+    return handleTranslateCached(req, text, src, target, forceExact, provider, corsHeaders, context, apiKey);
   } catch (err: unknown) {
     return NextResponse.json(
       { error: getErrorMessage(err, "Invalid JSON") },
@@ -217,7 +223,8 @@ async function translateWithGemini(
     return {
       text,
       translation: String(parsed.translation).trim(),
-      detectedSrcLang: parsed.detectedSrc || (src === "auto" ? "en" : src),
+      // Unknown source stays unknown instead of being mislabeled as English.
+      detectedSrcLang: parsed.detectedSrc || src,
       sourcePronunciation: "",
       targetPronunciation: "",
       definitions: [],
@@ -229,6 +236,68 @@ async function translateWithGemini(
     console.warn("Gemini fallback exception:", err);
     return null;
   }
+}
+
+/**
+ * Cache layer in front of `handleTranslate`.
+ *
+ * - In-process LRU: repeat lookups inside one serverless instance never leave it.
+ * - `s-maxage` on GET: the CDN answers across instances and across users.
+ * - Requests that bring a personal `apiKey` bypass the cache entirely.
+ */
+async function handleTranslateCached(
+  req: Request,
+  text: string,
+  src: string,
+  target: string,
+  forceExact: boolean,
+  provider: string,
+  corsHeaders: Record<string, string>,
+  context: string,
+  apiKey: string,
+) {
+  const canCache = !apiKey;
+  const cacheable = req.method === "GET";
+  const key = cacheKeyOf({ text, src, target, provider, forceExact, context });
+
+  const respond = (body: unknown, source: string) =>
+    NextResponse.json(body, {
+      headers: {
+        ...corsHeaders,
+        "X-WT-Cache": source,
+        ...(cacheable ? { "Cache-Control": TRANSLATION_CACHE_HEADERS } : {}),
+      },
+    });
+
+  if (canCache) {
+    const hit = translationCache.get(key);
+    if (hit) return respond(hit, "hit");
+
+    // L2: shared across instances and users (durable Postgres cache).
+    const stored = await readCachedTranslation(key);
+    if (stored && typeof stored === "object") {
+      translationCache.set(key, stored);
+      return respond(stored, "db-hit");
+    }
+  }
+
+  const res = await handleTranslate(text, src, target, forceExact, provider, corsHeaders, context, apiKey);
+  if (!canCache || res.status !== 200) return res;
+
+  let body: unknown;
+  try {
+    body = await res.clone().json();
+  } catch {
+    return res;
+  }
+  if (!body || typeof body !== "object") return res;
+
+  translationCache.set(key, body);
+  await writeCachedTranslation(key, body);
+  const headers = new Headers(res.headers);
+  headers.set("X-WT-Cache", "miss");
+  if (cacheable) headers.set("Cache-Control", TRANSLATION_CACHE_HEADERS);
+  return new NextResponse(JSON.stringify(body), { status: 200, headers });
 }
 
 async function handleTranslate(
@@ -921,11 +990,15 @@ async function handleTranslate(
       const translation = Array.isArray(gtxData?.[0])
         ? gtxData[0].map((p: [string]) => p[0]).join("")
         : text;
+      // data[2] is the language Google detected; claiming "en" here filed
+      // German/French/Spanish words under English.
+      const gtxDetected =
+        typeof gtxData?.[2] === "string" ? gtxData[2].toLowerCase() : "";
       return NextResponse.json(
         {
           text,
           translation,
-          detectedSrcLang: src === "auto" ? "en" : src,
+          detectedSrcLang: src === "auto" ? gtxDetected || "auto" : src,
           sourcePronunciation: "",
           targetPronunciation: "",
           definitions: [],

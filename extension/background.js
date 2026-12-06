@@ -120,11 +120,12 @@ async function findSuggestCorrection(text) {
         const candLower = cand.toLowerCase();
         if (!candLower || candLower === lowerInput) continue;
         if (isInflectionOrPlural(lowerInput, candLower)) continue;
-        const dist = levenshtein(lowerInput, candLower);
         const maxLen = Math.max(lowerInput.length, candLower.length);
-        const similarity = 1 - dist / maxLen;
 
         const maxAllowedDist = maxLen >= 7 ? 3 : 2;
+        if (Math.abs(lowerInput.length - candLower.length) > maxAllowedDist) continue;
+        const dist = levenshtein(lowerInput, candLower);
+        const similarity = 1 - dist / maxLen;
         if (dist <= maxAllowedDist && similarity >= 0.6) {
           if (dist < lowestDist) {
             lowestDist = dist;
@@ -982,11 +983,31 @@ async function saveWord(entry) {
   return { ok: true, cloud: (await pendingTotal()) === 0 ? "synced" : "queued" };
 }
 
+// Read the whole cloud list in pages. A single unbounded request returned every row
+// a learner ever saved in one body, which gets slow and memory-heavy as the list grows.
+const CLOUD_WORDS_PAGE_SIZE = 500;
+const CLOUD_WORDS_MAX_PAGES = 60;
+
+async function fetchCloudWordPages(token) {
+  const rows = [];
+  for (let page = 0; page < CLOUD_WORDS_MAX_PAGES; page += 1) {
+    const from = page * CLOUD_WORDS_PAGE_SIZE;
+    const batch = await request(
+      `/rest/v1/words?select=id,text,translation,src_lang,target_lang&order=id.asc&limit=${CLOUD_WORDS_PAGE_SIZE}&offset=${from}`,
+      { token },
+    );
+    if (!Array.isArray(batch) || batch.length === 0) break;
+    rows.push(...batch);
+    if (batch.length < CLOUD_WORDS_PAGE_SIZE) break;
+  }
+  return rows;
+}
+
 async function pullCloudWords() {
   const token = await getToken().catch(() => null);
   if (!token) return;
   try {
-    const list = await request("/rest/v1/words?select=id,text,translation,src_lang,target_lang", { token });
+    const list = await fetchCloudWordPages(token);
     if (Array.isArray(list)) {
       const { deleted = [] } = await chrome.storage.local.get({ deleted: [] });
       await enqueue(async () => {
@@ -1546,12 +1567,8 @@ async function recognizeTextFromImage(imageBase64, srcLang = "en") {
   form.append("detectOrientation", "false");
 
   const { ocrApiKey } = await chrome.storage.sync.get(["ocrApiKey"]).catch(() => ({}));
-  const apiKeys = [
-    ...(typeof ocrApiKey === "string" && ocrApiKey.trim() ? [ocrApiKey.trim()] : []),
-    "K84725916788957",
-    "helloworld",
-  ];
-  for (const key of apiKeys) {
+  if (typeof ocrApiKey === "string" && ocrApiKey.trim()) {
+    const key = ocrApiKey.trim();
     try {
       const cloudRes = await fetch("https://api.ocr.space/parse/image", {
         method: "POST",
@@ -1563,7 +1580,7 @@ async function recognizeTextFromImage(imageBase64, srcLang = "en") {
         body: form,
       });
 
-      if (!cloudRes.ok) continue;
+      if (!cloudRes.ok) throw new Error("OCR provider unavailable");
 
       const cloudData = await cloudRes.json();
       if (cloudData && Array.isArray(cloudData.ParsedResults) && cloudData.ParsedResults.length > 0) {

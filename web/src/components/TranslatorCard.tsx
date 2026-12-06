@@ -10,6 +10,7 @@ import type { Word } from "@/lib/schemas";
 import { SpeakerIcon, CloseIcon, TrashIcon, ImageIcon, MicIcon, BookOpenIcon, SparklesIcon, LightbulbIcon, GlobeIcon } from "@/components/Icons";
 import { addHistoryItem, markHistoryItemSaved } from "@/lib/history";
 import { getVerbConjugation, type VerbConjugation } from "@/lib/verbs";
+import { findSavedWord, normalizeWordKey, sameTranslation } from "@/lib/word-identity";
 
 const POPULAR_LANGS = [
   { code: "en", name: "English", native: "English" },
@@ -404,42 +405,45 @@ export function TranslatorCard({
     ? `${baseTranslation} (${customNote.trim()})`
     : baseTranslation;
 
-  // Check if current translated pair is already saved
-  const matchedExistingWord = useMemo(() => {
-    if (!result?.text || !effectiveTranslation) return null;
-    const checkText = (
-      result.correction?.autoCorrected
-        ? result.correction.correctedText
-        : result.text
-    ).trim().toLowerCase();
-    const currentTrans = effectiveTranslation.trim().toLowerCase();
-    return (
-      existingWords.find(
-        (w) =>
-          w.text.trim().toLowerCase() === checkText &&
-          w.translation.trim().toLowerCase() === currentTrans,
-      ) || null
+  /** The saved row for this word + language pair, whatever its translation is. */
+  const existingForPair = useMemo<Word | null>(() => {
+    if (!result?.text) return null;
+    return findSavedWord(
+      existingWords,
+      result.correction?.autoCorrected ? result.correction.correctedText : result.text,
+      srcLang,
+      targetLang,
     );
-  }, [result, effectiveTranslation, existingWords]);
+  }, [result, existingWords, srcLang, targetLang]);
+
+  /** Same word, same language pair, same translation: nothing left to save. */
+  const existingTranslationMatches = Boolean(
+    existingForPair && effectiveTranslation && sameTranslation(existingForPair.translation, effectiveTranslation),
+  );
+
+  // Removing a word from here works on the word itself, whatever its translation is.
+  const matchedExistingWord = existingForPair;
 
   const isAlreadySaved = Boolean(
     result?.translation &&
       result?.text &&
       (() => {
-        const checkText = (
-          result.correction?.autoCorrected
-            ? result.correction.correctedText
-            : result.text
-        )
-          .trim()
-          .toLowerCase();
+        const checkText = normalizeWordKey(
+          result.correction?.autoCorrected ? result.correction.correctedText : result.text,
+        );
         const currentTrans = effectiveTranslation.trim().toLowerCase();
-        const sessionKey = `${checkText}:::${currentTrans}`;
         return (
-          savedWordsInSession.current.has(sessionKey) ||
-          Boolean(matchedExistingWord)
+          savedWordsInSession.current.has(`${checkText}:::${currentTrans}`) ||
+          // The word itself is saved: a different translation no longer makes the card
+          // pretend it was never saved.
+          Boolean(existingForPair)
         );
       })(),
+  );
+
+  /** The word is saved, but this translation differs from the stored one. */
+  const canUpdateTranslation = Boolean(
+    result?.translation && existingForPair && !existingTranslationMatches && !saveSuccess,
   );
 
   const activeVerbConjugation = useMemo(() => {
@@ -522,11 +526,11 @@ export function TranslatorCard({
     setIsDeletingWord(true);
     try {
       await deleteWord(matchedExistingWord.id);
-      const checkText = (
+      const checkText = normalizeWordKey(
         result?.correction?.autoCorrected
           ? result.correction.correctedText
-          : result?.text || ""
-      ).trim().toLowerCase();
+          : result?.text || "",
+      );
       const currentTrans = effectiveTranslation.trim().toLowerCase();
       savedWordsInSession.current.delete(`${checkText}:::${currentTrans}`);
       setSaveSuccess(false);
@@ -557,7 +561,9 @@ export function TranslatorCard({
           target,
           "Translator",
         );
-        savedWordsInSession.current.add(`${cleanWord.toLowerCase()}:::${cleanTrans.toLowerCase()}`);
+        savedWordsInSession.current.add(
+      `${normalizeWordKey(cleanWord)}:::${cleanTrans.toLowerCase()}`,
+    );
         markHistoryItemSaved(cleanWord, finalSrcLang, target);
         setSaveSuccess(true);
         setTimeout(() => setSaveSuccess(false), 3000);
@@ -701,7 +707,7 @@ export function TranslatorCard({
 
     const alreadyInList = existingWords.some(
       (w) =>
-        w.text.trim().toLowerCase() === cleanText.toLowerCase() &&
+        normalizeWordKey(w.text) === normalizeWordKey(cleanText) &&
         w.translation.trim().toLowerCase() === currentTrans.toLowerCase(),
     );
     if (alreadyInList) return;
@@ -744,7 +750,7 @@ export function TranslatorCard({
 
     const alreadyInList = existingWords.some(
       (w) =>
-        w.text.trim().toLowerCase() === cleanText.toLowerCase() &&
+        normalizeWordKey(w.text) === normalizeWordKey(cleanText) &&
         w.translation.trim().toLowerCase() === currentTrans.toLowerCase(),
     );
     if (alreadyInList) return;
@@ -796,8 +802,9 @@ export function TranslatorCard({
   }
 
   // Save word to WordTap vocabulary
-  async function handleSaveWord() {
-    if (!result || !result.text || !result.translation || isAlreadySaved || savingWord) return;
+  async function handleSaveWord(force = false) {
+    if (!result || !result.text || !result.translation || savingWord) return;
+    if (isAlreadySaved && !force) return;
 
     setSavingWord(true);
     try {
@@ -818,7 +825,9 @@ export function TranslatorCard({
         "Translator",
       );
 
-      savedWordsInSession.current.add(`${cleanWord.toLowerCase()}:::${cleanTrans.toLowerCase()}`);
+      savedWordsInSession.current.add(
+      `${normalizeWordKey(cleanWord)}:::${cleanTrans.toLowerCase()}`,
+    );
       markHistoryItemSaved(cleanWord, finalSrcLang, targetLang);
       addHistoryItem({
         text: cleanWord,
@@ -2266,8 +2275,9 @@ type BrowserSpeechRecognitionConstructor = new () => BrowserSpeechRecognitionIns
                 ) : (
                   <button
                     type="button"
-                    onClick={handleSaveWord}
+                    onClick={() => handleSaveWord()}
                     disabled={isAlreadySaved || savingWord}
+                    title={isAlreadySaved ? "Already saved in your words" : "Save to My Words"}
                     className={`inline-flex items-center gap-2 px-4 py-2 rounded-xl text-xs sm:text-sm font-semibold transition-all ${
                       isAlreadySaved || saveSuccess
                         ? "bg-subtitle/15 text-amber-800 dark:text-subtitle border border-subtitle/30 cursor-default"
@@ -2296,6 +2306,22 @@ type BrowserSpeechRecognitionConstructor = new () => BrowserSpeechRecognitionIns
                     )}
                   </button>
                 )}
+
+                {/* Saved already, but with another translation: replace it in place. */}
+                {canUpdateTranslation && !savingWord ? (
+                  <button
+                    type="button"
+                    onClick={() => handleSaveWord(true)}
+                    title={`Replace the stored translation "${existingForPair?.translation ?? ""}"`}
+                    className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl text-xs font-semibold text-muted hover:text-ink hover:bg-white/10 border border-line transition-colors cursor-pointer"
+                  >
+                    <svg className="w-3.5 h-3.5" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.5" strokeLinecap="round" strokeLinejoin="round">
+                      <path d="M21 12a9 9 0 1 1-3-6.7" />
+                      <polyline points="21 3 21 9 15 9" />
+                    </svg>
+                    <span>Use this translation</span>
+                  </button>
+                ) : null}
 
                 {/* If word was saved by accident, provide quick Delete button */}
                 {matchedExistingWord ? (

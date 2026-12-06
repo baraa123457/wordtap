@@ -14,6 +14,7 @@ import { effectiveStats, localDateString } from "@/lib/dates";
 import { formatDueIn, isDue } from "@/lib/format";
 import { deriveWordLearningStatus } from "@/lib/fsrs";
 import { countDueForReview } from "@/lib/review-scheduler";
+import { isDrillWord } from "@/lib/drill";
 import { fetchRecentReviewHistory, type ReviewHistoryRow } from "@/lib/learn-api";
 import { getStoredSettings, saveStoredSettings } from "@/lib/settings";
 import type { Stats, Word } from "@/lib/schemas";
@@ -274,7 +275,7 @@ export default function DashboardPage() {
   const totalReviews = totalCorrect + totalWrong;
   const accuracyPct = totalReviews > 0 ? Math.round((totalCorrect / totalReviews) * 100) : null;
   const troubleWords = [...words]
-    .filter((w) => w.wrong_count > 0)
+    .filter(isDrillWord)
     .sort((a, b) => b.wrong_count - a.wrong_count)
     .slice(0, 5);
   const nextDue = words
@@ -691,12 +692,21 @@ export default function DashboardPage() {
                 <p className="text-xs text-muted">Most missed during review</p>
               </div>
               {troubleWords.length > 0 ? (
-                <Link
-                  href="/practice?mode=missed"
-                  className="btn btn-primary min-h-8 px-3 py-1 text-xs font-semibold shrink-0"
-                >
-                  Drill ({troubleWords.length})
-                </Link>
+                <div className="flex items-center gap-2 shrink-0">
+                  <Link
+                    href="/words?filter=drill"
+                    className="text-xs font-semibold text-muted underline-offset-2 hover:text-ink hover:underline"
+                    title="View every word you have missed"
+                  >
+                    View all
+                  </Link>
+                  <Link
+                    href="/practice?mode=missed"
+                    className="btn btn-primary min-h-8 px-3 py-1 text-xs font-semibold shrink-0"
+                  >
+                    Drill ({troubleWords.length})
+                  </Link>
+                </div>
               ) : null}
             </div>
 

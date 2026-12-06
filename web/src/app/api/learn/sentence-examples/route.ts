@@ -96,7 +96,7 @@ function buildTemplateExamples(word: string, pos: string): string[] {
 }
 
 export async function POST(req: Request) {
-  const blocked = await guardApiRequestShared(req, "learn-examples", 60);
+  const blocked = await guardApiRequestShared(req, "learn-examples", 60, 1200);
   if (blocked) return blocked;
   const corsHeaders = getCorsHeaders(req);
 

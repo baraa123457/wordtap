@@ -117,13 +117,9 @@ function getWorker(langs: string): Promise<Worker> {
  * and does not require heavy multi-pass scaling or rotation tests.
  */
 async function runCloudOcr(imageBase64: string, lang: string): Promise<string> {
-  const keys = [
-    process.env.OCR_SPACE_API_KEY,
-    "helloworld",
-  ].filter(Boolean) as string[];
+  const keys = [process.env.OCR_SPACE_API_KEY].filter((value): value is string => Boolean(value));
 
   const ocrLang = OCR_SPACE_LANG_MAP[lang] || "eng";
-
   for (const apiKey of keys) {
     try {
       const form = new URLSearchParams();
@@ -193,7 +189,7 @@ async function runTesseractOcr(buffer: Buffer, lang: string): Promise<{ text: st
 }
 
 export async function POST(req: Request) {
-  const blocked = await guardApiRequestShared(req, "ocr", 20);
+  const blocked = await guardApiRequestShared(req, "ocr", 20, 300);
   if (blocked) return blocked;
 
   const corsHeaders = getCorsHeaders(req);

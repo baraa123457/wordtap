@@ -13,6 +13,7 @@ import { ReviewSession } from "@/components/review/ReviewSession";
 import { SAMPLE_WORDS } from "@/lib/sampleWords";
 import { getStoredSettings } from "@/lib/settings";
 import { sortWordsOldestFirst } from "@/lib/word-order";
+import { isDrillWord } from "@/lib/drill";
 import { FilmIcon } from "@/components/Icons";
 import type { Stats, Word } from "@/lib/schemas";
 
@@ -77,10 +78,7 @@ function PracticeLoader() {
   const languages = useMemo(() => {
     if (!words) return [];
     const counts = new Map<string, number>();
-    const sourcePool =
-      urlMode === "missed"
-        ? words.filter((w) => (w.wrong_count || 0) > 0)
-        : words;
+    const sourcePool = urlMode === "missed" ? words.filter(isDrillWord) : words;
 
     for (const w of sourcePool) {
       const code = (w.src_lang || "auto").toLowerCase();
@@ -183,7 +181,7 @@ function PracticeLoader() {
   if (!selectedLang && !urlLang && languages.length > 1) {
     const totalCount =
       urlMode === "missed"
-        ? state.data.words.filter((w) => (w.wrong_count || 0) > 0).length
+        ? state.data.words.filter(isDrillWord).length
         : state.data.words.length;
 
     return (

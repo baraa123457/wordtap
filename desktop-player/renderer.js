@@ -808,7 +808,7 @@
       showToast('Replaying line');
     } else if (cues.length > 0) {
       const cur = video.currentTime - (subtitleDelayMs / 1000);
-      const prevCue = [...cues].reverse().find(c => c.start <= cur);
+      const prevCue = cues.findLast(c => c.start <= cur);
       if (prevCue) {
         const target = Math.max(0, prevCue.start + (subtitleDelayMs / 1000));
         video.currentTime = target;
@@ -4696,7 +4696,7 @@
         showToast('Replaying line');
       } else if (cues.length > 0) {
         const cur = video.currentTime - (subtitleDelayMs / 1000);
-        const prevCue = [...cues].reverse().find(c => c.start <= cur);
+        const prevCue = cues.findLast(c => c.start <= cur);
         if (prevCue) {
           const target = Math.max(0, prevCue.start + (subtitleDelayMs / 1000));
           video.currentTime = target;

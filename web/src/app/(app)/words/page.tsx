@@ -14,6 +14,7 @@ import {
 } from "@/lib/api";
 import { getStoredSettings } from "@/lib/settings";
 import { formatDueIn, wordStatus, type WordStatus } from "@/lib/format";
+import { byMostMissed, isDrillWord } from "@/lib/drill";
 import type { Word } from "@/lib/schemas";
 import { canSpeak, speak } from "@/lib/speech";
 import { useLoad } from "@/hooks/useLoad";
@@ -24,7 +25,7 @@ import { POS_BADGES } from "@/components/TranslatorCard";
 import { parseImportFile } from "@/lib/import";
 import { SegmentedControl } from "@/components/SegmentedControl";
 
-type Filter = "all" | WordStatus;
+type Filter = "all" | WordStatus | "drill";
 type SourceFilter = "all" | "subtitles" | "web" | "ocr" | "translator" | "app";
 
 const SOURCE_FILTERS: { id: SourceFilter; label: string }[] = [
@@ -129,6 +130,8 @@ const FILTERS: { id: Filter; label: string; shortLabel: string }[] = [
   { id: "due", label: "Ready to review", shortLabel: "Due" },
   { id: "learning", label: "Learning", shortLabel: "Learning" },
   { id: "mastered", label: "Mastered", shortLabel: "Mastered" },
+  // Not a learning status: the words that keep coming back wrong.
+  { id: "drill", label: "Drill words", shortLabel: "Drill" },
 ];
 
 const LANG_LABELS: Record<string, string> = {
@@ -157,8 +160,12 @@ export default function WordsPage() {
   const { state, reload, setData } = useLoad(fetchWords);
   const [query, setQuery] = useState("");
   useEffect(() => {
-    const q = new URLSearchParams(window.location.search).get("q");
+    const params = new URLSearchParams(window.location.search);
+    const q = params.get("q");
     if (q) setQuery(q);
+    // Deep links from the dashboard: /words?filter=drill lists the missed words.
+    const selected = params.get("filter");
+    if (FILTERS.some((f) => f.id === selected)) setFilter(selected as Filter);
   }, []);
   const [filter, setFilter] = useState<Filter>("all");
   const [langFilter, setLangFilter] = useState<string>("all");
@@ -358,14 +365,24 @@ export default function WordsPage() {
     return counts;
   }, [words]);
 
+  const drillCount = useMemo(
+    () => (words ? words.filter(isDrillWord).length : 0),
+    [words],
+  );
+
   const visible = useMemo(() => {
     if (!words) return [];
     const q = query.trim().toLowerCase();
     const now = new Date();
-    return words.filter((w) => {
+    const matches = words.filter((w) => {
       if (langFilter !== "all" && (w.src_lang || "auto").toLowerCase() !== langFilter) return false;
       if (sourceFilter !== "all" && inferWordSource(w) !== sourceFilter) return false;
-      if (filter !== "all" && wordStatus(w.box, w.next_review, now) !== filter) return false;
+      if (filter === "drill") {
+        // Words that keep coming back wrong, regardless of learning box.
+        if (!isDrillWord(w)) return false;
+      } else if (filter !== "all" && wordStatus(w.box, w.next_review, now) !== filter) {
+        return false;
+      }
       return (
         q === "" ||
         w.text.toLowerCase().includes(q) ||
@@ -373,6 +390,8 @@ export default function WordsPage() {
         (w.sentence && w.sentence.toLowerCase().includes(q))
       );
     });
+    // A drill list is only useful worst first.
+    return filter === "drill" ? matches.sort(byMostMissed) : matches;
   }, [words, query, filter, langFilter, sourceFilter]);
 
   const visibleSlice = useMemo(() => visible.slice(0, visibleLimit), [visible, visibleLimit]);
@@ -921,6 +940,7 @@ export default function WordsPage() {
                     <span className="md:hidden">{f.shortLabel}</span>
                   </>
                 ),
+                count: f.id === "drill" ? drillCount : undefined,
               }))}
             />
           </div>
@@ -954,7 +974,13 @@ export default function WordsPage() {
           Words you tap in subtitles appear here automatically — or add and import words anytime above.
         </EmptyState>
       ) : visible.length === 0 ? (
-        <EmptyState title="No matches">Try a different search or filter.</EmptyState>
+        filter === "drill" ? (
+          <EmptyState title="No drill words">
+            Words you miss during practice land here, so you can review just those.
+          </EmptyState>
+        ) : (
+          <EmptyState title="No matches">Try a different search or filter.</EmptyState>
+        )
       ) : (
         <>
           <ul className="apple-card divide-y divide-line/50 overflow-hidden">

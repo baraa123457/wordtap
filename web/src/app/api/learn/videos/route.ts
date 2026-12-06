@@ -32,7 +32,7 @@ export async function OPTIONS(req: Request) {
 }
 
 export async function GET(req: Request) {
-  const blocked = await guardApiRequestShared(req, "learn-videos", 45);
+  const blocked = await guardApiRequestShared(req, "learn-videos", 45, 600);
   if (blocked) return blocked;
   const corsHeaders = getCorsHeaders(req);
 
@@ -154,7 +154,7 @@ export async function GET(req: Request) {
 }
 
 export async function PATCH(req: Request) {
-  const blocked = await guardApiRequestShared(req, "learn-videos-flag", 30);
+  const blocked = await guardApiRequestShared(req, "learn-videos-flag", 30, 600);
   if (blocked) return blocked;
   const corsHeaders = getCorsHeaders(req);
 
