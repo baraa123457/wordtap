@@ -17,16 +17,13 @@ export const viewport: Viewport = {
   userScalable: true,
   viewportFit: "cover",
   colorScheme: "light dark",
-  themeColor: [
-    { media: "(prefers-color-scheme: light)", color: "#f2f4fa" },
-    { media: "(prefers-color-scheme: dark)", color: "#0b0d1e" },
-  ],
 };
 
 export default function RootLayout({ children }: { children: React.ReactNode }) {
   return (
     <html lang="en" suppressHydrationWarning>
       <head>
+        <meta name="theme-color" content="#ffffff" />
         <script
           dangerouslySetInnerHTML={{
             __html: `(function(){
@@ -37,15 +34,25 @@ export default function RootLayout({ children }: { children: React.ReactNode }) 
                   if (raw && raw !== 'undefined' && raw !== 'null') parsed = JSON.parse(raw);
                 } catch(e) {}
                 var t = (parsed && parsed.theme) || localStorage.getItem('wordtap_theme') || 'system';
-                var dark = t === 'dark' || (t === 'system' && window.matchMedia('(prefers-color-scheme: dark)').matches);
-                if (dark) {
-                  document.documentElement.classList.add('dark');
-                  document.documentElement.classList.remove('light');
-                } else {
-                  document.documentElement.classList.add('light');
-                  document.documentElement.classList.remove('dark');
+                var root = document.documentElement;
+                var media = window.matchMedia('(prefers-color-scheme: dark)');
+                var tint = document.querySelector('meta[name="theme-color"]');
+                function syncTint() {
+                  var color = getComputedStyle(root).getPropertyValue('--surface').trim();
+                  tint.content = color || (root.classList.contains('dark') ? '#141731' : '#ffffff');
                 }
-                document.documentElement.setAttribute('data-theme', t);
+                function setMode(mode) {
+                  var dark = mode === 'dark' || (mode === 'system' && media.matches);
+                  root.classList.toggle('dark', dark);
+                  root.classList.toggle('light', !dark);
+                  root.setAttribute('data-theme', mode);
+                  syncTint();
+                }
+                setMode(t);
+                window.addEventListener('wordtap_theme_changed', syncTint);
+                media.addEventListener('change', function() {
+                  if (root.getAttribute('data-theme') === 'system') setMode('system');
+                });
               } catch(e) {}
             })()`,
           }}

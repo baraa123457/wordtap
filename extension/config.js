@@ -36,7 +36,7 @@ export function normalizePdfUrl(input) {
 export const CONFIG = {
   SUPABASE_URL: "https://vjjilwbhvoxfigrokqch.supabase.co",
   SUPABASE_ANON_KEY: "sb_publishable_YzMg6sNWjpwwfP2T-apa-Q_c3EHVBNa",
-  WEBSITE_URL: "https://wordtap.vercel.app",
+  WEBSITE_URL: "https://wordtap.tech",
 };
 
 /**

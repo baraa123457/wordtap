@@ -6,7 +6,7 @@ export async function OPTIONS(req: Request) {
 }
 
 export async function GET(req: Request) {
-  const blocked = await guardApiRequestShared(req, "tts", 60);
+  const blocked = await guardApiRequestShared(req, "tts", 60, 2000);
   if (blocked) return blocked;
 
   const corsHeaders = getCorsHeaders(req);

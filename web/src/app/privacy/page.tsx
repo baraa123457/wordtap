@@ -95,7 +95,7 @@ export default function PrivacyPage() {
             <div className="p-4 rounded-xl border border-line bg-surface/50 text-xs sm:text-sm text-muted space-y-1">
               <p><strong>Entity:</strong> WordTap</p>
               <p><strong>Contact Email:</strong> <a href="mailto:privacy@wordtap.app" className="underline underline-offset-4">privacy@wordtap.app</a></p>
-              <p><strong>Website:</strong> <a href="https://wordtap.vercel.app" className="underline underline-offset-4">https://wordtap.vercel.app</a></p>
+              <p><strong>Website:</strong> <a href="https://wordtap.tech" className="underline underline-offset-4">https://wordtap.tech</a></p>
             </div>
           </section>
         </div>

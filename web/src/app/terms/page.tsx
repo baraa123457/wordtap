@@ -26,7 +26,7 @@ export default function TermsPage() {
         <section className="apple-card p-6 sm:p-8 space-y-4">
           <h2 className="text-xl font-bold">1. Agreement to Terms</h2>
           <p className="text-sm leading-relaxed text-muted">
-            By creating an account, visiting our website (<a href="https://wordtap.vercel.app" className="underline">https://wordtap.vercel.app</a>), or installing the WordTap Chrome extension, you agree to these Terms of Service. If you do not agree, do not use the service.
+            By creating an account, visiting our website (<a href="https://wordtap.tech" className="underline">https://wordtap.tech</a>), or installing the WordTap Chrome extension, you agree to these Terms of Service. If you do not agree, do not use the service.
           </p>
         </section>
 

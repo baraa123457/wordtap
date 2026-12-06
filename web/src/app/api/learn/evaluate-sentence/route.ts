@@ -207,7 +207,7 @@ async function checkWithLanguageTool(sentence: string): Promise<LanguageToolMatc
 }
 
 export async function POST(req: Request) {
-  const blocked = await guardApiRequestShared(req, "learn-evaluate-sentence", 40);
+  const blocked = await guardApiRequestShared(req, "learn-evaluate-sentence", 40, 1200);
   if (blocked) return blocked;
   const corsHeaders = getCorsHeaders(req);
 

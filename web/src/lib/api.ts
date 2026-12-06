@@ -1,5 +1,7 @@
 import { getSupabase } from "./supabase";
 import { trackEvent } from "./analytics";
+import { resolveWordLanguage } from "./word-language";
+import { invalidateWords, loadWords, patchWords } from "./words-cache";
 import {
   EMPTY_STATS,
   STATS_COLUMNS,
@@ -99,46 +101,57 @@ async function selectAllWords(
   return { data: all, error: null };
 }
 
-export async function fetchWords(): Promise<Word[]> {
+// Ordered from newest schema to legacy. A schema-cache miss is remembered so later
+// loads start from the column set that actually works instead of re-probing (and
+// re-reading the table) on every page view.
+const COLUMN_SETS: readonly string[] = [
+  WORD_COLUMNS_V4,
+  WORD_COLUMNS_V3,
+  WORD_COLUMNS_V2,
+  WORD_COLUMNS,
+  WORD_COLUMNS_LEGACY,
+];
+const SCHEMA_MISMATCH = /column|does not exist|schema cache/i;
+
+let pinnedColumns: string | null = null;
+
+async function selectWordsWithFallback(
+  supabase: ReturnType<typeof getSupabase>,
+): Promise<{ data: unknown[] | null; error: { message: string } | null }> {
+  const candidates = pinnedColumns
+    ? [pinnedColumns, ...COLUMN_SETS.filter((columns) => columns !== pinnedColumns)]
+    : [...COLUMN_SETS];
+
+  let lastError: { message: string } | null = null;
+  for (const columns of candidates) {
+    const { data, error } = await selectAllWords(supabase, columns);
+    if (!error) {
+      pinnedColumns = columns;
+      return { data, error: null };
+    }
+    // Anything that is not a missing column (network, RLS, timeout) is a real failure.
+    if (!SCHEMA_MISMATCH.test(error.message)) return { data: null, error };
+    lastError = error;
+  }
+  return { data: null, error: lastError };
+}
+
+/** Applies an edit to the cached list so the UI never needs a refetch for it. */
+function applyWordPatch(id: string, fields: Partial<Word>): void {
+  patchWords((words) => words.map((row) => (row.id === id ? { ...row, ...fields } : row)));
+}
+
+async function readWordsFromDatabase(): Promise<Word[]> {
   const supabase = getSupabase();
   // Supabase returns at most 1000 rows per request, so read the table in pages.
   // (Without this, users with more than 1000 words silently lose the oldest ones.)
-  const v4 = await selectAllWords(supabase, WORD_COLUMNS_V4);
-
-  let rows: unknown = v4.data;
-  let error = v4.error;
-
-  // Fallback gracefully if migration 018 hasn't been applied yet
-  if (error && /column|does not exist|schema cache/i.test(error.message)) {
-    const v3 = await selectAllWords(supabase, WORD_COLUMNS_V3);
-    rows = v3.data;
-    error = v3.error;
-  }
-
-  // Fallback gracefully if migration 011 hasn't been applied yet
-  if (error && /column|does not exist|schema cache/i.test(error.message)) {
-    const v2 = await selectAllWords(supabase, WORD_COLUMNS_V2);
-    rows = v2.data;
-    error = v2.error;
-  }
-
-  // Fallback gracefully if migration 010 hasn't been applied yet
-  if (error && /column|does not exist|schema cache/i.test(error.message)) {
-    const primary = await selectAllWords(supabase, WORD_COLUMNS);
-    rows = primary.data;
-    error = primary.error;
-
-    if (error && error.message.toLowerCase().includes("sentence")) {
-      const legacy = await selectAllWords(supabase, WORD_COLUMNS_LEGACY);
-      rows = legacy.data;
-      error = legacy.error;
-    }
-  }
+  const { data: rows, error } = await selectWordsWithFallback(supabase);
 
   if (error) throw new Error(error.message);
   const words = wordsSchema.parse(rows);
 
   const invertedToHeal: { id: string; text: string; translation: string; src_lang: string; target_lang: string }[] = [];
+  const languageToHeal: { word: Word; src_lang: string }[] = [];
 
   const cleaned = words.map((w) => {
     const match = (w.text || "").match(/::([a-z]{2,5})$/i);
@@ -161,13 +174,30 @@ export async function fetchWords(): Promise<Word[]> {
       });
     }
 
-    return {
+    // "en" was the fallback of every older save path when language detection
+    // was missing, so a German word could end up filed as English and then
+    // appear in the English practice session. Trust the sentence it was saved
+    // from over that fallback.
+    const resolvedLang = resolveWordLanguage({
+      text: normalized.text,
+      sentence: w.sentence,
+      source_title: w.source_title,
+      src_lang: normalized.src_lang,
+    });
+
+    const next: Word = {
       ...w,
       text: normalized.text,
       translation: normalized.translation,
-      src_lang: normalized.src_lang,
+      src_lang: resolvedLang,
       target_lang: normalized.target_lang,
     };
+
+    if (resolvedLang !== normalized.src_lang) {
+      languageToHeal.push({ word: next, src_lang: resolvedLang });
+    }
+
+    return next;
   });
 
   // Automatically heal inverted records in Supabase so the database is permanently normalized
@@ -190,7 +220,30 @@ export async function fetchWords(): Promise<Word[]> {
     });
   }
 
+  // Persist recovered languages so the wrong label cannot come back and the
+  // word stays out of the wrong language's practice session for good. Capped so
+  // a large mislabeled backlog is spread over loads instead of one burst.
+  if (languageToHeal.length > 0) {
+    Promise.resolve().then(async () => {
+      for (const item of languageToHeal.slice(0, 20)) {
+        try {
+          await updateWordDetails(item.word.id, { src_lang: item.src_lang }, item.word);
+        } catch {
+          // ignore background update error
+        }
+      }
+    });
+  }
+
   return cleaned;
+}
+
+/**
+ * The user's whole word list, read once per stale window instead of once per page.
+ * Server components bypass the cache: there the module scope is shared by requests.
+ */
+export async function fetchWords(): Promise<Word[]> {
+  return loadWords(readWordsFromDatabase);
 }
 
 export async function fetchStats(): Promise<Stats> {
@@ -229,6 +282,7 @@ export async function deleteWord(id: string): Promise<void> {
     const { error } = await supabase.from("words").delete().eq("id", id);
     if (error) throw new Error(error.message);
   }
+  patchWords((words) => words.filter((row) => row.id !== id));
 }
 
 export async function bulkDeleteWords(ids: string[]): Promise<void> {
@@ -240,12 +294,15 @@ export async function bulkDeleteWords(ids: string[]): Promise<void> {
     for (const id of ids) {
       await deleteWord(id);
     }
+    return;
   }
+  const removed = new Set(ids);
+  patchWords((words) => words.filter((row) => !removed.has(row.id)));
 }
 
 export async function deleteWordByText(text: string, srcLang = "auto"): Promise<void> {
   const supabase = getSupabase();
-  const { error: rpcError } = await supabase.rpc("delete_word_by_text", {
+  const { data: deleted, error: rpcError } = await supabase.rpc("delete_word_by_text", {
     p_text: text,
     p_src_lang: srcLang,
   });
@@ -257,6 +314,16 @@ export async function deleteWordByText(text: string, srcLang = "auto"): Promise<
     const { error } = await query;
     if (error) throw new Error(error.message);
   }
+  // Only drop the row when the database actually dropped it; otherwise the cached
+  // list would hide a word that still exists.
+  if (!rpcError && !deleted) return;
+  const wanted = text.trim().toLowerCase();
+  patchWords((words) =>
+    words.filter((row) => {
+      if (row.text.trim().toLowerCase() !== wanted) return true;
+      return srcLang && srcLang !== "auto" ? row.src_lang !== srcLang : false;
+    }),
+  );
 }
 
 export async function reviewWord(
@@ -271,7 +338,10 @@ export async function reviewWord(
       p_correct: correct,
       p_grade: grade,
     });
-    if (!res.error) return;
+    if (!res.error) {
+      invalidateWords();
+      return;
+    }
   }
 
   const { error } = await supabase.rpc("review_word", {
@@ -279,6 +349,7 @@ export async function reviewWord(
     p_correct: correct,
   });
   if (error) throw new Error(error.message);
+  invalidateWords();
 }
 
 export async function recordPractice(xp: number, today: string): Promise<void> {
@@ -401,10 +472,12 @@ export async function batchUpdateReviewResults(updates: ReviewBatchUpdate[]): Pr
       }));
       const legacyRes = await supabase.from("words").upsert(legacyRows, { onConflict: "id" });
       if (legacyRes.error) throw new Error(legacyRes.error.message);
+      invalidateWords();
       return;
     }
     throw new Error(error.message);
   }
+  invalidateWords();
 }
 
 export async function updateWordLanguage(id: string, srcLang: string, word?: Word): Promise<void> {
@@ -440,6 +513,16 @@ export async function updateWordDetails(
   const nextTrans = norm.translation;
   const taggedText = tagWordByLang(nextText, nextLang);
 
+  // Mirror the write into the client cache so the background healing in fetchWords
+  // does not invalidate it and trigger another full read.
+  const cachePatch: Partial<Word> = {};
+  if (updates.text !== undefined || norm.isInverted) cachePatch.text = nextText;
+  if (updates.translation !== undefined || norm.isInverted) cachePatch.translation = nextTrans;
+  if (updates.src_lang !== undefined || norm.isInverted) cachePatch.src_lang = nextLang;
+  const commitCache = () => {
+    if (Object.keys(cachePatch).length > 0) applyWordPatch(id, cachePatch);
+  };
+
   // 1. Prefer atomic SECURITY DEFINER update RPC (migration 006) — preserves SRS stats
   const rpcRes = await supabase.rpc("update_word_details", {
     p_word_id: id,
@@ -448,6 +531,7 @@ export async function updateWordDetails(
     p_src_lang: updates.src_lang !== undefined || norm.isInverted ? nextLang : null,
   });
   if (!rpcRes.error && rpcRes.data) {
+    commitCache();
     return;
   }
 
@@ -462,11 +546,13 @@ export async function updateWordDetails(
 
   const { data, error } = await supabase.from("words").update(payload).eq("id", id).select("id");
   if (!error && data && data.length > 0) {
+    commitCache();
     return;
   }
 
   // 3. Last resort for legacy DB schemas without update policy/RPC
   if (word) {
+    invalidateWords();
     await deleteWord(id);
     const { error: rpcErr } = await supabase.rpc("save_word", {
       p_text: taggedText,
@@ -494,7 +580,7 @@ export async function updateWordDetails(
   if (error) throw new Error(error.message);
 }
 
-export async function addCustomWord(
+async function addCustomWordUncached(
   text: string,
   translation: string,
   srcLang: string,
@@ -577,7 +663,30 @@ export async function addCustomWord(
   throw new Error(res0.error?.message || res1.error?.message || res2.error?.message || res3.error?.message || "Failed to save word");
 }
 
+export async function addCustomWord(
+  text: string,
+  translation: string,
+  srcLang: string,
+  targetLang = "ar",
+  sourceTitle = "",
+  sourceUrl = "",
+  sentence = "",
+): Promise<string> {
+  const id = await addCustomWordUncached(
+    text,
+    translation,
+    srcLang,
+    targetLang,
+    sourceTitle,
+    sourceUrl,
+    sentence,
+  );
+  invalidateWords();
+  return id;
+}
+
 export async function deleteAccount(): Promise<void> {
+  invalidateWords();
   const supabase = getSupabase();
   const {
     data: { user },
