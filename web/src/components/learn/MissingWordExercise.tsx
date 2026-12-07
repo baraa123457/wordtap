@@ -55,6 +55,7 @@ export function MissingWordExercise({
   onContinue: () => void;
 }) {
   const inputRef = useRef<HTMLInputElement>(null);
+  const hintButtonRef = useRef<HTMLButtonElement>(null);
   const [answer, setAnswer] = useState("");
   const [wrongAttempts, setWrongAttempts] = useState(0);
   const [hintClicks, setHintClicks] = useState(0);
@@ -107,6 +108,39 @@ export function MissingWordExercise({
       }, 0);
     }
   };
+
+  useEffect(() => {
+    if (state === "correct") return;
+    let armed = false;
+    const allowed = (event: KeyboardEvent) => {
+      const target = event.target;
+      return !event.defaultPrevented && !event.isComposing &&
+        !(target instanceof HTMLElement && target !== inputRef.current &&
+          (target.isContentEditable || target.closest("input, textarea, select, [role=dialog]")));
+    };
+    const keyDown = (event: KeyboardEvent) => {
+      if (event.key !== "Control") { armed = false; return; }
+      if (!event.repeat) armed = allowed(event) && !event.altKey && !event.shiftKey && !event.metaKey;
+    };
+    const keyUp = (event: KeyboardEvent) => {
+      if (event.key !== "Control") return;
+      const activate = armed;
+      armed = false;
+      if (activate && allowed(event) && !event.ctrlKey && !event.altKey && !event.shiftKey && !event.metaKey && hintButtonRef.current) {
+        event.preventDefault();
+        hintButtonRef.current.click();
+      }
+    };
+    const reset = () => { armed = false; };
+    window.addEventListener("keydown", keyDown);
+    window.addEventListener("keyup", keyUp);
+    window.addEventListener("blur", reset);
+    return () => {
+      window.removeEventListener("keydown", keyDown);
+      window.removeEventListener("keyup", keyUp);
+      window.removeEventListener("blur", reset);
+    };
+  }, [state]);
 
   const closenessTip = useMemo(() => {
     const cleanGuess = answer.trim().toLowerCase();
@@ -237,7 +271,10 @@ export function MissingWordExercise({
             {canShowMoreHint || (faultAnalysis && faultAnalysis.hasFault) ? (
               <button
                 type="button"
+                ref={hintButtonRef}
                 onClick={handleHintClick}
+                aria-keyshortcuts="Control"
+                title="Press and release Ctrl to reveal a letter"
                 aria-label={
                   faultAnalysis?.hasFault
                     ? "Fix fault letter"
@@ -255,6 +292,7 @@ export function MissingWordExercise({
                     ? "More hint"
                     : "Hint"}
                 </span>
+                <kbd className="rounded border border-line px-1.5 py-0.5 text-[10px] font-semibold">Ctrl</kbd>
               </button>
             ) : null}
             <button
