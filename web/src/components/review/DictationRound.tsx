@@ -30,6 +30,7 @@ export function DictationRound({
   onComplete: (results: Record<string, boolean>) => void;
 }) {
   const inputRef = useRef<HTMLInputElement>(null);
+  const ctrlHintArmed = useRef(false);
   const [index, setIndex] = useState(0);
   const [typed, setTyped] = useState("");
   const [isFocused, setIsFocused] = useState(false);
@@ -115,7 +116,30 @@ export function DictationRound({
   };
 
   return (
-    <section className="apple-card p-5 sm:p-7 grid gap-5 min-w-0">
+    <section
+      className="apple-card p-5 sm:p-7 grid gap-5 min-w-0"
+      onKeyDownCapture={(event) => {
+        if (event.key !== "Control") {
+          ctrlHintArmed.current = false;
+          return;
+        }
+        if (!event.repeat) {
+          ctrlHintArmed.current = checked === "idle" && !event.altKey && !event.shiftKey && !event.metaKey;
+        }
+      }}
+      onKeyUpCapture={(event) => {
+        if (event.key !== "Control") return;
+        const activate = ctrlHintArmed.current;
+        ctrlHintArmed.current = false;
+        if (activate && checked === "idle" && !event.ctrlKey && !event.altKey && !event.shiftKey && !event.metaKey) {
+          event.preventDefault();
+          handleHint();
+        }
+      }}
+      onBlurCapture={(event) => {
+        if (!event.currentTarget.contains(event.relatedTarget)) ctrlHintArmed.current = false;
+      }}
+    >
       <div className="flex flex-wrap items-center justify-between gap-2 text-xs font-bold text-muted">
         <span className="rounded-full bg-subtitle/20 border border-subtitle/30 px-3 py-0.5 text-ink">
           {roundLabel}
@@ -262,9 +286,11 @@ export function DictationRound({
               <button
                 type="button"
                 onClick={handleHint}
+                aria-keyshortcuts="Control"
+                title="Press and release Ctrl to reveal a letter"
                 className="btn btn-quiet min-h-11 px-3.5 text-xs sm:text-sm font-semibold text-amber-700 dark:text-subtitle hover:bg-subtitle/10 cursor-pointer"
               >
-                Hint (letter)
+                Hint (letter) <kbd className="ml-1 rounded border border-line px-1.5 py-0.5 text-[10px] font-semibold">Ctrl</kbd>
               </button>
             </div>
             <button
