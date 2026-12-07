@@ -460,12 +460,65 @@ export function TranslatorCard({
 
   const [showAllDefinitions, setShowAllDefinitions] = useState(false);
   const [showAllExamples, setShowAllExamples] = useState(false);
+  const [extraExamples, setExtraExamples] = useState<{ word: string; examples: Array<{ sentence: string; source?: string }> } | null>(null);
+  const [exampleRequest, setExampleRequest] = useState<string | null>(null);
+  const exampleAbort = useRef<AbortController | null>(null);
+  const [exampleNotice, setExampleNotice] = useState("");
+  const exampleWord = result?.text || "";
+  const displayedExamples = [...(result?.examples || []), ...(extraExamples?.word === exampleWord ? extraExamples.examples : [])];
+  const canFetchExamples = result?.detectedSrcLang === "en" && /^[a-z][a-z'-]{0,29}$/i.test(exampleWord);
+
+  async function loadMoreExamples() {
+    if (!canFetchExamples || exampleRequest) return;
+    const controller = new AbortController();
+    exampleAbort.current = controller;
+    setExampleRequest(exampleWord);
+    setExampleNotice("");
+    try {
+      const response = await fetch("/api/learn/sentence-examples", {
+        method: "POST",
+        signal: controller.signal,
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          word: exampleWord,
+          partOfSpeech: result?.primaryPartOfSpeech || "",
+          definition: result?.sourceDefinitions?.[0]?.text?.slice(0, 600) || "",
+          exclude: displayedExamples.map(item => item.sentence.slice(0, 1000)).slice(0, 30),
+        }),
+      });
+      if (!response.ok) throw new Error("Examples unavailable");
+      const data = await response.json() as { examples?: string[]; provider?: string };
+      if (controller.signal.aborted) return;
+      const seen = new Set(displayedExamples.map(item => item.sentence.trim().toLowerCase()));
+      const additions = (data.examples || []).filter(sentence => {
+        const key = sentence.trim().toLowerCase();
+        if (!key || seen.has(key)) return false;
+        seen.add(key);
+        return true;
+      }).map(sentence => ({ sentence, source: data.provider === "dictionary" ? "Dictionary" : "Generated practice example" }));
+      if (!additions.length) setExampleNotice("No additional examples available. Try again later.");
+      setExtraExamples({ word: exampleWord, examples: [...(extraExamples?.word === exampleWord ? extraExamples.examples : []), ...additions] });
+      setShowAllExamples(true);
+    } catch {
+      if (!controller.signal.aborted) setExampleNotice("Could not load more examples. Try again.");
+    } finally {
+      if (exampleAbort.current === controller) {
+        exampleAbort.current = null;
+        setExampleRequest(null);
+      }
+    }
+  }
   const [showAllAlternatives, setShowAllAlternatives] = useState(false);
 
   // Start with definitions collapsed whenever the translated word changes.
   useEffect(() => {
     setShowAllDefinitions(false);
+    exampleAbort.current?.abort();
+    exampleAbort.current = null;
+    setExampleRequest(null);
+    setExtraExamples(null);
     setShowAllExamples(false);
+    setExampleNotice("");
   }, [result?.text]);
 
   const effectivePartsOfSpeech = useMemo(() => {
@@ -2169,7 +2222,7 @@ type BrowserSpeechRecognitionConstructor = new () => BrowserSpeechRecognitionIns
                 ) : null}
 
                 {/* Authentic Example Sentences (from U-Dictionary) */}
-                {result?.examples && result.examples.length > 0 ? (
+                {displayedExamples.length > 0 || canFetchExamples ? (
                   <div className="mt-3 pt-3 border-t border-line/50 space-y-2">
                     <span className="text-xs font-semibold uppercase tracking-wider text-muted flex items-center justify-between">
                       <span className="flex items-center gap-1.5 text-ink font-semibold">
@@ -2177,18 +2230,18 @@ type BrowserSpeechRecognitionConstructor = new () => BrowserSpeechRecognitionIns
                         <span>Examples / أمثلة القاموس:</span>
                       </span>
                       <span className="flex items-center gap-2 flex-wrap justify-end">
-                        <span className="text-[10px] text-muted font-mono">U-Dictionary</span>
-                        {result.examples.length > 3 && (
+                        {Boolean(result?.examples?.length) && <span className="text-[10px] text-muted font-mono">U-Dictionary</span>}
+                        {displayedExamples.length > 3 && (
                           <button type="button" aria-expanded={showAllExamples}
                             onClick={() => setShowAllExamples(prev => !prev)}
                             className="text-[11px] font-semibold text-amber-700 dark:text-subtitle normal-case hover:underline cursor-pointer">
-                            {showAllExamples ? "Show less" : `+${result.examples.length - 3} more`}
+                            {showAllExamples ? "Show less" : `+${displayedExamples.length - 3} more`}
                           </button>
                         )}
                       </span>
                     </span>
                     <div className="space-y-2">
-                      {result.examples.slice(0, showAllExamples ? undefined : 3).map((ex, exIdx) => (
+                      {displayedExamples.slice(0, showAllExamples ? undefined : 3).map((ex, exIdx) => (
                         <div
                           key={`ex-${exIdx}`}
                           className="p-2.5 rounded-xl bg-black/[0.02] dark:bg-white/[0.04] border border-line text-xs sm:text-sm text-ink leading-relaxed space-y-1"
@@ -2203,6 +2256,13 @@ type BrowserSpeechRecognitionConstructor = new () => BrowserSpeechRecognitionIns
                           ) : null}
                         </div>
                       ))}
+                      {canFetchExamples && displayedExamples.length < 30 && (showAllExamples || displayedExamples.length <= 3) && (
+                        <button type="button" onClick={() => void loadMoreExamples()} disabled={Boolean(exampleRequest)}
+                          className="text-xs font-semibold text-amber-700 dark:text-subtitle hover:underline disabled:opacity-50">
+                          {exampleRequest ? "Loading examples..." : "Show more examples"}
+                        </button>
+                      )}
+                      {exampleNotice && <p role="status" className="text-xs text-muted">{exampleNotice}</p>}
                     </div>
                   </div>
                 ) : null}

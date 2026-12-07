@@ -12,6 +12,7 @@ const requestSchema = z.object({
   word: z.string().trim().min(1).max(120),
   definition: z.string().trim().max(600).optional().default(""),
   partOfSpeech: z.string().trim().max(60).optional().default(""),
+  exclude: z.array(z.string().max(1000)).max(30).optional().default([]),
 });
 
 const aiResponseSchema = z.object({
@@ -110,11 +111,14 @@ export async function POST(req: Request) {
       );
     }
 
-    const { word, definition, partOfSpeech } = parsed.data;
+    const { word, definition, partOfSpeech, exclude } = parsed.data;
+    const excluded = new Set(exclude.map(sentence => sentence.trim().toLowerCase()));
+    const freshExamples = (sentences: string[]) => Array.from(new Set(sentences))
+      .filter(sentence => !excluded.has(sentence.trim().toLowerCase()));
 
     // 0. High-speed cache check (zero AI token cost, sub-25ms response)
     const cached = await getCachedWordExercise(word, "ar");
-    if (cached?.examples && cached.examples.length >= 3) {
+    if (!exclude.length && cached?.examples && cached.examples.length >= 3) {
       return NextResponse.json(
         {
           word,
@@ -142,14 +146,15 @@ Rules:
 - The target word (or its natural grammatical inflection) must appear in each sentence.
 - The 3 sentences must cover different contexts (e.g. work/study, daily conversation, life experience).`;
 
-    const userPrompt = `Target English word: "${word}"\nPart of speech: ${partOfSpeech || "unspecified"}\nDefinition hint: ${definition || "general meaning"}`;
+    const userPrompt = `Target English word: "${word}"\nPart of speech: ${partOfSpeech || "unspecified"}\nDefinition hint: ${definition || "general meaning"}
+Avoid repeating these examples: ${JSON.stringify(exclude)}`;
 
     const aiRes = await callAiJson<unknown>(systemPrompt, userPrompt);
     if (aiRes) {
       const checked = aiResponseSchema.safeParse(aiRes.data);
       if (checked.success) {
-        const exs = checked.data.examples.slice(0, 3);
-        void saveWordExerciseToCache({
+        const exs = freshExamples(checked.data.examples).slice(0, 3);
+        if (!exclude.length) void saveWordExerciseToCache({
           word,
           targetLang: "ar",
           examples: exs,
@@ -169,7 +174,10 @@ Rules:
     }
 
     // 2. Secondary fallback: Authentic Google Translate dictionary example sentences
-    const dictExamples = await fetchDictionaryExamples(word);
+    const dictExamples = freshExamples(await fetchDictionaryExamples(word));
+    if (exclude.length) {
+      return NextResponse.json({ word, examples: dictExamples, provider: "dictionary" }, { headers: corsHeaders });
+    }
     if (dictExamples.length >= 3) {
       const exs = dictExamples.slice(0, 3);
       void saveWordExerciseToCache({
