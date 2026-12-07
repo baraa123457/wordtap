@@ -1,6 +1,7 @@
 "use client";
 
 import Link from "next/link";
+import { createPortal } from "react-dom";
 import { useEffect, useMemo, useRef, useState } from "react";
 import {
   addCustomWord,
@@ -38,6 +39,56 @@ const SOURCE_FILTERS: { id: SourceFilter; label: string }[] = [
 ];
 
 function SavedSource({ word }: { word: Word }) {
+  const trigger = useRef<HTMLButtonElement>(null);
+  const popup = useRef<HTMLDivElement>(null);
+  const closeTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const [position, setPosition] = useState<{ left: number; top: number; above: boolean } | null>(null);
+
+  function cancelClose() {
+    if (closeTimer.current) clearTimeout(closeTimer.current);
+  }
+
+  function showPopup() {
+    cancelClose();
+    const rect = trigger.current?.getBoundingClientRect();
+    if (!rect) return;
+    const width = Math.min(360, window.innerWidth - 24);
+    setPosition({
+      left: Math.max(12, Math.min(rect.left, window.innerWidth - width - 12)),
+      top: rect.top > window.innerHeight / 2 ? rect.top - 8 : rect.bottom + 8,
+      above: rect.top > window.innerHeight / 2,
+    });
+  }
+
+  function scheduleClose() {
+    cancelClose();
+    closeTimer.current = setTimeout(() => setPosition(null), 180);
+  }
+
+  useEffect(() => {
+    if (!position) return;
+    function dismiss(event: Event) {
+      if (event.type === "scroll" && popup.current?.contains(event.target as Node)) return;
+      if (event.type === "keydown" && (event as KeyboardEvent).key !== "Escape") return;
+      if (event.type === "pointerdown" && (trigger.current?.contains(event.target as Node) || popup.current?.contains(event.target as Node))) return;
+      setPosition(null);
+    }
+    window.addEventListener("scroll", dismiss, true);
+    window.addEventListener("resize", dismiss);
+    document.addEventListener("keydown", dismiss);
+    document.addEventListener("pointerdown", dismiss);
+    return () => {
+      window.removeEventListener("scroll", dismiss, true);
+      window.removeEventListener("resize", dismiss);
+      document.removeEventListener("keydown", dismiss);
+      document.removeEventListener("pointerdown", dismiss);
+    };
+  }, [position]);
+
+  useEffect(() => () => {
+    if (closeTimer.current) clearTimeout(closeTimer.current);
+  }, []);
+
   let url: URL | undefined;
   try {
     const parsed = new URL(word.source_url || "");
@@ -53,16 +104,37 @@ function SavedSource({ word }: { word: Word }) {
   const rawTime = youtube ? url?.searchParams.get("t") || url?.searchParams.get("start") : netflix ? url?.hash.match(/^#wordtap-time=(\d+)$/)?.[1] : null;
   const seconds = rawTime && /^\d+s?$/.test(rawTime) ? Number.parseInt(rawTime, 10) : null;
   const time = seconds === null ? "" : ` at ${Math.floor(seconds / 60)}:${String(seconds % 60).padStart(2, "0")}`;
-  const source = [sentence, title, host].filter(Boolean).join(" - ");
   const label = title ? `From ${title}` : sentence || "No source saved";
+  const platform = youtube ? "YouTube" : netflix ? "Netflix" : host;
   return (
     <div className="mt-0.5 text-sm text-muted">
-      {url ? <a href={url.href} target="_blank" rel="noopener noreferrer" title={source + time}
-        className="block truncate underline decoration-dotted underline-offset-4 hover:whitespace-normal focus:whitespace-normal">
-        {label} ({youtube ? "YouTube" : netflix ? "Netflix" : host}{time})
-      </a> : <span title={source} className="block truncate hover:whitespace-normal">{label}</span>}
-      {sentence && sentence !== label && <span className="block truncate hover:whitespace-normal" title={source}>{sentence}</span>}
+      <button ref={trigger} type="button" aria-expanded={Boolean(position)}
+        onMouseEnter={showPopup} onMouseLeave={scheduleClose}
+        onFocus={showPopup} onBlur={(event) => {
+          if (!popup.current?.contains(event.relatedTarget)) scheduleClose();
+        }}
+        onClick={showPopup}
+        className="block w-full truncate text-start underline decoration-dotted underline-offset-4">
+        {label}{platform ? ` (${platform}${time})` : ""}
+      </button>
+      {sentence && sentence !== label && <span className="block truncate">{sentence}</span>}
       {word.times_seen > 1 && <span>Tapped {word.times_seen} times</span>}
+      {position && createPortal(
+        <div ref={popup} role="region" aria-label="Word source"
+          onMouseEnter={cancelClose} onMouseLeave={scheduleClose}
+          onFocus={cancelClose} onBlur={(event) => {
+            if (!event.currentTarget.contains(event.relatedTarget)) scheduleClose();
+          }}
+          style={{ left: position.left, top: position.top, transform: position.above ? "translateY(-100%)" : undefined }}
+          className="fixed z-[100] w-[360px] max-w-[calc(100vw-24px)] max-h-[40vh] overflow-auto rounded-xl border border-line bg-surface p-4 text-sm text-ink shadow-xl">
+          <p className="font-semibold break-words">{title || "Original context"}</p>
+          {platform && <p className="mt-1 text-muted">{platform}{time}</p>}
+          {sentence && <p className="mt-2 break-words whitespace-pre-wrap">{sentence}</p>}
+          {url && <a href={url.href} target="_blank" rel="noopener noreferrer"
+            className="mt-3 inline-block font-semibold underline underline-offset-4">
+            {youtube || netflix ? "Open video" : "Open original page"} &rarr;
+          </a>}
+        </div>, document.body)}
     </div>
   );
 }
