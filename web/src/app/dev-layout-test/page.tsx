@@ -14,7 +14,7 @@ const MOCK_NAV_LINKS = [
   { href: "/dev-layout-test?tab=words", label: "My words", shortLabel: "Words", tab: "words" },
   { href: "/dev-layout-test?tab=history", label: "History", shortLabel: "History", tab: "history" },
   { href: "/dev-layout-test?tab=download", label: "Downloads", shortLabel: "Downloads", isDownload: true, tab: "download" },
-  { href: "/dev-layout-test?tab=pricing", label: "Pro", shortLabel: "Pro", isPro: true, tab: "pricing" },
+  { href: "/dev-layout-test?tab=pricing", label: "Support", shortLabel: "Support", isSupport: true, tab: "pricing" },
   { href: "/dev-layout-test?tab=settings", label: "Settings", shortLabel: "Settings", tab: "settings" },
 ];
 
@@ -75,7 +75,7 @@ function DevLayoutContent() {
                     }`}
                     style={{ flex: "0 0 auto" }}
                   >
-                    {link.isPro ? (
+                    {link.isSupport ? (
                       <span className="inline-flex items-center gap-1.5 min-w-0">
                         <StarIcon size={12} filled className="text-amber-500 dark:text-subtitle shrink-0" />
                         <span className="hidden sm:inline">{link.label}</span>

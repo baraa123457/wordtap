@@ -87,10 +87,10 @@ export function LandingClient() {
               <span>{isAr ? "التحميلات" : "Downloads"}</span>
             </Link>
             <Link
-              href="/pricing"
+              href="/support"
               className="hidden md:inline-flex btn btn-quiet min-h-10 px-3 text-xs font-semibold"
             >
-              {isAr ? "الاشتراكات" : "Pricing"}
+              {isAr ? "ادعمنا" : "Support"}
             </Link>
             <ThemeToggle />
             <AuthActions size="nav" />

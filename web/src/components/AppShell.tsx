@@ -14,7 +14,7 @@ const AUTH_LINKS = [
   { href: "/words", label: "My words", shortLabel: "Words" },
   { href: "/history", label: "History", shortLabel: "History" },
   { href: "/download", label: "Downloads", shortLabel: "Downloads", isDownload: true },
-  { href: "/pricing", label: "Pro", shortLabel: "Pro", isPro: true },
+  { href: "/support", label: "Support", shortLabel: "Support", isSupport: true },
   { href: "/settings", label: "Settings", shortLabel: "Settings" },
 ] as const;
 
@@ -22,7 +22,7 @@ const GUEST_LINKS = [
   { href: "/", label: "Home", shortLabel: "Home" },
   { href: "/decks", label: "Decks", shortLabel: "Decks" },
   { href: "/download", label: "Downloads", shortLabel: "Downloads", isDownload: true },
-  { href: "/pricing", label: "Pro", shortLabel: "Pro", isPro: true },
+  { href: "/support", label: "Support", shortLabel: "Support", isSupport: true },
 ] as const;
 
 export function AppShell({ children }: { children: ReactNode }) {
@@ -99,7 +99,7 @@ export function AppShell({ children }: { children: ReactNode }) {
                     }`}
                     style={{ flex: "0 0 auto" }}
                   >
-                    {("isPro" in link && link.isPro) ? (
+                    {("isSupport" in link && link.isSupport) ? (
                       <span className="inline-flex items-center gap-1.5 min-w-0">
                         <StarIcon
                           size={12}
