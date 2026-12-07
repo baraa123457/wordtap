@@ -42,6 +42,7 @@ describe("POST /api/learn/evaluate-sentence", () => {
 
     expect(data.isCorrect).toBe(false);
     expect(data.verificationIncomplete).toBe(true);
+    expect(data.passedLocalCheck).toBe(true);
     expect(data.grammarScore).toBeLessThan(100);
     expect(data.grammarCorrections).toHaveLength(0);
   });
@@ -63,6 +64,7 @@ describe("POST /api/learn/evaluate-sentence", () => {
 
     expect(data.isCorrect).toBe(false);
     expect(data.verificationIncomplete).toBe(true);
+    expect(data.passedLocalCheck).toBe(true);
     expect(data.grammarScore).toBeLessThan(100);
     expect(data.grammarCorrections).toHaveLength(0);
   });
@@ -84,6 +86,7 @@ describe("POST /api/learn/evaluate-sentence", () => {
 
     expect(data.isCorrect).toBe(false);
     expect(data.verificationIncomplete).toBe(true);
+    expect(data.passedLocalCheck).toBe(true);
     expect(data.grammarScore).toBeLessThan(100);
     expect(data.grammarCorrections).toHaveLength(0);
   });
@@ -96,6 +99,15 @@ describe("POST /api/learn/evaluate-sentence", () => {
     expect(data.isCorrect).toBe(false);
     expect(data.usageCorrect).toBe(false);
     expect(data.grammarCorrections.some((c: string) => c.includes("noun"))).toBe(true);
+  });
+  it("detects subject agreement without external services", async () => {
+    const res = await POST(new Request("http://localhost/api/learn/evaluate-sentence", {
+      method: "POST", headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ word: "play", partOfSpeech: "verb", sentence: "he play football every day" }),
+    }));
+    const data = await res.json();
+    expect(data.passedLocalCheck).toBe(false);
+    expect(data.grammarCorrections.join(" ")).toContain("simple present");
   });
   it("corrects fused result clauses", async () => {
     const res = await POST(new Request("http://localhost/api/learn/evaluate-sentence", {

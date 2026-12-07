@@ -33,6 +33,8 @@ export type SentenceEvaluation = {
   isCorrect: boolean;
   usageCorrect: boolean;
   verificationIncomplete?: boolean;
+  passedLocalCheck?: boolean;
+  targetUsageIssue?: boolean;
   grammarScore: number;
   grammarCorrections: string[];
   naturalAlternative: string | null;

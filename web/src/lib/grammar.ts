@@ -693,6 +693,21 @@ export function evaluateGrammarLocally(params: {
 
   const grammarCorrections: string[] = [...usageIssues];
   let scorePenalty = usageIssues.length * 35;
+  const agreementRules: Array<[RegExp, string]> = [
+    [/\b(?:he|she|it)\s+(?:are|am|have|do)\b/i, "Use is, has or does with he, she and it."],
+    [/\b(?:we|they|you)\s+(?:is|am|has|does)\b/i, "Use are, have or do with we, they and you."],
+    [/\bi\s+(?:is|are|has|does)\b/i, "Use am, have or do with I."],
+    [/\b(?:he|she|it)\s+(?:go|want|like|love|hate|need|work|play|study|think|know|eat|drink|make|take|say|tell|live|walk|run|watch|read|speak|believe)\b/i, "In the simple present, add -s or -es to the verb after he, she or it."],
+    [/\b(?:can|could|will|would|should|must|may|might|did|does)\s+(?:goes|went|played|plays|likes|liked|wants|wanted|studies|studied|works|worked|eats|ate|takes|took|has|had|is|are|was|were)\b/i, "Use the base form of the verb after a modal or do/does/did."],
+    [/\b(?:i am|he is|she is|we are|they are|you are)\s+(?:play|go|eat|drink|study|work|walk|run|watch|read|speak)\b/i, "After am/is/are, use the -ing form for an ongoing action, or remove the helping verb for simple present."],
+  ];
+  for (const [pattern, message] of agreementRules) {
+    if (pattern.test(sentence)) {
+      grammarCorrections.push(message);
+      scorePenalty += 25;
+    }
+  }
+
   if (fusedResultClause) {
     grammarCorrections.push("Separate the two complete thoughts with a period or semicolon before \"that's why\".");
     scorePenalty += 15;

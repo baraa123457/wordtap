@@ -217,7 +217,7 @@ export function Stage3CreateSentence({
     setError(null);
   };
 
-  const canContinue = Boolean(evaluation && (evaluation.isCorrect || attempts >= 2));
+  const canContinue = Boolean(evaluation && (evaluation.isCorrect || evaluation.passedLocalCheck || attempts >= 2));
 
   return (
     <section aria-labelledby="stage3-heading" className="apple-card w-full max-w-full p-4 sm:p-8 flex flex-col gap-5 min-w-0">
@@ -412,7 +412,7 @@ export function Stage3CreateSentence({
             <div className="flex items-center gap-2">
               <span
                 className={`inline-flex h-6 w-6 items-center justify-center rounded-full text-xs font-bold text-white ${
-                  evaluation.isCorrect ? "bg-ok" : "bg-amber-500"
+                  (evaluation.isCorrect || evaluation.passedLocalCheck) ? "bg-ok" : "bg-amber-500"
                 }`}
               >
                 {evaluation.isCorrect ? "✓" : "!"}
@@ -425,7 +425,7 @@ export function Stage3CreateSentence({
             </div>
             <div className="flex flex-wrap items-center gap-2 text-xs font-bold">
               <span className="rounded-full bg-surface border border-line px-2.5 py-0.5 text-ink tabular-nums">
-                {evaluation.verificationIncomplete ? "Grammar: limited check" : `Grammar: ${evaluation.grammarScore}/100`}
+                {evaluation.verificationIncomplete ? (evaluation.passedLocalCheck ? "Grammar: rules passed" : "Grammar: issues found") : `Grammar: ${evaluation.grammarScore}/100`}
               </span>
               <span
                 className={`rounded-full px-2.5 py-0.5 ${
@@ -434,7 +434,7 @@ export function Stage3CreateSentence({
                     : "bg-bad-soft text-bad-ink"
                 }`}
               >
-                {evaluation.verificationIncomplete ? "Meaning not verified" : evaluation.usageCorrect ? "Word used correctly" : "Check word usage"}
+                {evaluation.verificationIncomplete ? (evaluation.targetUsageIssue ? "Check word usage" : "Meaning: not assessed") : evaluation.usageCorrect ? "Word used correctly" : "Check word usage"}
               </span>
             </div>
           </div>
