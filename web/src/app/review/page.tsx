@@ -122,6 +122,7 @@ function ReviewLoader() {
       <InteractiveLearningSession
         key={`review-hard-${hardPracticeWords.map((w) => w.id).join(",")}`}
         words={hardPracticeWords}
+        practiceSelectedWords
         newLimit={hardPracticeWords.length}
         mode="learn"
         onReload={() => {

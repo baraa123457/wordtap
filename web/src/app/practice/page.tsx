@@ -259,6 +259,7 @@ function PracticeLoader() {
       <InteractiveLearningSession
         key={`practice-hard-override-${hardOverrideWords.map((w) => w.id).join(",")}`}
         words={hardOverrideWords}
+        practiceSelectedWords
         newLimit={hardOverrideWords.length}
         langFilter={selectedLang || "all"}
         mode="learn"

@@ -1349,6 +1349,7 @@ export default function DecksPage() {
               <InteractiveLearningSession
                 key={`hard-${practiceQueue.length}-${practiceQueue[0].words.length}`}
                 words={practiceQueue[0].words}
+                practiceSelectedWords
                 onReload={advancePracticeQueue}
               />
             )}

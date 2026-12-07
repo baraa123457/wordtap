@@ -273,6 +273,7 @@ export function createOrResumeInitialLearningSession(params: {
   langFilter?: string;
   limit?: number;
   focusWordId?: string | null;
+  practiceSelectedWords?: boolean;
   store?: KeyValueStore | null;
   remoteActiveSession?: Partial<LearningSessionState> | null;
 }): LearningSessionState {
@@ -287,6 +288,39 @@ export function createOrResumeInitialLearningSession(params: {
   const store = params.store === undefined ? getDefaultStore() : params.store;
   const wordsById = new Map(words.map((w) => [w.id, w]));
   const localWordMap = readLocalWordProgressMap(userId, store);
+
+  // Explicit Hard Mode handoff is a fresh four-stage practice, even for mastered words.
+  // Keep its session separate from the ordinary initial-learning queue.
+  if (params.practiceSelectedWords) {
+    const selected = [...wordsById.values()];
+    const wordIds = selected.map((word) => word.id);
+    const now = new Date().toISOString();
+    const wordProgress: Record<string, WordStageProgress> = {};
+    for (const word of selected) {
+      wordProgress[word.id] = {
+        wordId: word.id,
+        currentStage: 1,
+        completedStages: [],
+        attempts: word.attempts_count || 0,
+        answers: {},
+        definition: word.definition || "",
+        pronunciation: word.pronunciation || "",
+        partOfSpeech: word.part_of_speech || "",
+        userSentence: "",
+        completed: false,
+      };
+    }
+    const session: LearningSessionState = {
+      sessionId: generateId(), userId, sessionType: "initial_learning",
+      langFilter: `hard-selected:${langFilter}`,
+      wordIds, completedWordIds: [], currentWordIndex: 0,
+      currentWordId: wordIds[0] ?? null, currentStage: 1, wordProgress,
+      status: wordIds.length ? "in_progress" : "completed",
+      xpEarned: 0, resumed: false, createdAt: now, updatedAt: now,
+    };
+    saveLocalSession(session, store);
+    return session;
+  }
 
   // Focus mode for a single explicitly chosen word (from /words -> "Learn")
   if (focusWordId) {

@@ -324,3 +324,26 @@ describe("Strict Sequential Learning Session Manager (all 10 scenarios)", () => 
     expect(userARestored.currentStage).toBe(3);
   });
 });
+
+
+describe("Explicit selected Hard Mode", () => {
+  it("starts all selected words at stage 1 even if already learned, without taking over the normal queue", () => {
+    const store = new MemoryStore();
+    const mastered = makeWord(2, { initial_learning_completed: true, completed_stages: [1, 2, 3, 4] });
+    const other = makeWord(3);
+    const normal = createOrResumeInitialLearningSession({ userId: "hard-user", words: [other], store });
+    let hard = createOrResumeInitialLearningSession({ userId: "hard-user", words: [mastered, other], practiceSelectedWords: true, limit: 1, store });
+    expect(hard.wordIds).toEqual([mastered.id, other.id]);
+    expect(hard.currentWordId).toBe(mastered.id);
+    expect(hard.currentStage).toBe(1);
+    expect(hard.wordProgress[mastered.id].completedStages).toEqual([]);
+    expect(hard.langFilter).not.toBe(normal.langFilter);
+    for (const stage of [1, 2, 3] as const) {
+      hard = transitionAdvanceStage(hard, { wordId: mastered.id, completedStage: stage, answer: "ok", passed: true }, store);
+    }
+    hard = transitionCompleteWord(hard, { wordId: mastered.id }, store);
+    expect(hard.currentWordId).toBe(other.id);
+    expect(hard.currentStage).toBe(1);
+    expect(createOrResumeInitialLearningSession({ userId: "hard-user", words: [other], store }).sessionId).toBe(normal.sessionId);
+  });
+});

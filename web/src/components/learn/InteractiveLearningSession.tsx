@@ -66,6 +66,7 @@ export function InteractiveLearningSession({
   focusWordId = null,
   langFilter = "all",
   mode = "learn",
+  practiceSelectedWords = false,
   onReload,
 }: {
   words: Word[];
@@ -74,6 +75,7 @@ export function InteractiveLearningSession({
   focusWordId?: string | null;
   langFilter?: string;
   mode?: "learn" | "review" | "missed";
+  practiceSelectedWords?: boolean;
   onReload: () => void;
 }) {
   const containerRef = useRef<HTMLDivElement>(null);
@@ -98,6 +100,7 @@ export function InteractiveLearningSession({
         words={words}
         newLimit={newLimit}
         focusWordId={focusWordId}
+        practiceSelectedWords={practiceSelectedWords}
         langFilter={langFilter}
         onReload={onReload}
       />
@@ -109,12 +112,14 @@ function SequentialInitialLearningSession({
   words,
   newLimit,
   focusWordId,
+  practiceSelectedWords,
   langFilter,
   onReload,
 }: {
   words: Word[];
   newLimit: number;
   focusWordId: string | null;
+  practiceSelectedWords: boolean;
   langFilter: string;
   onReload: () => void;
 }) {
@@ -153,7 +158,7 @@ function SequentialInitialLearningSession({
     setTransitionError(null);
 
     const init = async () => {
-      const remote = focusWordId
+      const remote = focusWordId || practiceSelectedWords
         ? null
         : await fetchActiveRemoteLearningSession(userId, langFilter);
 
@@ -165,6 +170,7 @@ function SequentialInitialLearningSession({
         langFilter,
         limit: newLimit,
         focusWordId,
+        practiceSelectedWords,
         remoteActiveSession: remote,
       });
 
@@ -183,7 +189,7 @@ function SequentialInitialLearningSession({
     };
     // Only re-initialize when session identity inputs change
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [userId, langFilter, focusWordId]);
+  }, [userId, langFilter, focusWordId, practiceSelectedWords]);
 
   const awardXp = useCallback((amount: number) => {
     if (amount > 0) {
