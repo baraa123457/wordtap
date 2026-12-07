@@ -356,7 +356,8 @@ export function TranslatorCard({
   useEffect(() => {
     if (initialText && initialText.trim()) setInputText(initialText);
   }, [initialText]);
-  const [result, setResult] = useState<TranslationResult | null>(null);
+  const [receivedResult, setResult] = useState<TranslationResult | null>(null);
+  const [resultKey, setResultKey] = useState("");
   const [loading, setLoading] = useState<boolean>(false);
   const [copiedSrc, setCopiedSrc] = useState<boolean>(false);
   const [copiedTarget, setCopiedTarget] = useState<boolean>(false);
@@ -367,6 +368,9 @@ export function TranslatorCard({
   const [provider, setProvider] = useState<TranslationProvider>(
     () => settings.translationProvider || "google",
   );
+  const currentTranslationKey = JSON.stringify([inputText.trim(), srcLang, targetLang, provider]);
+  const result = resultKey === currentTranslationKey ? receivedResult : null;
+  const translationAbort = useRef<AbortController | null>(null);
   const [providerMenuOpen, setProviderMenuOpen] = useState(false);
   const providerMenuRef = useRef<HTMLDivElement>(null);
 
@@ -400,8 +404,8 @@ export function TranslatorCard({
   const savedWordsInSession = useRef<Set<string>>(new Set());
   const textareaRef = useRef<HTMLTextAreaElement>(null);
 
-  const baseTranslation = customTranslation.trim() || result?.translation || "";
-  const effectiveTranslation = customNote.trim()
+  const baseTranslation = result ? customTranslation.trim() || result.translation : "";
+  const effectiveTranslation = result && customNote.trim()
     ? `${baseTranslation} (${customNote.trim()})`
     : baseTranslation;
 
@@ -662,6 +666,9 @@ export function TranslatorCard({
       forceExact = false,
       overrideProvider?: TranslationProvider,
     ) => {
+      translationAbort.current?.abort();
+      const controller = new AbortController();
+      translationAbort.current = controller;
       const q = text.trim();
       if (!q) {
         setResult(null);
@@ -680,9 +687,11 @@ export function TranslatorCard({
         )}&target=${encodeURIComponent(target)}${
           forceExact ? "&forceExact=true" : ""
         }&provider=${encodeURIComponent(activeProv)}`;
-        const res = await fetch(url);
+        const res = await fetch(url, { signal: controller.signal });
         if (!res.ok) throw new Error("Translation failed");
         const data: TranslationResult = await res.json();
+        if (controller.signal.aborted || translationAbort.current !== controller) return;
+        setResultKey(JSON.stringify([q, src, target, activeProv]));
         setResult(data);
         setCustomTranslation("");
         setCustomNote("");
@@ -700,9 +709,9 @@ export function TranslatorCard({
           });
         }
       } catch (err) {
-        console.warn("Translation request error:", err);
+        if (!controller.signal.aborted) console.warn("Translation request error:", err);
       } finally {
-        setLoading(false);
+        if (translationAbort.current === controller) setLoading(false);
       }
     },
     [provider],
@@ -724,6 +733,8 @@ export function TranslatorCard({
   // Debounced translation as user types
   useEffect(() => {
     if (debounceTimer.current) clearTimeout(debounceTimer.current);
+    translationAbort.current?.abort();
+    setLoading(Boolean(inputText.trim()));
 
     if (!inputText.trim()) {
       setResult(null);
@@ -740,6 +751,7 @@ export function TranslatorCard({
 
     return () => {
       if (debounceTimer.current) clearTimeout(debounceTimer.current);
+      translationAbort.current?.abort();
     };
   }, [inputText, srcLang, targetLang, provider, fetchTranslation]);
 

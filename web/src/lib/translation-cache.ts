@@ -23,7 +23,7 @@ function normalize(value: string): string {
 /** Stable key: whitespace/case differences must not cause a second paid lookup. */
 export function cacheKeyOf(parts: CacheKeyParts): string {
   return [
-    "v2",
+    "v3",
     normalize(parts.provider),
     normalize(parts.src),
     normalize(parts.target),

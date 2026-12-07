@@ -354,7 +354,7 @@ async function handleTranslate(
 
         // Dynamic Did-You-Mean Spell Suggestion
         let correction: SpellCorrection | null = null;
-        let queryWord = text;
+        const queryWord = text;
         const hasDirectDefs = Boolean(uData?.ee || uData?.collins);
 
         // Only search for typo suggestion if the word is NOT already a recognized word in the dictionary
@@ -367,24 +367,17 @@ async function handleTranslate(
               autoCorrected: false,
             };
 
-            // If the original misspelled query has no direct dictionary entry, load definitions for the suggested word!
-            queryWord = candidate;
-            try {
-              const candRes = await fetch(
-                `https://dict.youdao.com/jsonapi?q=${encodeURIComponent(candidate)}`,
-                {
-                  signal: AbortSignal.timeout(4000),
-                  headers: {
-                    "User-Agent":
-                      "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0.0.0 Safari/537.36",
-                  },
-                },
-              );
-              if (candRes.ok) {
-                uData = (await candRes.json()) as Record<string, unknown>;
-              }
-            } catch {}
+            // A suggestion must not silently substitute another dictionary entry.
+            // Fall back to translation of the original spelling.
+            uData = null;
           }
+        }
+
+        // Youdao can return an approximate headword for an incomplete query.
+        const simpleWord = (uData?.simple as { word?: Array<{ return_phrase?: string; "return-phrase"?: { l?: { i?: string } } }> } | undefined)?.word?.[0];
+        const returnedHeadword = simpleWord?.return_phrase || simpleWord?.["return-phrase"]?.l?.i;
+        if (typeof returnedHeadword === "string" && returnedHeadword.trim().toLowerCase() !== text.trim().toLowerCase()) {
+          uData = null;
         }
 
         if (uData) {
