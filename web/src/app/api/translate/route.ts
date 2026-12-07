@@ -457,7 +457,7 @@ async function handleTranslate(
           } | undefined;
 
           const examples = (authSents?.sent || [])
-            .slice(0, 3)
+            .slice(0, 24)
             .map((s) => ({
               sentence: String(s.foreign || "").replace(/<[^>]+>/g, "").trim(),
               source: String(s.source || "").replace(/<[^>]+>/g, "").trim(),

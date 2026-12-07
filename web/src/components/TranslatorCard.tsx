@@ -459,11 +459,13 @@ export function TranslatorCard({
   }, [result, srcLang]);
 
   const [showAllDefinitions, setShowAllDefinitions] = useState(false);
+  const [showAllExamples, setShowAllExamples] = useState(false);
   const [showAllAlternatives, setShowAllAlternatives] = useState(false);
 
   // Start with definitions collapsed whenever the translated word changes.
   useEffect(() => {
     setShowAllDefinitions(false);
+    setShowAllExamples(false);
   }, [result?.text]);
 
   const effectivePartsOfSpeech = useMemo(() => {
@@ -1395,20 +1397,17 @@ type BrowserSpeechRecognitionConstructor = new () => BrowserSpeechRecognitionIns
                     <span>Definitions</span>
                     <span className="text-[11px] font-normal text-muted opacity-80">(معاني الكلمة)</span>
                   </span>
-                  <button
-                    type="button"
-                    onClick={() => setShowAllDefinitions((prev) => !prev)}
-                    className="text-[11px] font-semibold text-subtitle hover:underline cursor-pointer flex items-center gap-0.5"
-                  >
-                    {showAllDefinitions
-                      ? "Show less (أقل) ↑"
-                      : `+${sourceDefinitionsList.length} more (المزيد) ↓`}
-                  </button>
+                  {sourceDefinitionsList.length > 5 && (
+                    <button type="button" aria-expanded={showAllDefinitions}
+                      onClick={() => setShowAllDefinitions(prev => !prev)}
+                      className="text-[11px] font-semibold text-amber-700 dark:text-subtitle hover:underline cursor-pointer">
+                      {showAllDefinitions ? "Show less" : `+${sourceDefinitionsList.length - 5} more`}
+                    </button>
+                  )}
                 </div>
 
-                {showAllDefinitions ? (
-                  <div className="space-y-1.5">
-                    {sourceDefinitionsList.map((def, dIdx) => {
+                <div className="space-y-1.5">
+                    {sourceDefinitionsList.slice(0, showAllDefinitions ? undefined : 5).map((def, dIdx) => {
                       const p = (def.partOfSpeech || "").toLowerCase();
                       const meta = POS_BADGES[p] || {
                         en: p,
@@ -1430,7 +1429,6 @@ type BrowserSpeechRecognitionConstructor = new () => BrowserSpeechRecognitionIns
                       );
                     })}
                   </div>
-                ) : null}
               </div>
             ) : null}
 
@@ -2178,10 +2176,19 @@ type BrowserSpeechRecognitionConstructor = new () => BrowserSpeechRecognitionIns
                         <BookOpenIcon size={14} className="text-subtitle" />
                         <span>Examples / أمثلة القاموس:</span>
                       </span>
-                      <span className="text-[10px] text-muted font-mono">U-Dictionary</span>
+                      <span className="flex items-center gap-2 flex-wrap justify-end">
+                        <span className="text-[10px] text-muted font-mono">U-Dictionary</span>
+                        {result.examples.length > 3 && (
+                          <button type="button" aria-expanded={showAllExamples}
+                            onClick={() => setShowAllExamples(prev => !prev)}
+                            className="text-[11px] font-semibold text-amber-700 dark:text-subtitle normal-case hover:underline cursor-pointer">
+                            {showAllExamples ? "Show less" : `+${result.examples.length - 3} more`}
+                          </button>
+                        )}
+                      </span>
                     </span>
                     <div className="space-y-2">
-                      {result.examples.map((ex, exIdx) => (
+                      {result.examples.slice(0, showAllExamples ? undefined : 3).map((ex, exIdx) => (
                         <div
                           key={`ex-${exIdx}`}
                           className="p-2.5 rounded-xl bg-black/[0.02] dark:bg-white/[0.04] border border-line text-xs sm:text-sm text-ink leading-relaxed space-y-1"
