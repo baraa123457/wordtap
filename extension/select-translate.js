@@ -7,6 +7,19 @@
   if (window.__wordtapSelectTranslate) return;
   window.__wordtapSelectTranslate = true;
 
+  function selectionSourceUrl() {
+    const url = new URL(location.href);
+    const video = document.querySelector("video");
+    if (!video || !Number.isFinite(video.currentTime)) return url.href;
+    const seconds = Math.floor(video.currentTime);
+    if (/(^|\.)youtube\.com$/.test(url.hostname) && url.pathname === "/watch") {
+      url.searchParams.set("t", seconds + "s");
+    } else if (/(^|\.)netflix\.com$/.test(url.hostname) && /\/watch\/\d+/.test(url.pathname)) {
+      url.hash = "wordtap-time=" + seconds;
+    }
+    return url.href;
+  }
+
   function isTrustedWordTapSite() {
     if (typeof window === "undefined" || !window.location) return false;
     const hn = window.location.hostname.toLowerCase();
@@ -1769,6 +1782,7 @@
 
     const detectedSrc = detectContextLanguage(text, context);
 
+    const selectedPage = selectionSourceUrl();
     safeSendMessage({ type: "translate", text, target, srcLang: detectedSrc, context }, (res) => {
       if (!isContextValid() || token !== tipToken) return;
       if (!res || !res.ok) {
@@ -1817,7 +1831,7 @@
         translation: res.text,
         lang: target,
         src: res.src,
-        page: isViewer ? (pdfSource.url || "") : location.href,
+        page: isViewer ? (pdfSource.url || "") : selectedPage,
         title: titleContext,
         sentence: surrounding,
         source: isViewer ? "pdf" : "selection",
@@ -2251,6 +2265,7 @@
             const ctx = canvas.getContext("2d");
             ctx.drawImage(img, cropX, cropY, cropW, cropH, 0, 0, cropW, cropH);
             const croppedDataUrl = canvas.toDataURL("image/png");
+            const capturedPage = selectionSourceUrl();
 
             safeSendMessage(
               {
@@ -2296,7 +2311,7 @@
                   translation: ocrRes.translation,
                   lang: settings.targetLang,
                   src: ocrRes.src || "en",
-                  page: isViewer ? (pdfSource.url || "") : location.href,
+                  page: isViewer ? (pdfSource.url || "") : capturedPage,
                   title: isViewer ? (pdfSource.title || `[OCR] ${document.title}`) : `[OCR] ${document.title}`,
                   sentence: cleanText,
                   source: isViewer ? "pdf" : "selection",

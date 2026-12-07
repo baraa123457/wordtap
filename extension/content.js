@@ -1606,10 +1606,41 @@
     if (multiPill) multiPill.style.display = "none";
   }
 
+  // Consume only WordTap links for this Netflix title, once playback is ready.
+  if (/(^|\.)netflix\.com$/.test(location.hostname)) {
+    let consumed = "";
+    function seekSavedMoment() {
+      const match = location.hash.match(/^#wordtap-time=(\d+)$/);
+      if (!match || !/\/watch\/\d+/.test(location.pathname)) { consumed = ""; return; }
+      const video = findActiveVideo();
+      if (consumed === location.href || !video || video.readyState < 2 || !video.seekable.length) return;
+      const seconds = Number(match[1]);
+      if (seconds > video.seekable.end(video.seekable.length - 1)) return;
+      video.currentTime = seconds;
+      consumed = location.href;
+    }
+    window.addEventListener("hashchange", seekSavedMoment);
+    document.addEventListener("canplay", seekSavedMoment, true);
+    document.addEventListener("playing", seekSavedMoment, true);
+    seekSavedMoment();
+  }
+
   function translateAndShowSubtitleTip(x, y, text, fullLine) {
     const target = settings.targetLang;
     const token = ++tipToken;
     const detectedSrc = resolveSubtitleLanguage(fullLine);
+    const moment = findActiveVideo()?.currentTime;
+    const ytClip = buildYouTubeClipPayload(fullLine ? fullLine.trim() : "");
+    const sourceUrl = new URL(location.href);
+    const videoId = extractYouTubeVideoIdFromLocation();
+    if (getStreamingPlatform() === "youtube" && videoId && Number.isFinite(moment)) {
+      sourceUrl.href = "https://www.youtube.com/watch";
+      sourceUrl.searchParams.set("v", videoId);
+      sourceUrl.searchParams.set("t", Math.floor(moment) + "s");
+    } else if (getStreamingPlatform() === "netflix" && Number.isFinite(moment)) {
+      sourceUrl.hash = "wordtap-time=" + Math.floor(moment);
+    }
+
 
     showTip(x, y, text, "…", false, "", false, detectedSrc !== "auto" ? detectedSrc : undefined);
 
@@ -1650,16 +1681,13 @@
           ? `"${fullLine.trim()}" — ${document.title}`
           : document.title;
 
-      const ytClip = buildYouTubeClipPayload(fullLine ? fullLine.trim() : "");
       const entry = {
         text,
         translation: res.text,
         lang: target,
         src: finalSrc,
         pos: res.pos || null,
-        page: ytClip
-          ? `https://www.youtube.com/watch?v=${ytClip.video_id}&t=${ytClip.start_sec}s`
-          : location.href,
+        page: sourceUrl.href,
         title: titleContext,
         sentence: fullLine ? fullLine.trim() : "",
         source: "subtitle",

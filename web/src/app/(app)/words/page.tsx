@@ -37,6 +37,36 @@ const SOURCE_FILTERS: { id: SourceFilter; label: string }[] = [
   { id: "translator", label: "Translator" },
 ];
 
+function SavedSource({ word }: { word: Word }) {
+  let url: URL | undefined;
+  try {
+    const parsed = new URL(word.source_url || "");
+    if (["https:", "http:"].includes(parsed.protocol)) url = parsed;
+  } catch { /* Older and manually entered words can lack a web address. */ }
+  const rawTitle = word.source_title || "";
+  const quoted = rawTitle.match(/^"(.+)"\s*[-\u2013\u2014]\s*(.+)$/s);
+  const title = quoted?.[2] || rawTitle || url?.hostname;
+  const sentence = word.sentence || quoted?.[1];
+  const host = url?.hostname || "";
+  const youtube = /(^|\.)youtube\.com$|^youtu\.be$/.test(host);
+  const netflix = /(^|\.)netflix\.com$/.test(host);
+  const rawTime = youtube ? url?.searchParams.get("t") || url?.searchParams.get("start") : netflix ? url?.hash.match(/^#wordtap-time=(\d+)$/)?.[1] : null;
+  const seconds = rawTime && /^\d+s?$/.test(rawTime) ? Number.parseInt(rawTime, 10) : null;
+  const time = seconds === null ? "" : ` at ${Math.floor(seconds / 60)}:${String(seconds % 60).padStart(2, "0")}`;
+  const source = [sentence, title, host].filter(Boolean).join(" - ");
+  const label = title ? `From ${title}` : sentence || "No source saved";
+  return (
+    <div className="mt-0.5 text-sm text-muted">
+      {url ? <a href={url.href} target="_blank" rel="noopener noreferrer" title={source + time}
+        className="block truncate underline decoration-dotted underline-offset-4 hover:whitespace-normal focus:whitespace-normal">
+        {label} ({youtube ? "YouTube" : netflix ? "Netflix" : host}{time})
+      </a> : <span title={source} className="block truncate hover:whitespace-normal">{label}</span>}
+      {sentence && sentence !== label && <span className="block truncate hover:whitespace-normal" title={source}>{sentence}</span>}
+      {word.times_seen > 1 && <span>Tapped {word.times_seen} times</span>}
+    </div>
+  );
+}
+
 function inferWordSource(w: Word): Exclude<SourceFilter, "all"> {
   const title = (w.source_title || "").toLowerCase();
   const url = (w.source_url || "").toLowerCase();
@@ -1051,11 +1081,7 @@ export default function WordsPage() {
                   <p className="break-words text-lg">
                     <bdi>{w.translation}</bdi>
                   </p>
-                  <p className="mt-0.5 truncate text-sm text-muted">
-                    {w.sentence ? `“${w.sentence}” · ` : ""}
-                    {w.source_title ? `From ${w.source_title}` : w.sentence ? "" : "No source saved"}
-                    {w.times_seen > 1 ? ` · tapped ${w.times_seen} times` : ""}
-                  </p>
+                  <SavedSource word={w} />
                 </div>
                 <div className="flex flex-wrap items-center justify-between gap-2.5 lg:flex-col lg:items-end lg:gap-2 min-w-0">
                   <span className="grid justify-items-start gap-1 text-sm text-muted lg:justify-items-end">
