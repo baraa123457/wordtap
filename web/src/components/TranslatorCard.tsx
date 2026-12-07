@@ -2243,17 +2243,17 @@ type BrowserSpeechRecognitionConstructor = new () => BrowserSpeechRecognitionIns
                       </span>
                       <span className="flex items-center gap-2 flex-wrap justify-end">
                         {Boolean(result?.examples?.length) && <span className="text-[10px] text-muted font-mono">U-Dictionary</span>}
-                        {displayedExamples.length > 3 && (
+                        {displayedExamples.length > 1 && (
                           <button type="button" aria-expanded={showAllExamples}
                             onClick={() => setShowAllExamples(prev => !prev)}
                             className="text-[11px] font-semibold text-amber-700 dark:text-subtitle normal-case hover:underline cursor-pointer">
-                            {showAllExamples ? "Show less" : `+${displayedExamples.length - 3} more`}
+                            {showAllExamples ? "Show less" : `+${displayedExamples.length - 1} more`}
                           </button>
                         )}
                       </span>
                     </span>
                     <div className="space-y-2">
-                      {displayedExamples.slice(0, showAllExamples ? undefined : 3).map((ex, exIdx) => (
+                      {displayedExamples.slice(0, showAllExamples ? undefined : 1).map((ex, exIdx) => (
                         <div
                           key={`ex-${exIdx}`}
                           className="p-2.5 rounded-xl bg-black/[0.02] dark:bg-white/[0.04] border border-line text-xs sm:text-sm text-ink leading-relaxed space-y-1"
@@ -2268,7 +2268,7 @@ type BrowserSpeechRecognitionConstructor = new () => BrowserSpeechRecognitionIns
                           ) : null}
                         </div>
                       ))}
-                      {canFetchExamples && displayedExamples.length < 30 && (showAllExamples || displayedExamples.length <= 3) && (
+                      {canFetchExamples && displayedExamples.length < 30 && (showAllExamples || displayedExamples.length <= 1) && (
                         <button type="button" onClick={() => void loadMoreExamples()} disabled={Boolean(exampleRequest)}
                           className="text-xs font-semibold text-amber-700 dark:text-subtitle hover:underline disabled:opacity-50">
                           {exampleRequest ? "Loading examples..." : "Show more examples"}
