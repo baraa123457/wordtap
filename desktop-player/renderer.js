@@ -493,6 +493,16 @@
   let videoGainNode = null;
   let compatibleAudioSourceNode = null;
   let compatibleAudioGainNode = null;
+  let outputLimiter = null;
+
+  // 100% is unity gain; 100–150% is a dedicated 0–12 dB preamp.
+  function volumePreampDb(volume) {
+    return Math.max(0, Math.min(12, (volume - 1) * 24));
+  }
+
+  function volumeGain(volume) {
+    return volume <= 1 ? volume : Math.pow(10, volumePreampDb(volume) / 20);
+  }
 
   function resumeAudioContext() {
     try {
@@ -535,6 +545,14 @@
         const AudioCtx = window.AudioContext || window.webkitAudioContext;
         if (AudioCtx) {
           audioContext = new AudioCtx({ latencyHint: 'playback' });
+          // Control peaks after the preamp rather than clipping boosted dialogue.
+          outputLimiter = audioContext.createDynamicsCompressor();
+          outputLimiter.threshold.value = 0;
+          outputLimiter.knee.value = 0;
+          outputLimiter.ratio.value = 20;
+          outputLimiter.attack.value = 0.003;
+          outputLimiter.release.value = 0.15;
+          outputLimiter.connect(audioContext.destination);
 
           // CRITICAL FOR 5.1 / 7.1 DIALOGUE REPRODUCTION:
           // Ensure the audio destination is explicitly configured for stereo output with speaker downmixing.
@@ -572,7 +590,7 @@
         videoGainNode.channelInterpretation = 'speakers';
 
         videoSourceNode.connect(videoGainNode);
-        videoGainNode.connect(audioContext.destination);
+        videoGainNode.connect(outputLimiter || audioContext.destination);
       }
 
       if (audioContext && !compatibleAudioSourceNode && compatibleAudio) {
@@ -584,7 +602,7 @@
         compatibleAudioGainNode.channelInterpretation = 'speakers';
 
         compatibleAudioSourceNode.connect(compatibleAudioGainNode);
-        compatibleAudioGainNode.connect(audioContext.destination);
+        compatibleAudioGainNode.connect(outputLimiter || audioContext.destination);
       }
     } catch (e) {
       console.warn('AudioContext / GainNode setup:', e);
@@ -599,6 +617,7 @@
     }
     userVolume = Math.min(1.5, Math.max(0, userVolume));
 
+    if (userVolume > 1) ensureAudioNodes(true);
     const pct = Math.round(userVolume * 100);
     if (volumeSlider) volumeSlider.value = userVolume;
 
@@ -626,7 +645,7 @@
         if (iconVolHigh) iconVolHigh.style.display = 'none';
         if (iconVolMute) iconVolMute.style.display = 'block';
       } else {
-        volumePercentLabel.textContent = `${pct}%`;
+        volumePercentLabel.textContent = pct > 100 ? `${pct}% (+${volumePreampDb(userVolume).toFixed(1)} dB)` : `${pct}%`;
         if (pct > 100) {
           volumePercentLabel.style.color = '#F36F21';
           volumePercentLabel.style.fontWeight = '700';
@@ -641,7 +660,10 @@
 
     // Direct Native Audio Routing with Gain Amplification up to 150%
     const isMuted = userMuted || userVolume === 0;
-    const targetGain = isMuted ? 0 : userVolume;
+    const targetGain = isMuted ? 0 : volumeGain(userVolume);
+    if (outputLimiter) {
+      outputLimiter.threshold.value = userVolume > 1 ? -2 : 0;
+    }
 
     if (videoGainNode) {
       video.muted = isAudioTranscoded ? true : isMuted;
