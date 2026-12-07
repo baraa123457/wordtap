@@ -505,7 +505,8 @@ async function handleTranslate(
             }
           } catch {}
 
-          const verbInfo = getVerbConjugation(queryWord);
+          const verbInfo = getVerbConjugation(queryWord) ||
+            (sourceDefinitions.some(d => d.partOfSpeech === "verb") ? getVerbConjugation(queryWord, queryWord) : null);
           const posSet = new Set<string>();
           for (const sd of sourceDefinitions) {
             if (sd.partOfSpeech) posSet.add(sd.partOfSpeech);
@@ -847,7 +848,12 @@ async function handleTranslate(
         }
       }
 
-      const verbInfo = getVerbConjugation(text, verbBaseHint);
+      const isEnglish = detectedSrcLang.split("-")[0].toLowerCase() === "en";
+      const hasVerbEvidence = hasVerbInGoogleDef || definitions.some(d => normalizePartOfSpeech(d.partOfSpeech) === "verb");
+      const verbInfo = isEnglish && /^[a-z]{2,30}$/i.test(text.trim())
+        ? getVerbConjugation(text, hasVerbEvidence ? verbBaseHint : undefined) ||
+          (hasVerbEvidence ? getVerbConjugation(text, text) : null)
+        : null;
 
       const posSet = new Set<string>();
       for (const d of definitions) {

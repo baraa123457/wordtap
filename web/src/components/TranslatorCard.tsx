@@ -447,13 +447,16 @@ export function TranslatorCard({
   );
 
   const activeVerbConjugation = useMemo(() => {
-    if (result?.verbInfo) return result.verbInfo;
-    const clean = (result?.text || inputText).trim().toLowerCase();
-    if (clean && !clean.includes(" ") && clean.length <= 30) {
-      return getVerbConjugation(clean);
-    }
-    return null;
-  }, [result?.verbInfo, result?.text, inputText]);
+    if (!result || (srcLang === "auto" ? result.detectedSrcLang : srcLang).split("-")[0] !== "en") return null;
+    if (result.verbInfo) return result.verbInfo;
+    const clean = result.text.trim().toLowerCase();
+    if (!/^[a-z]{2,30}$/.test(clean)) return null;
+    const hasVerb = result.primaryPartOfSpeech === "verb" ||
+      result.partsOfSpeech?.includes("verb") ||
+      result.sourceDefinitions?.some(definition => definition.partOfSpeech === "verb") ||
+      result.definitions?.some(definition => definition.partOfSpeech === "verb");
+    return getVerbConjugation(clean) || (hasVerb ? getVerbConjugation(clean, clean) : null);
+  }, [result, srcLang]);
 
   const [showAllDefinitions, setShowAllDefinitions] = useState(false);
   const [showAllAlternatives, setShowAllAlternatives] = useState(false);

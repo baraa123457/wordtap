@@ -41,6 +41,16 @@ describe("getVerbConjugation", () => {
     expect(res?.currentTenses).toContain("base");
   });
 
+  it("conjugates a dictionary-confirmed regular base verb", () => {
+    expect(getVerbConjugation("migrate", "migrate")).toMatchObject({
+      base: "migrate", past: "migrated", pastParticiple: "migrated",
+      presentParticiple: "migrating", thirdPerson: "migrates", currentTenses: ["base"],
+    });
+    expect(getVerbConjugation("study", "study")?.past).toBe("studied");
+    expect(getVerbConjugation("process", "process")?.thirdPerson).toBe("processes");
+    expect(getVerbConjugation("computer")).toBeNull();
+  });
+
   it("detects regular verb past tense like 'played'", () => {
     const res = getVerbConjugation("played");
     expect(res).not.toBeNull();

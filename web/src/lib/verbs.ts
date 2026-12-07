@@ -320,7 +320,10 @@ export function getVerbConjugation(rawWord: string, hintBase?: string): VerbConj
   let regBase: string | null = null;
   const currentTenses: VerbTenseType[] = [];
 
-  if (effectiveBase && effectiveBase !== word) {
+  if (effectiveBase && effectiveBase === word) {
+    regBase = effectiveBase;
+    currentTenses.push("base");
+  } else if (effectiveBase && effectiveBase !== word) {
     regBase = effectiveBase;
     if (word.endsWith("ing")) currentTenses.push("present_participle");
     else if (word.endsWith("ed")) {
