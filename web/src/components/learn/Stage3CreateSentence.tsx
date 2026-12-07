@@ -8,6 +8,10 @@ import {
   saveUserSentence,
   type SentenceEvaluation,
 } from "@/lib/learn-api";
+import { getVerbConjugation } from "@/lib/verbs";
+import { detectFragmentIssue, detectTargetUsageIssues } from "@/lib/grammar";
+import { buildTargetWordPattern } from "@/lib/placeholder";
+import { localSentenceExamples } from "@/lib/contextual-word-role";
 import { canSpeak, speak } from "@/lib/speech";
 import { LightbulbIcon, SpeakerIcon } from "@/components/Icons";
 import { POS_BADGES } from "@/components/TranslatorCard";
@@ -106,7 +110,7 @@ export function Stage3CreateSentence({
   const [posList, setPosList] = useState<string[]>(() =>
     normalizePosList(partOfSpeech || word.part_of_speech || ""),
   );
-  const [examples, setExamples] = useState<string[]>([]);
+  const [examples, setExamples] = useState<string[]>(() => localSentenceExamples(word.text));
   const [loadingExamples, setLoadingExamples] = useState(false);
   const [showExamples, setShowExamples] = useState(true);
   const [speakingIndex, setSpeakingIndex] = useState<number | null>(null);
@@ -145,6 +149,15 @@ export function Stage3CreateSentence({
   // Fetch 3 authentic example sentences for the word
   useEffect(() => {
     let active = true;
+    const local = localSentenceExamples(word.text);
+    const saved = word.sentence?.trim();
+    const sourceExamples = saved && buildTargetWordPattern(word.text).test(saved) && saved.split(/\s+/).length >= 3 && !detectFragmentIssue(saved, word.text, primaryPos) && !detectTargetUsageIssues(saved, word.text, primaryPos).length ? [saved] : [];
+    const fallback = Array.from(new Set([...local, ...sourceExamples])).slice(0, 3);
+    setExamples(fallback);
+    if (fallback.length >= 3) {
+      setLoadingExamples(false);
+      return;
+    }
     setLoadingExamples(true);
     fetchSentenceExamples(
       word.text,
@@ -153,11 +166,11 @@ export function Stage3CreateSentence({
     )
       .then((res) => {
         if (!active) return;
-        setExamples(res);
+        setExamples(Array.from(new Set([...fallback, ...res])).slice(0, 3));
       })
       .catch(() => {
         if (!active) return;
-        setExamples([]);
+        setExamples(fallback);
       })
       .finally(() => {
         if (active) setLoadingExamples(false);
@@ -166,7 +179,7 @@ export function Stage3CreateSentence({
     return () => {
       active = false;
     };
-  }, [word.text, definition, word.definition, primaryPos]);
+  }, [word.text, word.sentence, definition, word.definition, primaryPos]);
 
   const handlePlayAudio = (text: string, index: number) => {
     setSpeakingIndex(index);
@@ -194,7 +207,7 @@ export function Stage3CreateSentence({
         word: word.text,
         sentence: trimmed,
         definition: definition || word.definition || "",
-        partOfSpeech: primaryPos,
+        partOfSpeech: posList.join(", ") || primaryPos,
       });
       setEvaluation(evalRes);
       setAttempts((a) => a + 1);
@@ -228,6 +241,9 @@ export function Stage3CreateSentence({
             <span className="inline-flex items-center gap-1.5 rounded-full bg-subtitle/20 border border-subtitle/30 px-3 py-0.5 text-xs font-bold text-ink">
               Stage 3 · Create Your Own Sentence
             </span>
+            {posList.some(pos => /\bverb\b/i.test(pos)) && getVerbConjugation(word.text)?.pastParticiple === word.text.toLowerCase() ? (
+              <span className="rounded-full border border-purple-500/25 bg-purple-500/10 px-2.5 py-0.5 text-xs font-bold text-purple-700 dark:text-purple-300">Past participle · can modify a noun</span>
+            ) : null}
             {posList.map((pos) => {
               const meta = POS_BADGES[pos];
               const badgeCls =
@@ -353,7 +369,7 @@ export function Stage3CreateSentence({
               ))}
             </div>
           ) : (
-            <p className="text-xs text-muted">No examples loaded. You can still write your own sentence below.</p>
+            <p className="text-xs text-muted">No complete examples available yet. Use the meaning reminder to write your own sentence.</p>
           )}
         </div>
       ) : null}
@@ -403,7 +419,7 @@ export function Stage3CreateSentence({
         <div
           role="status"
           className={`rounded-2xl border p-4 sm:p-5 grid gap-4 animate-in fade-in duration-150 ${
-            evaluation.isCorrect
+            (evaluation.isCorrect || evaluation.passedLocalCheck)
               ? "border-ok/30 bg-ok/10"
               : "border-subtitle/50 bg-subtitle/10"
           }`}
@@ -415,12 +431,12 @@ export function Stage3CreateSentence({
                   (evaluation.isCorrect || evaluation.passedLocalCheck) ? "bg-ok" : "bg-amber-500"
                 }`}
               >
-                {evaluation.isCorrect ? "✓" : "!"}
+                {(evaluation.isCorrect || evaluation.passedLocalCheck) ? "✓" : "!"}
               </span>
               <h3 className="text-sm sm:text-base font-bold text-ink">
                 {evaluation.isCorrect
                   ? "Well written! Your sentence works naturally."
-                  : evaluation.verificationIncomplete ? "Limited grammar check" : "Good try — let's polish a few details"}
+                  : evaluation.passedLocalCheck ? "Grammar checks passed" : evaluation.verificationIncomplete ? "Check your sentence" : "Good try — let's polish a few details"}
               </h3>
             </div>
             <div className="flex flex-wrap items-center gap-2 text-xs font-bold">
@@ -431,6 +447,7 @@ export function Stage3CreateSentence({
                 className={`rounded-full px-2.5 py-0.5 ${
                   evaluation.usageCorrect
                     ? "bg-ok/15 text-ok-ink"
+                    : evaluation.verificationIncomplete && !evaluation.targetUsageIssue ? "bg-surface text-muted"
                     : "bg-bad-soft text-bad-ink"
                 }`}
               >
@@ -439,6 +456,12 @@ export function Stage3CreateSentence({
             </div>
           </div>
 
+          {evaluation.contextualRole ? (
+            <div className="rounded-xl border border-line bg-surface p-3 grid gap-1">
+              <span className="text-xs font-bold text-emerald-700 dark:text-emerald-400">{evaluation.contextualRole.label}</span>
+              <p className="text-sm text-ink">{evaluation.contextualRole.explanation}</p>
+            </div>
+          ) : null}
           <p className="text-sm text-ink leading-relaxed break-words">{evaluation.explanation}</p>
 
           {evaluation.naturalnessFeedback ? (

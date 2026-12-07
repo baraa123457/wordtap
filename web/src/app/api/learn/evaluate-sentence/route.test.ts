@@ -119,4 +119,19 @@ describe("POST /api/learn/evaluate-sentence", () => {
     expect(data.naturalAlternative).toBe("My friend is a conservative man. That's why I like him.");
     expect(data.grammarCorrections.length).toBeGreaterThan(0);
   });
+  it("returns sentence-specific roles for both accumulated examples", async () => {
+    for (const [sentence, role] of [
+      ["I want to finish all my accumulated work", "Adjective · Past participle"],
+      ["I accumulated a lot of knowledge over the years", "Verb · Past simple"],
+    ]) {
+      const res = await POST(new Request("http://localhost/api/learn/evaluate-sentence", {
+        method: "POST", headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ word: "accumulated", sentence, partOfSpeech: "verb" }),
+      }));
+      const data = await res.json();
+      expect(data.passedLocalCheck).toBe(true);
+      expect(data.contextualRole.label).toBe(role);
+      expect(data.verificationIncomplete).toBe(true);
+    }
+  });
 });

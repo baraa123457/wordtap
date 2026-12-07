@@ -1,6 +1,7 @@
 import { NextResponse } from "next/server";
 import { z } from "zod";
 import { getCorsHeaders, guardApiRequestShared, handleCorsPreflight } from "@/lib/api-guard";
+import { inferContextualWordRole } from "@/lib/contextual-word-role";
 import { buildTargetWordPattern } from "@/lib/placeholder";
 import { evaluateGrammarLocally, detectTargetUsageIssues } from "@/lib/grammar";
 
@@ -78,6 +79,7 @@ export async function POST(req: Request) {
       verificationIncomplete: true,
       passedLocalCheck,
       targetUsageIssue: usageIssues.length > 0,
+      contextualRole: passedLocalCheck ? inferContextualWordRole(cleanSentence, word, partOfSpeech) : null,
       grammarScore: Math.max(0, Math.min(passedLocalCheck ? 90 : 74, 100 - local.scorePenalty)),
       grammarCorrections: local.grammarCorrections,
       naturalAlternative: local.naturalAlternative,

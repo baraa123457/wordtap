@@ -35,6 +35,7 @@ export type SentenceEvaluation = {
   verificationIncomplete?: boolean;
   passedLocalCheck?: boolean;
   targetUsageIssue?: boolean;
+  contextualRole?: { label: string; explanation: string } | null;
   grammarScore: number;
   grammarCorrections: string[];
   naturalAlternative: string | null;
