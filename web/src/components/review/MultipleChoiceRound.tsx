@@ -2,7 +2,7 @@
 
 import { useEffect, useMemo, useState } from "react";
 import { canSpeak, speak } from "@/lib/speech";
-import { usePartOfSpeech } from "@/lib/pos-lookup";
+import { PartOfSpeechBadge } from "./PartOfSpeechBadge";
 import type { Word } from "@/lib/schemas";
 import { SpeakerIcon, TrashIcon } from "@/components/Icons";
 
@@ -91,7 +91,6 @@ export function MultipleChoiceRound({
   const [results, setResults] = useState<Record<string, boolean>>({});
 
   const current = words[index];
-  const partOfSpeech = usePartOfSpeech(current);
 
   const options = useMemo(
     () => (current ? buildOptions(current, allWords) : []),
@@ -169,11 +168,7 @@ export function MultipleChoiceRound({
               <SpeakerIcon size={17} />
             </button>
           ) : null}
-          {partOfSpeech ? (
-            <span className="rounded-full border border-line bg-black/[0.03] dark:bg-white/[0.05] px-2.5 py-0.5 text-xs font-semibold text-muted capitalize">
-              {partOfSpeech}
-            </span>
-          ) : null}
+          <PartOfSpeechBadge word={current} />
         </div>
         {onEditWord || onDeleteWord ? (
           <div className="flex items-center gap-1 shrink-0">

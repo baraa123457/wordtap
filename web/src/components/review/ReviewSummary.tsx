@@ -2,6 +2,7 @@
 
 import { useState } from "react";
 import Link from "next/link";
+import { PartOfSpeechBadge } from "./PartOfSpeechBadge";
 import type { NextReviewSchedule } from "@/lib/review-scheduler";
 import type { Word } from "@/lib/schemas";
 
@@ -162,7 +163,7 @@ export function ReviewSummary({
                   />
                 ) : null}
                 <div className="min-w-0 flex flex-wrap items-baseline gap-2">
-                  <span className="font-bold text-ink">{word.text}</span>
+                  <span className="font-bold text-ink">{word.text}</span><PartOfSpeechBadge word={word} />
                   <span dir="auto" className="text-xs text-muted">
                     {word.translation}
                   </span>

@@ -297,7 +297,7 @@ export function Stage3CreateSentence({
             <div className="flex items-center gap-2">
               <LightbulbIcon size={16} className="text-amber-800 dark:text-subtitle" />
               <h3 className="text-sm sm:text-base font-bold text-ink">
-                {examples.length || 3} Examples with &ldquo;<span className="text-subtitle font-extrabold">{word.text}</span>&rdquo;
+                {examples.length} {examples.length === 1 ? "Example" : "Examples"} with &ldquo;<span className="text-subtitle font-extrabold">{word.text}</span>&rdquo;
               </h3>
             </div>
             <span className="text-[11px] font-medium text-muted">
@@ -420,12 +420,12 @@ export function Stage3CreateSentence({
               <h3 className="text-sm sm:text-base font-bold text-ink">
                 {evaluation.isCorrect
                   ? "Well written! Your sentence works naturally."
-                  : "Good try — let's polish a few details"}
+                  : evaluation.verificationIncomplete ? "Limited grammar check" : "Good try — let's polish a few details"}
               </h3>
             </div>
             <div className="flex flex-wrap items-center gap-2 text-xs font-bold">
               <span className="rounded-full bg-surface border border-line px-2.5 py-0.5 text-ink tabular-nums">
-                {evaluation.verificationIncomplete ? "Grammar: not verified" : `Grammar: ${evaluation.grammarScore}/100`}
+                {evaluation.verificationIncomplete ? "Grammar: limited check" : `Grammar: ${evaluation.grammarScore}/100`}
               </span>
               <span
                 className={`rounded-full px-2.5 py-0.5 ${
@@ -434,7 +434,7 @@ export function Stage3CreateSentence({
                     : "bg-bad-soft text-bad-ink"
                 }`}
               >
-                {evaluation.verificationIncomplete ? "Usage not verified" : evaluation.usageCorrect ? "Word used correctly" : "Check word usage"}
+                {evaluation.verificationIncomplete ? "Meaning not verified" : evaluation.usageCorrect ? "Word used correctly" : "Check word usage"}
               </span>
             </div>
           </div>

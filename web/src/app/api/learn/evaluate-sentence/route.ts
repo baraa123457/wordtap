@@ -273,7 +273,7 @@ Evaluate the sentence on:
 CRITICAL FAIRNESS & LENIENCY RULES:
 - COMPLETELY IGNORE capitalization (e.g., lowercase "i", lowercase sentence start, or mixed case). NEVER deduct points or mention capitalization.
 - COMPLETELY IGNORE informal / conversational English (e.g., "wanna", "gonna", "gotta", "kinda", "dunno", casual phrasing). Everyday spoken English is 100% valid and correct.
-- COMPLETELY IGNORE punctuation marks (e.g., missing period, question mark, exclamation mark, commas, or missing apostrophes like "dont"/"im"/"cant"). NEVER deduct points or mention punctuation.
+- Ignore minor punctuation such as omitted final periods or apostrophes, but flag fused independent clauses that need a sentence boundary.
 - MISSING ARTICLES & DETERMINERS ARE REAL GRAMMAR ERRORS: Singular countable nouns require an article or determiner (e.g. 'a portion of the lesson', NOT 'study portion of lesson'; 'have a car', NOT 'have car'). If a singular countable noun lacks an article/determiner, you MUST flag it in grammarCorrections, deduct grammar points (grammarScore < 75), and set isCorrect to false.
 - Verify the actual grammatical role of the target, not merely its presence. A noun cannot replace a verb; plural-only nouns cannot take singular articles. Check missing conjunctions, missing verbs, subject-verb agreement, wrong tense and incorrect word meaning.
 - If the word is used incorrectly, set usageCorrect and isCorrect to false and provide a corrected sentence. Never give 100 for a sentence containing a real grammar or usage error.
@@ -407,7 +407,7 @@ Return ONLY valid JSON with these exact keys:
       : localGrammar.naturalnessFeedback ||
         "Review the grammar notes below and try rewriting for an even smoother sentence.";
     const explanation = verificationIncomplete
-      ? "Full sentence evaluation is temporarily unavailable. Try again for verified grammar and word usage feedback."
+      ? "Basic grammar check found no obvious errors. The AI evaluator is unavailable, so the precise meaning and naturalness could not be confirmed."
       : localGrammar.explanation ||
         `Good effort using "${word}"! Fix the suggested grammar points and try again to strengthen your mastery.`;
 

@@ -97,4 +97,14 @@ describe("POST /api/learn/evaluate-sentence", () => {
     expect(data.usageCorrect).toBe(false);
     expect(data.grammarCorrections.some((c: string) => c.includes("noun"))).toBe(true);
   });
+  it("corrects fused result clauses", async () => {
+    const res = await POST(new Request("http://localhost/api/learn/evaluate-sentence", {
+      method: "POST", headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ word: "conservative", partOfSpeech: "adjective", sentence: "my friend is a conservative man that’s why i like him" }),
+    }));
+    const data = await res.json();
+    expect(data.isCorrect).toBe(false);
+    expect(data.naturalAlternative).toBe("My friend is a conservative man. That's why I like him.");
+    expect(data.grammarCorrections.length).toBeGreaterThan(0);
+  });
 });

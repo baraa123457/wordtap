@@ -1,7 +1,7 @@
 import { NextResponse } from "next/server";
 import { z } from "zod";
 import { getCorsHeaders, guardApiRequestShared, handleCorsPreflight } from "@/lib/api-guard";
-import { detectTargetUsageIssues } from "@/lib/grammar";
+import { detectTargetUsageIssues, detectFragmentIssue } from "@/lib/grammar";
 import { buildTargetWordPattern } from "@/lib/placeholder";
 import { callAiJson } from "@/lib/ai-server";
 import { getCachedWordExercise, saveWordExerciseToCache } from "@/lib/word-exercise-cache";
@@ -88,7 +88,7 @@ export async function POST(req: Request) {
     // Reject old generic templates and obvious role/agreement errors in cached or generated examples.
     const legacyTemplate = /^(?:we need to examine every |this is a crucial |her report highlighted several key |it took them several hours to |you should always |she was able to |the manager provided a very clear and |she remained remarkably |finding a truly |understanding how to use |our teacher shared a wonderful practical example of |practice using )/i;
     const freshExamples = (sentences: string[]) => Array.from(new Set(sentences))
-      .filter(sentence => !excluded.has(sentence.trim().toLowerCase()) && targetPattern.test(sentence) && !legacyTemplate.test(sentence) && detectTargetUsageIssues(sentence, word, partOfSpeech).length === 0);
+      .filter(sentence => !excluded.has(sentence.trim().toLowerCase()) && targetPattern.test(sentence) && !legacyTemplate.test(sentence) && sentence.trim().split(/\s+/).length >= 3 && !detectFragmentIssue(sentence, word, partOfSpeech) && detectTargetUsageIssues(sentence, word, partOfSpeech).length === 0);
 
     // 0. High-speed cache check (zero AI token cost, sub-25ms response)
     const cached = await getCachedWordExercise(word, "ar");

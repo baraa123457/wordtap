@@ -687,8 +687,16 @@ export function evaluateGrammarLocally(params: {
   const fragmentIssue = detectFragmentIssue(sentence, word, partOfSpeech);
 
   const usageIssues = detectTargetUsageIssues(sentence, word, partOfSpeech);
+  // A result clause ("that's why ...") after an independent clause needs a boundary.
+  const fusedResultClause = /[a-z0-9]\s+that['’]s why\s+(?:i|you|he|she|we|they|it)\b/i.test(sentence)
+    && /\b(?:is|are|was|were|am|has|have|had|like|love|hate|want|know)\b/i.test(sentence.split(/that['’]s why/i)[0] || "");
+
   const grammarCorrections: string[] = [...usageIssues];
   let scorePenalty = usageIssues.length * 35;
+  if (fusedResultClause) {
+    grammarCorrections.push("Separate the two complete thoughts with a period or semicolon before \"that's why\".");
+    scorePenalty += 15;
+  }
 
   if (fragmentIssue) {
     grammarCorrections.push(fragmentIssue);
@@ -714,8 +722,12 @@ export function evaluateGrammarLocally(params: {
   }
 
   const hasStructuralErrors = grammarCorrections.length > 0;
-  const naturalAlternative =
+  let naturalAlternative =
     determinerIssues.length > 0 ? buildNaturalAlternative(sentence, determinerIssues) : null;
+  if (fusedResultClause) {
+    const fixed = (naturalAlternative || sentence).replace(/([a-z0-9])\s+that['’]s why/gi, "$1. That's why").replace(/\bi\b/g, "I").trim();
+    naturalAlternative = fixed[0]!.toUpperCase() + fixed.slice(1) + (/[.!?]$/.test(fixed) ? "" : ".");
+  }
 
   let explanation: string | null = null;
   let naturalnessFeedback: string | null = null;
@@ -727,6 +739,9 @@ export function evaluateGrammarLocally(params: {
     const issueWords = determinerIssues.map((i) => `"${i.word}"`).join(" and ");
     explanation = `Singular countable nouns like ${issueWords} require an article (such as "a", "an", or "the") in English.`;
     naturalnessFeedback = "Add the missing articles to make your sentence grammatically complete and natural.";
+  } else if (fusedResultClause) {
+    explanation = "You joined two independent clauses without a sentence boundary.";
+    naturalnessFeedback = "Separate the thoughts to make the sentence clearer.";
   } else if (fragmentIssue) {
     explanation = "A complete English sentence needs both a subject and a verb.";
     naturalnessFeedback = "Add an action or linking verb to turn this phrase into a full sentence.";

@@ -1,6 +1,7 @@
 "use client";
 
 import { useEffect, useMemo, useRef, useState } from "react";
+import { PartOfSpeechBadge } from "./PartOfSpeechBadge";
 import { speak } from "@/lib/speech";
 import type { Word } from "@/lib/schemas";
 
@@ -176,7 +177,7 @@ export function MatchingRound({
                 dir="auto"
                 className={`min-h-12 w-full rounded-2xl border px-3 py-2.5 text-sm sm:text-base font-bold text-center break-words transition-all ${tileClass(id, "left")}`}
               >
-                {w.text}
+                <span className="inline-flex flex-wrap items-center justify-center gap-1.5">{w.text}<PartOfSpeechBadge word={w} /></span>
               </button>
             );
           })}
