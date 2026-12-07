@@ -677,6 +677,48 @@ export function detectTargetUsageIssues(sentence: string, word: string, partOfSp
   return [...new Set(issues)];
 }
 
+// Conservative offline spelling corrections: only known, unambiguous misspellings.
+// Do not guess unfamiliar names, dialect words, or valid alternative spellings.
+const COMMON_MISSPELLINGS: Readonly<Record<string, string>> = {
+  cermony: "ceremony", ceremoney: "ceremony", ceromony: "ceremony", cerimoney: "ceremony",
+  accomodate: "accommodate", accomodation: "accommodation", acheive: "achieve", acheivement: "achievement",
+  adress: "address", aggresive: "aggressive", aparent: "apparent", appearence: "appearance",
+  arguement: "argument", beleive: "believe", belive: "believe", begining: "beginning",
+  buisness: "business", calender: "calendar", commitee: "committee", commited: "committed",
+  concious: "conscious", definately: "definitely", definetly: "definitely", desicion: "decision",
+  diffrent: "different", diferent: "different", dissapear: "disappear", embarassed: "embarrassed",
+  enviroment: "environment", enviornment: "environment", existance: "existence", experiance: "experience",
+  febuary: "February", foriegn: "foreign", freind: "friend", freinds: "friends", goverment: "government",
+  grammer: "grammar", happend: "happened", harrass: "harass", hieght: "height",
+  immediatly: "immediately", independant: "independent", intresting: "interesting", knowlege: "knowledge",
+  langauge: "language", liason: "liaison", libary: "library", maintenence: "maintenance",
+  managment: "management", millenium: "millennium", mispell: "misspell", neccessary: "necessary",
+  necesary: "necessary", noticable: "noticeable", occassion: "occasion", occured: "occurred",
+  occurence: "occurrence", oportunity: "opportunity", oppurtunity: "opportunity", peice: "piece",
+  persue: "pursue", posession: "possession", prefered: "preferred", priviledge: "privilege",
+  pronounciation: "pronunciation", recieve: "receive", recieved: "received",
+  recomend: "recommend", relevent: "relevant", rember: "remember", responsability: "responsibility",
+  resturant: "restaurant", rythym: "rhythm", seperate: "separate", seperately: "separately",
+  similiar: "similar", sincerly: "sincerely", succesful: "successful", sucess: "success",
+  suprised: "surprised", tommorow: "tomorrow", tommorrow: "tomorrow", truely: "truly",
+  untill: "until", usefull: "useful", vaccum: "vacuum", wierd: "weird", writting: "writing",
+  inaproppriate: "inappropriate", inapropriate: "inappropriate", hipothetical: "hypothetical",
+  acumulated: "accumulated", accumlated: "accumulated", manditory: "mandatory",
+};
+
+function fixKnownSpelling(sentence: string, targetWord: string): { corrected: string; suggestions: string[] } {
+  const suggestions = new Set<string>();
+  const corrected = sentence.replace(/\b[A-Za-z]+\b/g, token => {
+    const lower = token.toLowerCase();
+    const replacement = Object.hasOwn(COMMON_MISSPELLINGS, lower) ? COMMON_MISSPELLINGS[lower] : undefined;
+    if (!replacement || lower === targetWord.toLowerCase()) return token;
+    const fixed = token === token.toUpperCase() ? replacement.toUpperCase() : /^[A-Z]/.test(token) ? replacement[0].toUpperCase() + replacement.slice(1) : replacement;
+    suggestions.add(`Spelling: try "${fixed}" instead of "${token}".`);
+    return fixed;
+  });
+  return { corrected, suggestions: [...suggestions] };
+}
+
 export function evaluateGrammarLocally(params: {
   sentence: string;
   word: string;
@@ -691,8 +733,9 @@ export function evaluateGrammarLocally(params: {
   const fusedResultClause = /[a-z0-9]\s+that['’]s why\s+(?:i|you|he|she|we|they|it)\b/i.test(sentence)
     && /\b(?:is|are|was|were|am|has|have|had|like|love|hate|want|know)\b/i.test(sentence.split(/that['’]s why/i)[0] || "");
 
-  const grammarCorrections: string[] = [...usageIssues];
-  let scorePenalty = usageIssues.length * 35;
+  const spelling = fixKnownSpelling(sentence, word);
+  const grammarCorrections: string[] = [...usageIssues, ...spelling.suggestions];
+  let scorePenalty = usageIssues.length * 35 + spelling.suggestions.length * 10;
   const agreementRules: Array<[RegExp, string]> = [
     [/\b(?:he|she|it)\s+(?:are|am|have|do)\b/i, "Use is, has or does with he, she and it."],
     [/\b(?:we|they|you)\s+(?:is|am|has|does)\b/i, "Use are, have or do with we, they and you."],
@@ -744,6 +787,27 @@ export function evaluateGrammarLocally(params: {
     naturalAlternative = fixed[0]!.toUpperCase() + fixed.slice(1) + (/[.!?]$/.test(fixed) ? "" : ".");
   }
 
+  if (spelling.suggestions.length > 0) {
+    naturalAlternative = fixKnownSpelling(naturalAlternative || sentence, word).corrected;
+  }
+  // Give an explicit correction for unambiguous subject/verb agreement errors.
+  const agreementFixes: Array<[RegExp, Record<string, string>]> = [
+    [/\b(he|she|it)\s+(are|am|have|do)\b/gi, { are: "is", am: "is", have: "has", do: "does" }],
+    [/\b(we|they|you)\s+(is|am|has|does)\b/gi, { is: "are", am: "are", has: "have", does: "do" }],
+    [/\b(i)\s+(is|are|has|does)\b/gi, { is: "am", are: "am", has: "have", does: "do" }],
+    [/\b(he|she|it)\s+(go|want|like|love|hate|need|work|play|study|think|know|eat|drink|make|take|say|tell|live|walk|run|watch|read|speak|believe)\b/gi,
+      { go: "goes", study: "studies", watch: "watches" }],
+  ];
+  let correctedAgreement = naturalAlternative || sentence;
+  for (const [pattern, replacements] of agreementFixes) {
+    correctedAgreement = correctedAgreement.replace(pattern, (match, subject: string, verb: string) => {
+      const lower = verb.toLowerCase();
+      const replacement = replacements[lower] ?? `${lower}s`;
+      grammarCorrections.push(`Agreement: try "${replacement}" instead of "${verb}".`);
+      return `${subject}${match.slice(subject.length, match.length - verb.length)}${replacement}`;
+    });
+  }
+  if (correctedAgreement !== (naturalAlternative || sentence)) naturalAlternative = correctedAgreement;
   let explanation: string | null = null;
   let naturalnessFeedback: string | null = null;
 
@@ -757,6 +821,9 @@ export function evaluateGrammarLocally(params: {
   } else if (fusedResultClause) {
     explanation = "You joined two independent clauses without a sentence boundary.";
     naturalnessFeedback = "Separate the thoughts to make the sentence clearer.";
+  } else if (spelling.suggestions.length > 0) {
+    explanation = "Check the highlighted spelling corrections, then try again.";
+    naturalnessFeedback = "The highlighted words have common spelling errors.";
   } else if (fragmentIssue) {
     explanation = "A complete English sentence needs both a subject and a verb.";
     naturalnessFeedback = "Add an action or linking verb to turn this phrase into a full sentence.";

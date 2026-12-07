@@ -137,3 +137,11 @@ export function pickReviewSessionWords(
 
   return [...due, ...notDue].slice(0, Math.max(1, limit));
 }
+
+/** Easy practice is a pass through the vocabulary, not a due-date retry queue. */
+export function pickEasyPracticeWords(words: Word[], limit: number, cycleStartedAt: number): Word[] {
+  const lastPracticed = (word: Word) => Math.max(0, Date.parse(word.last_practiced || "") || 0, Date.parse(word.last_reviewed_at || "") || 0);
+  return words.filter(word => word.text.trim() && word.translation.trim() && lastPracticed(word) < cycleStartedAt)
+    .sort((a, b) => lastPracticed(a) - lastPracticed(b))
+    .slice(0, limit);
+}

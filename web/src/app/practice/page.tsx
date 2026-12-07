@@ -15,6 +15,7 @@ import { ReviewSession } from "@/components/review/ReviewSession";
 import { SAMPLE_WORDS } from "@/lib/sampleWords";
 import { getStoredSettings } from "@/lib/settings";
 import { sortWordsOldestFirst } from "@/lib/word-order";
+import { pickEasyPracticeWords } from "@/lib/review-scheduler";
 import { isDrillWord } from "@/lib/drill";
 import { FilmIcon } from "@/components/Icons";
 import type { Stats, Word } from "@/lib/schemas";
@@ -75,6 +76,10 @@ function PracticeLoaderBody() {
   );
   const hardRun = searchParams.get("hardRun");
   const [easyBatchKey, setEasyBatchKey] = useState(0);
+  const [easyCycle, setEasyCycle] = useState(() => {
+    const saved = Number(searchParams.get("easyCycle"));
+    return Number.isFinite(saved) && saved > 0 && saved <= Date.now() ? saved : Date.now();
+  });
   const [trySampleSession, setTrySampleSession] = useState(false);
 
   const words = state.status === "ready" ? state.data.words : null;
@@ -275,7 +280,7 @@ function PracticeLoaderBody() {
         completionActionLabel="Continue Easy Practice"
         onReload={() => {
           const lang = searchParams.get("returnLang") || "all";
-          router.push(`/practice?easy=1&lang=${encodeURIComponent(lang)}`);
+          router.push(`/practice?easy=1&lang=${encodeURIComponent(lang)}&easyCycle=${easyCycle}`);
         }}
       />
     );
@@ -296,7 +301,10 @@ function PracticeLoaderBody() {
           <div className="grid gap-3 sm:grid-cols-2">
             <button
               type="button"
-              onClick={() => setPracticeDifficulty("easy")}
+              onClick={() => {
+                setPracticeDifficulty("easy");
+                router.replace(`/practice?easy=1&lang=${encodeURIComponent(selectedLang || urlLang || "all")}&easyCycle=${easyCycle}`);
+              }}
               className="rounded-2xl border border-line bg-surface p-4 text-left transition-all cursor-pointer hover:border-subtitle hover:bg-subtitle/10 grid gap-1.5"
             >
               <span className="font-bold text-ink text-base">Easy (Quick Review)</span>
@@ -321,16 +329,27 @@ function PracticeLoaderBody() {
   }
 
   if (practiceDifficulty === "easy") {
+    const remaining = pickEasyPracticeWords(filteredWords, 5, easyCycle);
+    if (remaining.length === 0) return (
+      <div className="mx-auto max-w-lg px-4 py-16">
+        <div className="apple-card p-6 text-center grid gap-4">
+          <h1 className="text-xl font-bold text-ink">Easy practice complete!</h1>
+          <p className="text-sm text-muted">You have practiced every word in this pass. Start a new pass whenever you want.</p>
+          <button type="button" className="btn btn-primary" onClick={() => { const start = Date.now(); setEasyCycle(start); setEasyBatchKey(k => k + 1); router.replace(`/practice?easy=1&lang=${encodeURIComponent(selectedLang || urlLang || "all")}&easyCycle=${start}`); }}>Start new pass</button>
+          <Link href="/dashboard" className="btn">Dashboard</Link>
+        </div>
+      </div>
+    );
     return (
       <ReviewSession
         key={`practice-easy-${easyBatchKey}-${selectedLang || "all"}-${filteredWords.length}`}
-        words={filteredWords}
+        words={remaining}
         allDeckWords={filteredWords}
         sessionSize={5}
         ignoreEligibility={true}
         includeDictation={true}
         promptMode="translation"
-        onPracticeHard={(hardWords) => router.push(`/practice?hardRun=${crypto.randomUUID()}&ids=${encodeURIComponent(hardWords.map(w => w.id).join(","))}&returnLang=${encodeURIComponent(selectedLang || urlLang || "all")}`)}
+        onPracticeHard={(hardWords) => router.push(`/practice?hardRun=${crypto.randomUUID()}&ids=${encodeURIComponent(hardWords.map(w => w.id).join(","))}&returnLang=${encodeURIComponent(selectedLang || urlLang || "all")}&easyCycle=${easyCycle}`)}
         onReload={() => {
           setEasyBatchKey((k) => k + 1);
           reload();

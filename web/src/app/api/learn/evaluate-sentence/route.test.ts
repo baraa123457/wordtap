@@ -135,3 +135,14 @@ describe("POST /api/learn/evaluate-sentence", () => {
     }
   });
 });
+
+it("flags cermony and supplies a corrected sentence for the red/green diff", async () => {
+  const res = await POST(new Request("http://localhost/api/learn/evaluate-sentence", {
+    method: "POST", headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ word: "inappropriate", partOfSpeech: "adjective", sentence: "the shirt and shoes are inappropriate for this cermony to be honest" }),
+  }));
+  const data = await res.json();
+  expect(data.passedLocalCheck).toBe(false);
+  expect(data.grammarCorrections).toContain('Spelling: try "ceremony" instead of "cermony".');
+  expect(data.naturalAlternative).toContain("this ceremony");
+});

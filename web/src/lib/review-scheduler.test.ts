@@ -3,6 +3,7 @@ import {
   countDueForReview,
   getNextReview,
   pickReviewSessionWords,
+  pickEasyPracticeWords,
 } from "./review-scheduler";
 import type { Word } from "./schemas";
 
@@ -119,4 +120,14 @@ describe("pickReviewSessionWords & countDueForReview", () => {
     const picked = pickReviewSessionWords(all, 10, now);
     expect(picked.map((w) => w.id)).toEqual(["due-old", "easy-low", "future-high"]);
   });
+});
+
+it("continues Easy practice after Hard without repeating recently reviewed words, including failed ones", () => {
+  const start = Date.parse("2026-12-07T12:00:00Z");
+  const completed = makeWord({ id: "completed", last_practiced: "2026-12-07T12:03:00Z" });
+  const missed = makeWord({ id: "missed", last_reviewed_at: "2026-12-07T12:04:00Z", correct_count: 0, review_box: 0 });
+  const hard = makeWord({ id: "hard", last_practiced: "2026-12-07T12:10:00Z" });
+  const remaining = makeWord({ id: "remaining", last_practiced: null });
+  expect(pickEasyPracticeWords([completed, missed, hard, remaining], 5, start).map(w => w.id)).toEqual(["remaining"]);
+  expect(pickEasyPracticeWords([completed, missed, hard], 5, start)).toEqual([]);
 });
