@@ -19,6 +19,7 @@ import {
   type RoundResults,
 } from "@/lib/review-scheduler";
 import type { Word } from "@/lib/schemas";
+import { preloadPartsOfSpeech, cachedPartOfSpeech } from "@/lib/pos-lookup";
 import { CloseIcon } from "@/components/Icons";
 import { MultipleChoiceRound } from "./MultipleChoiceRound";
 import { MatchingRound } from "./MatchingRound";
@@ -91,6 +92,16 @@ export function ReviewSession({
         .map((w) => (wordOverrides[w.id] ? { ...w, ...wordOverrides[w.id] } : w)),
     [initialPicked, deletedIds, wordOverrides],
   );
+
+  const [preparedBatch, setPreparedBatch] = useState<typeof initialPicked | null>(null);
+  const needsPreparation = initialPicked.some(word => !cachedPartOfSpeech(word) && !word.text.trim().includes(" "));
+  useEffect(() => {
+    let active = true;
+    void preloadPartsOfSpeech(initialPicked).finally(() => {
+      if (active) setPreparedBatch(initialPicked);
+    });
+    return () => { active = false; };
+  }, [initialPicked]);
 
   const [round, setRound] = useState<RoundStep>("choice");
   const [round1, setRound1] = useState<Record<string, boolean>>({});
@@ -213,6 +224,14 @@ export function ReviewSession({
     },
     [sessionWords, persistBatch],
   );
+
+  if (needsPreparation && preparedBatch !== initialPicked) {
+    return (
+      <div role="status" className="mx-auto max-w-lg p-8 text-center text-sm text-muted">
+        Preparing your words…
+      </div>
+    );
+  }
 
   if (sessionWords.length === 0) {
     return (
