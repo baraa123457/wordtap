@@ -9,7 +9,6 @@ import {
   type VerifiedVideoExample,
   type VideoDiscoveryResponse,
 } from "@/lib/learn-api";
-import { extractYouTubeVideoId, extractTimestampSeconds } from "@/lib/video/transcript-provider";
 import { maskWordInSentence } from "@/lib/placeholder";
 import { isNonEnglishVideoTitle } from "@/lib/video/video-language-filter";
 import {
@@ -68,10 +67,6 @@ export function ContextualLearningStage({
   const [currentTimeSec, setCurrentTimeSec] = useState<number>(0);
   const [ytReplayKey, setYtReplayKey] = useState(0);
   const [autoPlayNextClip, setAutoPlayNextClip] = useState(false);
-  const [attachOpen, setAttachOpen] = useState(false);
-  const [youtubeLink, setYoutubeLink] = useState("");
-  const [youtubeSentence, setYoutubeSentence] = useState("");
-  const [attachError, setAttachError] = useState("");
 
   const handleQualityChange = useCallback((q: WordTabVideoQuality) => {
     setVideoQuality(q);
@@ -102,10 +97,6 @@ export function ContextualLearningStage({
     setTotalAttempts(0);
     setLastTypedAnswer(word.text);
     setAutoPlayNextClip(false);
-    setAttachOpen(false);
-    setYoutubeLink("");
-    setYoutubeSentence("");
-    setAttachError("");
 
     fetchContextualVideos(word, { maxResults: 1 })
       .then((res) => {
@@ -123,8 +114,8 @@ export function ContextualLearningStage({
         }
 
         // Background fetch for more YouTube + Wikimedia clips without blocking the 1st clip
-        if (validVideos.length < 5 || !validVideos.some(v => v.mediaType === "youtube")) {
-          void fetchContextualVideos(word, { maxResults: 8, refresh: !validVideos.some(v => v.mediaType === "youtube") })
+        if (validVideos.length < 5 || !validVideos.some(v => v.mediaType === "youtube") || !validVideos.some(v => v.mediaType === "direct_video")) {
+          void fetchContextualVideos(word, { maxResults: 8, refresh: false })
             .then((moreRes) => {
               if (!active) return;
               const moreValid = (moreRes.videos || []).filter(
@@ -372,6 +363,28 @@ export function ContextualLearningStage({
         </p>
       ) : null}
 
+      {videos.length > 0 && (
+        <div className="flex flex-wrap items-center gap-2" aria-label="Video sources">
+          {(["youtube", "direct_video"] as const).map((type) => {
+            const count = videos.filter(clip => clip.mediaType === type).length;
+            return (
+              <button key={type} type="button" disabled={!count}
+                aria-pressed={activeClip?.mediaType === type}
+                onClick={() => {
+                  const index = videos.findIndex(clip => clip.mediaType === type);
+                  if (index < 0 || activeClip?.mediaType === type) return;
+                  setAutoPlayNextClip(false);
+                  setSolvedCurrent(false);
+                  setVideoIndex(index);
+                }}
+                className={`btn min-h-9 px-3 text-xs font-semibold ${activeClip?.mediaType === type ? "btn-primary" : "btn-quiet"} disabled:opacity-50`}>
+                {type === "youtube" ? "YouTube" : "Wikimedia"} ({count})
+              </button>
+            );
+          })}
+        </div>
+      )}
+
       {/* VIDEO: Direct YouTube iframe for YouTube clips; WordTabVideoPlayer only for direct_video (Wikimedia) */}
       {activeClip ? (
         activeClip.mediaType === "direct_video" ? (
@@ -507,42 +520,6 @@ export function ContextualLearningStage({
         </div>
       )}
 
-      <div className="grid gap-2 rounded-xl border border-line p-3">
-        <button type="button" onClick={() => setAttachOpen((open) => !open)} className="btn btn-quiet min-h-10 justify-start text-sm font-semibold" aria-expanded={attachOpen}>
-          + Add YouTube video
-        </button>
-        {attachOpen ? (
-          <form className="grid gap-3" onSubmit={(event) => {
-            event.preventDefault();
-            const id = extractYouTubeVideoId(youtubeLink);
-            const sentence = youtubeSentence.trim();
-            const match = maskWordInSentence(sentence, word.text);
-            if (!id || !match) { setAttachError("Enter a valid YouTube link and a spoken sentence containing the target word."); return; }
-            const start = extractTimestampSeconds(youtubeLink);
-            const clip: VerifiedVideoExample = {
-              id: `manual-${id}-${start}-${Date.now()}`, wordId: word.id, targetWord: word.text,
-              mediaType: "youtube", youtubeVideoId: id, youtubeUrl: `https://www.youtube.com/watch?v=${id}&t=${start}s`,
-              mediaUrl: `https://www.youtube.com/watch?v=${id}`, videoTitle: "Your YouTube clip", channelName: "YouTube",
-              source: "user_contributed", timestampSeconds: start, endSeconds: start + 15,
-              verifiedTranscript: "", contextSentence: sentence, targetWordPosition: match.position, captionCues: [],
-              transcriptVerified: false, captionAvailable: false, videoAvailable: true, discoveredAt: new Date().toISOString(),
-            };
-            setVideos((previous) => [...previous, clip]);
-            setVideoIndex(videos.length);
-            setAutoPlayNextClip(false); setSolvedCurrent(false); setAttachOpen(false); setAttachError("");
-          }}>
-            <label className="grid gap-1 text-xs font-semibold text-muted">YouTube link (include the timestamp where the sentence begins)
-              <input type="text" required maxLength={500} value={youtubeLink} onChange={(event) => setYoutubeLink(event.target.value)} placeholder="https://youtu.be/…?t=30" className="rounded-lg border border-line bg-surface p-2.5 text-sm text-ink" />
-            </label>
-            <label className="grid gap-1 text-xs font-semibold text-muted">Exact spoken sentence containing the target word
-              <textarea required maxLength={320} value={youtubeSentence} onChange={(event) => setYoutubeSentence(event.target.value)} rows={2} className="rounded-lg border border-line bg-surface p-2.5 text-sm text-ink" />
-            </label>
-            <p className="text-xs text-muted">Personal clip for this session. YouTube captions may be available in the player; manually entered text is not automatically time-aligned.</p>
-            {attachError ? <p role="alert" className="text-xs text-bad">{attachError}</p> : null}
-            <button type="submit" className="btn btn-primary min-h-10 font-bold">Use YouTube clip</button>
-          </form>
-        ) : null}
-      </div>
       {/* CAPTIONS & MISSING-WORD EXERCISE */}
       {masked ? (
         <MissingWordExercise

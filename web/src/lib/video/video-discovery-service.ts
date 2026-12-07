@@ -769,6 +769,24 @@ export async function fetchAuthenticFallbackContexts(
  * Orchestrates all pluggable video discovery providers cleanly, deduplicates across sources,
  * and ranks candidates by educational quality, sentence clarity, and accessibility.
  */
+/** Keep at least one clip from each source when both are available. */
+export function selectMixedVideoClips(clips: VerifiedVideoExample[], maxResults: number): VerifiedVideoExample[] {
+  const seen = new Set<string>();
+  const unique = clips.filter(clip => {
+    if (seen.has(clip.youtubeVideoId)) return false;
+    seen.add(clip.youtubeVideoId);
+    return true;
+  });
+  const selected = unique.slice(0, maxResults);
+  if (maxResults < 2 || !selected.length) return selected;
+  for (const type of ["youtube", "direct_video"] as const) {
+    if (selected.some(clip => clip.mediaType === type)) continue;
+    const missing = unique.find(clip => clip.mediaType === type);
+    if (missing) selected[selected.length - 1] = missing;
+  }
+  return selected;
+}
+
 export class VideoDiscoveryService {
   private readonly providers: IVideoDiscoveryProvider[];
   private readonly transcriptProvider: CompositeTranscriptProvider;
@@ -874,6 +892,6 @@ export class VideoDiscoveryService {
       if (rankDiff !== 0) return rankDiff;
       return (b.qualityScore ?? 0) - (a.qualityScore ?? 0);
     });
-    return { videos: collected.slice(0, maxResults), providersAttempted };
+    return { videos: selectMixedVideoClips(collected, maxResults), providersAttempted };
   }
 }

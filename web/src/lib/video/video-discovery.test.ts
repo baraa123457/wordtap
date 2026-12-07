@@ -158,6 +158,19 @@ describe("VideoDiscoveryService provider orchestration & VideoRepository caching
     ]);
   });
 
+  it("reserves a result for Wikimedia even when YouTube fills the requested batch", async () => {
+    const youtube: IVideoDiscoveryProvider = {
+      name: "youtube", isConfigured: () => true,
+      discover: async () => [makeClip("AAAAAAAAAAA", "crowded"), makeClip("BBBBBBBBBBB", "crowded"), makeClip("CCCCCCCCCCC", "crowded")],
+    };
+    const wikimedia: IVideoDiscoveryProvider = {
+      name: "wikimedia_commons", isConfigured: () => true,
+      discover: async () => [{ ...makeClip("wm_english01", "crowded"), mediaType: "direct_video", source: "wikimedia_commons" }],
+    };
+    const result = await new VideoDiscoveryService([youtube, wikimedia]).discover({word: "crowded", lang: "en", maxResults: 2});
+    expect(result.videos.map(clip => clip.mediaType)).toEqual(["youtube", "direct_video"]);
+  });
+
   it("deduplicates concurrent in-flight discovery requests for the same word", async () => {
     let callCount = 0;
     const slowProvider: IVideoDiscoveryProvider = {
