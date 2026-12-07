@@ -20,7 +20,18 @@ export function usePostCheckKeyboardNav({
   useEffect(() => {
     if (!active) return;
 
+    let ctrlArmed = false;
+    const isOwnRound = (e: KeyboardEvent) => {
+      const root = rewriteBtnRef.current?.closest("section");
+      return Boolean(root && e.target instanceof Node && root.contains(e.target));
+    };
     const onKeyDown = (e: KeyboardEvent) => {
+      if (e.key === "Control") {
+        if (!e.repeat) ctrlArmed = isOwnRound(e) && !e.altKey && !e.shiftKey && !e.metaKey;
+        return;
+      }
+      ctrlArmed = false;
+      if (!isOwnRound(e) || e.defaultPrevented || e.ctrlKey || e.altKey || e.shiftKey || e.metaKey) return;
       if (e.key === "ArrowRight" || e.key === "ArrowLeft") {
         e.preventDefault();
         if (document.activeElement === rewriteBtnRef.current) {
@@ -45,8 +56,24 @@ export function usePostCheckKeyboardNav({
       }
     };
 
+    const onKeyUp = (e: KeyboardEvent) => {
+      if (e.key !== "Control") return;
+      const armed = ctrlArmed;
+      ctrlArmed = false;
+      if (armed && isOwnRound(e) && !e.ctrlKey && !e.altKey && !e.shiftKey && !e.metaKey) {
+        e.preventDefault();
+        onRewrite();
+      }
+    };
+    const reset = () => { ctrlArmed = false; };
     window.addEventListener("keydown", onKeyDown);
-    return () => window.removeEventListener("keydown", onKeyDown);
+    window.addEventListener("keyup", onKeyUp);
+    window.addEventListener("blur", reset);
+    return () => {
+      window.removeEventListener("keydown", onKeyDown);
+      window.removeEventListener("keyup", onKeyUp);
+      window.removeEventListener("blur", reset);
+    };
   });
 
   return { rewriteBtnRef, nextBtnRef };

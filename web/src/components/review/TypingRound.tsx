@@ -199,7 +199,14 @@ export function TypingRound({
   };
 
   return (
-    <section className="apple-card p-5 sm:p-7 grid gap-5 min-w-0">
+    <section
+      onKeyDownCapture={(event) => {
+        if (event.altKey && !event.ctrlKey && !event.metaKey && !event.shiftKey && event.code === "KeyS") {
+          event.preventDefault();
+          if (!event.repeat) speak(current.text, current.src_lang || "en");
+          return;
+        }
+      }} className="apple-card p-5 sm:p-7 grid gap-5 min-w-0">
       <div className="flex flex-wrap items-center justify-between gap-2 text-xs font-bold text-muted">
         <span className="rounded-full bg-subtitle/20 border border-subtitle/30 px-3 py-0.5 text-ink">
           {roundLabel}
@@ -232,11 +239,11 @@ export function TypingRound({
             <button
               type="button"
               onClick={() => speak(current.text, current.src_lang || "en")}
-              aria-label="Play pronunciation"
+              aria-label="Play pronunciation" aria-keyshortcuts="Alt+S" title="Play sound (Alt+S)"
               className="btn min-h-10 px-3.5 text-xs font-semibold inline-flex items-center gap-1.5 cursor-pointer"
             >
               <SpeakerIcon size={16} />
-              <span>Listen</span>
+              <span>Listen</span> <kbd className="rounded border border-current px-1 text-[10px]">Alt+S</kbd>
             </button>
           ) : null}
           {onEditWord ? (
@@ -435,9 +442,10 @@ export function TypingRound({
                 ref={rewriteBtnRef}
                 type="button"
                 onClick={handleRewrite}
+                aria-keyshortcuts="Control" title="Press and release Ctrl to rewrite"
                 className="btn min-h-11 px-4 text-sm font-semibold cursor-pointer"
               >
-                Rewrite
+                Rewrite <kbd className="ml-1 rounded border border-line px-1 text-[10px]">Ctrl</kbd>
               </button>
               <button
                 ref={nextBtnRef}

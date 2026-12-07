@@ -118,6 +118,11 @@ export function DictationRound({
     <section
       className="apple-card p-5 sm:p-7 grid gap-5 min-w-0"
       onKeyDownCapture={(event) => {
+        if (event.altKey && !event.ctrlKey && !event.metaKey && !event.shiftKey && event.code === "KeyS") {
+          event.preventDefault();
+          if (!event.repeat) speak(current.text, current.src_lang || "en");
+          return;
+        }
         if (event.key !== "Control") {
           ctrlHintArmed.current = false;
           return;
@@ -153,11 +158,11 @@ export function DictationRound({
           <button
             type="button"
             onClick={() => speak(current.text, current.src_lang || "en")}
-            aria-label="Play word audio"
+            aria-label="Play word audio" aria-keyshortcuts="Alt+S" title="Play sound (Alt+S)"
             className="btn btn-primary min-h-11 px-4 text-xs sm:text-sm font-bold inline-flex items-center gap-2 cursor-pointer"
           >
             <SpeakerIcon size={17} />
-            <span>Listen</span>
+            <span>Listen</span> <kbd className="rounded border border-current px-1 text-[10px]">Alt+S</kbd>
           </button>
           <button
             type="button"
@@ -326,9 +331,10 @@ export function DictationRound({
                 ref={rewriteBtnRef}
                 type="button"
                 onClick={handleRewrite}
+                aria-keyshortcuts="Control" title="Press and release Ctrl to rewrite"
                 className="btn min-h-11 px-4 text-sm font-semibold cursor-pointer"
               >
-                Rewrite
+                Rewrite <kbd className="ml-1 rounded border border-line px-1 text-[10px]">Ctrl</kbd>
               </button>
               <button
                 ref={nextBtnRef}
