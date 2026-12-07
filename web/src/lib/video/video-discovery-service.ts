@@ -769,22 +769,25 @@ export async function fetchAuthenticFallbackContexts(
  * Orchestrates all pluggable video discovery providers cleanly, deduplicates across sources,
  * and ranks candidates by educational quality, sentence clarity, and accessibility.
  */
-/** Keep at least one clip from each source when both are available. */
-export function selectMixedVideoClips(clips: VerifiedVideoExample[], maxResults: number): VerifiedVideoExample[] {
+/** Rank all candidates by the same context-quality criteria, independent of provider. */
+export function selectBestVideoClips(clips: VerifiedVideoExample[], maxResults: number): VerifiedVideoExample[] {
+  const ranked = clips.flatMap(clip => {
+    if (!clip.videoAvailable || !clip.captionAvailable || isNonEnglishVideoTitle(clip.videoTitle, clip.channelName)) return [];
+    const masked = maskWordInSentence(clip.contextSentence, clip.targetWord);
+    if (!masked) return [];
+    const score = scoreContextCandidate({
+      sentence: clip.contextSentence,
+      targetWord: clip.targetWord,
+      matchedForm: masked.hiddenWord,
+    });
+    return [{ clip, score }];
+  }).sort((a, b) => Number(b.clip.transcriptVerified) - Number(a.clip.transcriptVerified) || b.score - a.score);
   const seen = new Set<string>();
-  const unique = clips.filter(clip => {
+  return ranked.filter(({ clip }) => {
     if (seen.has(clip.youtubeVideoId)) return false;
     seen.add(clip.youtubeVideoId);
     return true;
-  });
-  const selected = unique.slice(0, maxResults);
-  if (maxResults < 2 || !selected.length) return selected;
-  for (const type of ["youtube", "direct_video"] as const) {
-    if (selected.some(clip => clip.mediaType === type)) continue;
-    const missing = unique.find(clip => clip.mediaType === type);
-    if (missing) selected[selected.length - 1] = missing;
-  }
-  return selected;
+  }).slice(0, maxResults).map(({ clip }) => clip);
 }
 
 export class VideoDiscoveryService {
@@ -848,50 +851,13 @@ export class VideoDiscoveryService {
     providersAttempted: string[];
   }> {
     const maxResults = Math.min(query.maxResults ?? 8, 10);
-    const providersAttempted: string[] = [];
-    const collected: VerifiedVideoExample[] = [];
-    const seenVideoIds = new Set<string>();
-
-    for (const provider of this.providers) {
-      if (!provider.isConfigured()) continue;
-      const isWikimedia = provider.name === "wikimedia_commons";
-      if (maxResults === 1 && collected.length >= 1) break;
-      if (!isWikimedia && collected.length >= maxResults) continue;
-
-      const remaining = Math.max(0, maxResults - collected.length);
-      const providerLimit =
-        maxResults === 1
-          ? 1
-          : isWikimedia
-          ? Math.max(2, Math.min(3, remaining || 2))
-          : remaining;
-
-      providersAttempted.push(provider.name);
-      const found = await provider.discover({
-        ...query,
-        maxResults: providerLimit,
-      });
-
-      let addedForProvider = 0;
-      for (const clip of found) {
-        if (seenVideoIds.has(clip.youtubeVideoId)) continue;
-        seenVideoIds.add(clip.youtubeVideoId);
-        collected.push(clip);
-        addedForProvider++;
-        if (addedForProvider >= providerLimit) break;
-      }
-    }
-
-    collected.sort((a, b) => {
-      const rank = (source: VerifiedVideoExample["source"]) => {
-        if (source === "user_subtitle") return 0;
-        if (source === "wikimedia_commons") return 2;
-        return 1;
-      };
-      const rankDiff = rank(a.source) - rank(b.source);
-      if (rankDiff !== 0) return rankDiff;
-      return (b.qualityScore ?? 0) - (a.qualityScore ?? 0);
-    });
-    return { videos: selectMixedVideoClips(collected, maxResults), providersAttempted };
+    const providers = this.providers.filter(provider => provider.isConfigured());
+    const providersAttempted = providers.map(provider => provider.name);
+    const results = await Promise.allSettled(providers.map(provider => provider.discover({
+      ...query,
+      maxResults: Math.min(8, Math.max(3, maxResults)),
+    })));
+    const collected = results.flatMap(result => result.status === "fulfilled" ? result.value : []);
+    return { videos: selectBestVideoClips(collected, maxResults), providersAttempted };
   }
 }

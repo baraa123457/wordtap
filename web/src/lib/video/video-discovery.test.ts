@@ -158,17 +158,19 @@ describe("VideoDiscoveryService provider orchestration & VideoRepository caching
     ]);
   });
 
-  it("reserves a result for Wikimedia even when YouTube fills the requested batch", async () => {
+  it("ranks the best matching clips first across providers even for a single result", async () => {
     const youtube: IVideoDiscoveryProvider = {
       name: "youtube", isConfigured: () => true,
       discover: async () => [makeClip("AAAAAAAAAAA", "crowded"), makeClip("BBBBBBBBBBB", "crowded"), makeClip("CCCCCCCCCCC", "crowded")],
     };
     const wikimedia: IVideoDiscoveryProvider = {
       name: "wikimedia_commons", isConfigured: () => true,
-      discover: async () => [{ ...makeClip("wm_english01", "crowded"), mediaType: "direct_video", source: "wikimedia_commons" }],
+      discover: async () => [{ ...makeClip("wm_english01", "crowded"), mediaType: "direct_video", source: "wikimedia_commons", contextSentence: "The crowded station was so busy that we had to wait outside for ten minutes." }],
     };
     const result = await new VideoDiscoveryService([youtube, wikimedia]).discover({word: "crowded", lang: "en", maxResults: 2});
-    expect(result.videos.map(clip => clip.mediaType)).toEqual(["youtube", "direct_video"]);
+    expect(result.videos.map(clip => clip.mediaType)).toEqual(["direct_video", "youtube"]);
+    const first = await new VideoDiscoveryService([youtube, wikimedia]).discover({word: "crowded", lang: "en", maxResults: 1});
+    expect(first.videos[0].mediaType).toBe("direct_video");
   });
 
   it("deduplicates concurrent in-flight discovery requests for the same word", async () => {

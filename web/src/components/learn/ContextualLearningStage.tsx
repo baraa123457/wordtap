@@ -98,7 +98,7 @@ export function ContextualLearningStage({
     setLastTypedAnswer(word.text);
     setAutoPlayNextClip(false);
 
-    fetchContextualVideos(word, { maxResults: 1 })
+    fetchContextualVideos(word, { maxResults: 8 })
       .then((res) => {
         if (!active) return;
         const validVideos = (res.videos || []).filter(
@@ -109,45 +109,7 @@ export function ContextualLearningStage({
         if (validVideos[0]) {
           setCurrentTimeSec(validVideos[0].timestampSeconds);
         }
-        if (validVideos.length > 0) {
-          setLoading(false);
-        }
-
-        // Background fetch for more YouTube + Wikimedia clips without blocking the 1st clip
-        if (validVideos.length < 5 || !validVideos.some(v => v.mediaType === "youtube") || !validVideos.some(v => v.mediaType === "direct_video")) {
-          void fetchContextualVideos(word, { maxResults: 8, refresh: false })
-            .then((moreRes) => {
-              if (!active) return;
-              const moreValid = (moreRes.videos || []).filter(
-                (v) => !isNonEnglishVideoTitle(v.videoTitle, v.channelName),
-              );
-              if (moreValid.length > 0) {
-                setVideos((prev) => {
-                  const seen = new Set(prev.map((p) => p.youtubeVideoId));
-                  const extras = moreValid.filter((m) => !seen.has(m.youtubeVideoId));
-                  return extras.length > 0 ? [...prev, ...extras] : prev;
-                });
-                setDiscovery((prev) => ({
-                  ...moreRes,
-                  videos:
-                    prev && prev.videos.length > 0
-                      ? [
-                          ...prev.videos,
-                          ...moreValid.filter(
-                            (m) => !prev.videos.some((p) => p.youtubeVideoId === m.youtubeVideoId),
-                          ),
-                        ]
-                      : moreValid,
-                }));
-              }
-            })
-            .catch(() => {
-              // Keep the initial clip(s) if background expansion fails
-            })
-            .finally(() => {
-              if (active) setLoading(false);
-            });
-        }
+        setLoading(false);
       })
       .catch((err) => {
         if (active) {
@@ -362,28 +324,6 @@ export function ContextualLearningStage({
           {error}
         </p>
       ) : null}
-
-      {videos.length > 0 && (
-        <div className="flex flex-wrap items-center gap-2" aria-label="Video sources">
-          {(["youtube", "direct_video"] as const).map((type) => {
-            const count = videos.filter(clip => clip.mediaType === type).length;
-            return (
-              <button key={type} type="button" disabled={!count}
-                aria-pressed={activeClip?.mediaType === type}
-                onClick={() => {
-                  const index = videos.findIndex(clip => clip.mediaType === type);
-                  if (index < 0 || activeClip?.mediaType === type) return;
-                  setAutoPlayNextClip(false);
-                  setSolvedCurrent(false);
-                  setVideoIndex(index);
-                }}
-                className={`btn min-h-9 px-3 text-xs font-semibold ${activeClip?.mediaType === type ? "btn-primary" : "btn-quiet"} disabled:opacity-50`}>
-                {type === "youtube" ? "YouTube" : "Wikimedia"} ({count})
-              </button>
-            );
-          })}
-        </div>
-      )}
 
       {/* VIDEO: Direct YouTube iframe for YouTube clips; WordTabVideoPlayer only for direct_video (Wikimedia) */}
       {activeClip ? (

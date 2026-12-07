@@ -4,7 +4,7 @@ import { z } from "zod";
 import { getCorsHeaders, guardApiRequestShared, handleCorsPreflight } from "@/lib/api-guard";
 import {
   fetchAuthenticFallbackContexts,
-  selectMixedVideoClips,
+  selectBestVideoClips,
   VideoDiscoveryService,
 } from "@/lib/video/video-discovery-service";
 import { isNonEnglishVideoTitle } from "@/lib/video/video-language-filter";
@@ -66,13 +66,14 @@ export async function GET(req: Request) {
 
   // 1. Check persistent video library (in-memory cache -> PostgreSQL vocabulary_video_examples)
   const cached = await videoRepository.findByWord(wordNormalized, req);
+  const rankedCached = selectBestVideoClips(cached.clips, maxResults);
   const hasBothSources = cached.clips.some(c => c.mediaType === "youtube") && cached.clips.some(c => c.mediaType === "direct_video");
   if (refresh !== "1") {
-    if (cached.clips.length > 0 && (maxResults === 1 || hasBothSources)) {
+    if (rankedCached.length > 0 && (rankedCached.length >= maxResults || hasBothSources)) {
       const payload: VideoDiscoveryResponse = {
         word,
-        videos: selectMixedVideoClips(cached.clips, maxResults),
-        verifiedCount: Math.min(cached.clips.length, maxResults),
+        videos: rankedCached,
+        verifiedCount: rankedCached.length,
         fallbackContext: null,
         fallbackContexts: [],
         diagnostics: {
@@ -99,7 +100,7 @@ export async function GET(req: Request) {
     sourceTitle,
   });
 
-  const videos = selectMixedVideoClips(
+  const videos = selectBestVideoClips(
     [...(discoveryResult.videos || []), ...cached.clips].filter(v => !isNonEnglishVideoTitle(v.videoTitle, v.channelName)),
     maxResults,
   );
