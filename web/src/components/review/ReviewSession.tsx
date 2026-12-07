@@ -75,12 +75,13 @@ export function ReviewSession({
         (w.box ?? 0) > 0 ||
         Boolean(w.initial_learning_completed) ||
         (w.correct_count ?? 0) > 0;
-      const dueStr = w.next_review_at || w.next_review;
+      const dueStr = w.next_review || w.next_review_at;
       const dueMs = dueStr ? Date.parse(dueStr) : NaN;
       const isFuture = hasStudied && (!Number.isFinite(dueMs) || dueMs > nowMs);
       if (isFuture) studiedLater.push(w);
       else dueOrNew.push(w);
     }
+    studiedLater.sort((a, b) => (Date.parse(a.next_review || a.next_review_at || "") || Infinity) - (Date.parse(b.next_review || b.next_review_at || "") || Infinity));
     return [...dueOrNew, ...studiedLater].slice(0, Math.max(1, sessionSize));
   }, [words, sessionSize, ignoreEligibility]);
   const sessionWords = useMemo(

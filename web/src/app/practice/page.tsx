@@ -2,9 +2,11 @@
 
 import Link from "next/link";
 import { Suspense, useMemo, useState } from "react";
-import { useSearchParams } from "next/navigation";
+import { useRouter, useSearchParams } from "next/navigation";
 import { fetchStats, fetchWords } from "@/lib/api";
 import { useLoad } from "@/hooks/useLoad";
+import { useAuth } from "@/context/AuthContext";
+import { getActiveHardPracticeUrl } from "@/lib/learning-session-manager";
 import { RequireAuth } from "@/components/RequireAuth";
 import { ErrorState, LoadingState } from "@/components/StateViews";
 import { InteractiveLearningSession } from "@/components/learn/InteractiveLearningSession";
@@ -51,8 +53,15 @@ export default function PracticePage() {
 }
 
 function PracticeLoader() {
+  const params = useSearchParams();
+  return <PracticeLoaderBody key={params.get("hardRun") || "normal"} />;
+}
+
+function PracticeLoaderBody() {
   const { state, reload } = useLoad(loadPracticeData);
   const searchParams = useSearchParams();
+  const router = useRouter();
+  const { state: authState } = useAuth();
   const urlLang = searchParams.get("lang");
   const urlMode = searchParams.get("mode");
   const urlWordId = searchParams.get("wordId");
@@ -64,7 +73,7 @@ function PracticeLoader() {
   const [practiceDifficulty, setPracticeDifficulty] = useState<"easy" | "hard" | null>(
     urlMode || urlWordId || urlIds || useClassic ? "hard" : null,
   );
-  const [hardOverrideWords, setHardOverrideWords] = useState<Word[] | null>(null);
+  const hardRun = searchParams.get("hardRun");
   const [easyBatchKey, setEasyBatchKey] = useState(0);
   const [trySampleSession, setTrySampleSession] = useState(false);
 
@@ -178,7 +187,7 @@ function PracticeLoader() {
   }
 
   // Language picker when multiple foreign languages exist and none explicitly chosen
-  if (!selectedLang && !urlLang && languages.length > 1) {
+  if (!selectedLang && !urlLang && !hardRun && languages.length > 1) {
     const totalCount =
       urlMode === "missed"
         ? state.data.words.filter(isDrillWord).length
@@ -231,7 +240,7 @@ function PracticeLoader() {
   if (urlIds) {
     const idSet = new Set(urlIds.split(",").map((s) => s.trim()).filter(Boolean));
     const subset = filteredWords.filter((w) => idSet.has(w.id));
-    if (subset.length > 0) filteredWords = subset;
+    if (subset.length > 0 || hardRun) filteredWords = subset;
   }
 
   // Practice always starts with the word that was saved first. Spaced review
@@ -254,24 +263,24 @@ function PracticeLoader() {
   const sessionMode: "learn" | "review" | "missed" =
     urlMode === "review" || urlMode === "missed" ? urlMode : "learn";
 
-  if (hardOverrideWords && hardOverrideWords.length > 0) {
+  if (hardRun && urlIds) {
     return (
       <InteractiveLearningSession
-        key={`practice-hard-override-${hardOverrideWords.map((w) => w.id).join(",")}`}
-        words={hardOverrideWords}
+        key={`practice-hard-override-${hardRun}`}
+        words={filteredWords}
         practiceSelectedWords
-        newLimit={hardOverrideWords.length}
-        langFilter={selectedLang || "all"}
+        newLimit={filteredWords.length}
+        langFilter={`run:${hardRun}`}
         mode="learn"
         onReload={() => {
-          setHardOverrideWords(null);
-          reload();
+          router.push("/practice");
         }}
       />
     );
   }
 
   if (practiceDifficulty === null) {
+    const resumeHardUrl = authState.status === "signed-in" ? getActiveHardPracticeUrl(authState.user.id) : null;
     return (
       <div className="mx-auto flex min-h-dvh w-full max-w-2xl flex-col justify-center px-3.5 sm:px-4 py-8 sm:py-12 pt-safe pb-safe">
         <div className="apple-card p-6 sm:p-8 grid gap-5">
@@ -281,6 +290,7 @@ function PracticeLoader() {
               Pick Easy (5-word quick review) or Hard (4-stage deep learning).
             </p>
           </div>
+          {resumeHardUrl && <Link href={resumeHardUrl} className="btn btn-primary justify-center font-bold">Resume saved Hard Practice</Link>}
           <div className="grid gap-3 sm:grid-cols-2">
             <button
               type="button"
@@ -318,7 +328,7 @@ function PracticeLoader() {
         ignoreEligibility={true}
         includeDictation={true}
         promptMode="translation"
-        onPracticeHard={(hardWords) => setHardOverrideWords(hardWords)}
+        onPracticeHard={(hardWords) => router.push(`/practice?hardRun=${crypto.randomUUID()}&ids=${encodeURIComponent(hardWords.map(w => w.id).join(","))}`)}
         onReload={() => {
           setEasyBatchKey((k) => k + 1);
           reload();

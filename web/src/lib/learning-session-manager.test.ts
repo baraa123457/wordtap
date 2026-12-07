@@ -1,6 +1,7 @@
 import { describe, expect, it } from "vitest";
 import {
   buildSpacedRepetitionQueue,
+  getActiveHardPracticeUrl,
   createOrResumeInitialLearningSession,
   transitionAdvanceStage,
   transitionCompleteWord,
@@ -346,4 +347,23 @@ describe("Explicit selected Hard Mode", () => {
     expect(hard.currentStage).toBe(1);
     expect(createOrResumeInitialLearningSession({ userId: "hard-user", words: [other], store }).sessionId).toBe(normal.sessionId);
   });
+});
+
+it("restores selected Hard Practice at the exact stage and clears its resume link on completion", () => {
+  const store = new MemoryStore();
+  const word = makeWord(1, { initial_learning_completed: true, completed_stages: [1, 2, 3, 4] });
+  const params = { userId: "repeat-user", words: [word], practiceSelectedWords: true, langFilter: "run:abc", store };
+  let session = createOrResumeInitialLearningSession(params);
+  session = transitionAdvanceStage(session, { wordId: word.id, completedStage: 1, answer: "a", passed: true }, store);
+  expect(getActiveHardPracticeUrl(params.userId, store)).toBe("/practice?hardRun=abc&ids=word-01");
+  expect(getActiveHardPracticeUrl("other-user", store)).toBeNull();
+  const resumed = createOrResumeInitialLearningSession(params);
+  expect(resumed.sessionId).toBe(session.sessionId);
+  expect(resumed.currentStage).toBe(2);
+  expect(resumed.resumed).toBe(true);
+  for (const stage of [2, 3] as const) session = transitionAdvanceStage(session, { wordId: word.id, completedStage: stage, answer: "a", passed: true }, store);
+  session = transitionCompleteWord(session, { wordId: word.id }, store);
+  expect(getActiveHardPracticeUrl(params.userId, store)).toBeNull();
+  expect(createOrResumeInitialLearningSession(params).status).toBe("completed");
+  expect(createOrResumeInitialLearningSession({...params, langFilter: "run:new"}).currentStage).toBe(1);
 });

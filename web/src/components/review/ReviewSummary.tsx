@@ -101,7 +101,7 @@ export function ReviewSummary({
             {onPracticeHard ? (
               <button
                 type="button"
-                disabled={selectedHardWords.length === 0}
+                disabled={selectedHardWords.length === 0 || saving || Boolean(saveError)}
                 onClick={() => onPracticeHard(selectedHardWords)}
                 className="btn btn-primary min-h-10 px-4 text-xs font-bold cursor-pointer disabled:opacity-50"
               >

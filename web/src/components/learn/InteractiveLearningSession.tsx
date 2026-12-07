@@ -150,6 +150,8 @@ function SequentialInitialLearningSession({
   >([]);
   const [transitionError, setTransitionError] = useState<string | null>(null);
   const lockRef = useRef(false);
+  const selectedRemoteReady = useRef<Promise<string | null> | null>(null);
+  const retryTransition = useRef<(() => void) | null>(null);
 
   // Initialize or restore exact persisted session on mount (checks Supabase + per-user localStorage)
   useEffect(() => {
@@ -178,7 +180,9 @@ function SequentialInitialLearningSession({
       setInitializing(false);
 
       // Persist newly created session header to Supabase (best-effort; local mirror already saved)
-      if (!resolved.resumed && resolved.status === "in_progress") {
+      if (practiceSelectedWords && resolved.status === "in_progress") {
+        selectedRemoteReady.current = upsertRemoteLearningSession(resolved);
+      } else if (!resolved.resumed && resolved.status === "in_progress") {
         void upsertRemoteLearningSession(resolved);
       }
     };
@@ -336,7 +340,15 @@ function SequentialInitialLearningSession({
     lockRef.current = true;
     setSavingStage(true);
     setTransitionError(null);
+    retryTransition.current = () => void handleStageAdvance(completedStage, answer, passed, xpDelta, payload);
     try {
+      if (practiceSelectedWords) {
+        if (!await selectedRemoteReady.current) {
+          selectedRemoteReady.current = upsertRemoteLearningSession(session);
+          if (!await selectedRemoteReady.current) throw new Error("Could not save Hard Practice session. Please retry.");
+        }
+        await persistStageAdvanceRemote({ sessionId: session.sessionId, wordId: activeWord.id, completedStage, answer, passed, payload, xpDelta, strict: true });
+      }
       const next = transitionAdvanceStage(session, {
         wordId: activeWord.id,
         completedStage,
@@ -351,7 +363,7 @@ function SequentialInitialLearningSession({
       setSavingStage(false);
       lockRef.current = false;
 
-      await persistStageAdvanceRemote({
+      if (!practiceSelectedWords) await persistStageAdvanceRemote({
         sessionId: next.sessionId,
         wordId: activeWord.id,
         completedStage,
@@ -377,8 +389,16 @@ function SequentialInitialLearningSession({
     lockRef.current = true;
     setSavingStage(true);
     setTransitionError(null);
+    retryTransition.current = () => void handleStage4CompleteWord(rating, schedule, markEasy);
     try {
       const xpDelta = 5;
+      if (practiceSelectedWords && !markEasy) {
+        if (!await selectedRemoteReady.current) {
+          selectedRemoteReady.current = upsertRemoteLearningSession(session);
+          if (!await selectedRemoteReady.current) throw new Error("Could not save Hard Practice session. Please retry.");
+        }
+        await persistCompleteInitialWordRemote({ sessionId: session.sessionId, wordId: activeWord.id, rating, schedule, xpDelta, strict: true });
+      }
       const next = transitionCompleteWord(session, {
         wordId: activeWord.id,
         xpDelta,
@@ -408,7 +428,7 @@ function SequentialInitialLearningSession({
       setSavingStage(false);
       lockRef.current = false;
 
-      await persistCompleteInitialWordRemote({
+      if (!practiceSelectedWords || markEasy) await persistCompleteInitialWordRemote({
         sessionId: session.sessionId,
         wordId: activeWord.id,
         rating,
@@ -564,6 +584,7 @@ function SequentialInitialLearningSession({
       {transitionError ? (
         <div role="alert" className="mb-3 rounded-xl border border-bad/30 bg-bad-soft px-3.5 py-2.5 text-xs font-semibold text-bad">
           {transitionError}
+          {practiceSelectedWords && <button type="button" disabled={savingStage} className="btn btn-quiet ml-2" onClick={() => retryTransition.current?.()}>Retry save</button>}
         </div>
       ) : null}
 
@@ -600,7 +621,7 @@ function SequentialInitialLearningSession({
             key={`seq-s1-${activeWord.id}`}
             word={activeWord}
             onDeleteWord={(w) => setDeleteTarget(w)}
-            onMarkEasy={(w) => {
+            onMarkEasy={practiceSelectedWords ? undefined : (w) => {
               void setWordEasy(w.id, true).catch(() => {});
               void handleStage4CompleteWord(4, scheduleFsrsReview(cardStateFromWord(w), 4), true);
             }}

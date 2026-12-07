@@ -1,5 +1,6 @@
 import { getSupabase } from "./supabase";
 import { reviewWord } from "./api";
+import { invalidateWords } from "./words-cache";
 import { isDue } from "./format";
 import { deriveWordLearningStatus, type FsrsRating, type FsrsScheduleResult } from "./fsrs";
 import type { Word } from "./schemas";
@@ -154,11 +155,17 @@ function saveLocalSession(session: LearningSessionState, store: KeyValueStore | 
   try {
     const key = sessionStorageKey(session.userId, session.sessionType, session.langFilter);
     store.setItem(key, JSON.stringify(session));
+    if (session.langFilter.startsWith("hard-selected:run:")) {
+      const pointer = `wordtap_active_hard_run:${session.userId}`;
+      if (session.status === "in_progress") store.setItem(pointer, session.langFilter);
+      else if (store.getItem(pointer) === session.langFilter) store.removeItem(pointer);
+    }
 
     // Also mirror individual word progress for cross-session continuity
     const wordMap = readLocalWordProgressMap(session.userId, store);
     for (const [wid, prog] of Object.entries(session.wordProgress)) {
       const existing = wordMap[wid];
+      if (session.langFilter.startsWith("hard-selected:") && existing?.completed && !prog.completed) continue;
       const mergedStages = normalizeCompletedStages([
         ...(existing?.completedStages || []),
         ...prog.completedStages,
@@ -194,6 +201,16 @@ function loadLocalSession(
   } catch {
     return null;
   }
+}
+
+export function getActiveHardPracticeUrl(userId: string, store: KeyValueStore | null = getDefaultStore()): string | null {
+  try {
+    const key = store?.getItem(`wordtap_active_hard_run:${userId}`);
+    if (!key?.startsWith("hard-selected:run:")) return null;
+    const session = loadLocalSession(userId, "initial_learning", key, store);
+    if (!session || session.status !== "in_progress") return null;
+    return `/practice?hardRun=${encodeURIComponent(key.slice("hard-selected:run:".length))}&ids=${encodeURIComponent(session.wordIds.join(","))}`;
+  } catch { return null; }
 }
 
 function buildInitialWordProgress(
@@ -294,6 +311,13 @@ export function createOrResumeInitialLearningSession(params: {
   if (params.practiceSelectedWords) {
     const selected = [...wordsById.values()];
     const wordIds = selected.map((word) => word.id);
+    const hardKey = `hard-selected:${langFilter}`;
+    const existing = loadLocalSession(userId, "initial_learning", hardKey, store);
+    if (existing && existing.wordIds.length === wordIds.length &&
+        existing.wordIds.every(id => wordsById.has(id)) &&
+        (existing.status === "in_progress" || langFilter.startsWith("run:"))) {
+      return { ...existing, resumed: existing.status === "in_progress" };
+    }
     const now = new Date().toISOString();
     const wordProgress: Record<string, WordStageProgress> = {};
     for (const word of selected) {
@@ -312,7 +336,7 @@ export function createOrResumeInitialLearningSession(params: {
     }
     const session: LearningSessionState = {
       sessionId: generateId(), userId, sessionType: "initial_learning",
-      langFilter: `hard-selected:${langFilter}`,
+      langFilter: hardKey,
       wordIds, completedWordIds: [], currentWordIndex: 0,
       currentWordId: wordIds[0] ?? null, currentStage: 1, wordProgress,
       status: wordIds.length ? "in_progress" : "completed",
@@ -911,11 +935,12 @@ export async function persistStageAdvanceRemote(params: {
   passed: boolean;
   payload?: WordStagePayload;
   xpDelta: number;
+  strict?: boolean;
 }): Promise<void> {
   if (params.wordId.startsWith("sample-")) return;
   try {
     const supabase = getSupabase();
-    await supabase.rpc("advance_initial_learning_stage", {
+    const { error } = await supabase.rpc("advance_initial_learning_stage", {
       p_session_id: params.sessionId,
       p_word_id: params.wordId,
       p_completed_stage: params.completedStage,
@@ -924,7 +949,10 @@ export async function persistStageAdvanceRemote(params: {
       p_stage_payload: params.payload || {},
       p_xp_delta: params.xpDelta,
     });
-  } catch {
+    if (error && params.strict) throw new Error(error.message);
+    if (!error) invalidateWords();
+  } catch (err) {
+    if (params.strict) throw err;
     // Local session mirror preserves exact stage if migration 011 isn't applied yet
   }
 }
@@ -935,6 +963,7 @@ export async function persistCompleteInitialWordRemote(params: {
   rating: FsrsRating;
   schedule: FsrsScheduleResult;
   xpDelta: number;
+  strict?: boolean;
 }): Promise<void> {
   if (params.wordId.startsWith("sample-")) return;
   try {
@@ -954,12 +983,14 @@ export async function persistCompleteInitialWordRemote(params: {
       p_xp_delta: params.xpDelta,
     });
 
-    if (!error) return;
+    if (!error) { invalidateWords(); return; }
+    if (params.strict) throw new Error(error.message);
 
     // Backward-compatible fallback to legacy review_word if migration 011 isn't applied yet
     const legacyGrade = (params.rating - 1) as 0 | 1 | 2 | 3;
     await reviewWord(params.wordId, params.rating > 1, legacyGrade).catch(() => {});
   } catch (err) {
+    if (params.strict) throw err;
     console.warn("Could not persist initial word completion remotely:", err);
   }
 }
