@@ -67,6 +67,7 @@ export function InteractiveLearningSession({
   langFilter = "all",
   mode = "learn",
   practiceSelectedWords = false,
+  completionActionLabel,
   onReload,
 }: {
   words: Word[];
@@ -76,6 +77,7 @@ export function InteractiveLearningSession({
   langFilter?: string;
   mode?: "learn" | "review" | "missed";
   practiceSelectedWords?: boolean;
+  completionActionLabel?: string;
   onReload: () => void;
 }) {
   const containerRef = useRef<HTMLDivElement>(null);
@@ -101,6 +103,7 @@ export function InteractiveLearningSession({
         newLimit={newLimit}
         focusWordId={focusWordId}
         practiceSelectedWords={practiceSelectedWords}
+        completionActionLabel={completionActionLabel}
         langFilter={langFilter}
         onReload={onReload}
       />
@@ -114,6 +117,7 @@ function SequentialInitialLearningSession({
   focusWordId,
   practiceSelectedWords,
   langFilter,
+  completionActionLabel,
   onReload,
 }: {
   words: Word[];
@@ -121,6 +125,7 @@ function SequentialInitialLearningSession({
   focusWordId: string | null;
   practiceSelectedWords: boolean;
   langFilter: string;
+  completionActionLabel?: string;
   onReload: () => void;
 }) {
   const router = useRouter();
@@ -288,7 +293,7 @@ function SequentialInitialLearningSession({
               onClick={onReload}
               className="btn btn-primary w-full sm:w-auto min-h-11 px-6 font-bold cursor-pointer"
             >
-              Learn next batch of words
+              {completionActionLabel || "Learn next batch of words"}
             </button>
             <Link
               href="/practice?mode=review"

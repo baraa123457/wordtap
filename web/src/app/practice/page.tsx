@@ -54,7 +54,7 @@ export default function PracticePage() {
 
 function PracticeLoader() {
   const params = useSearchParams();
-  return <PracticeLoaderBody key={params.get("hardRun") || "normal"} />;
+  return <PracticeLoaderBody key={params.get("hardRun") || (params.get("easy") === "1" ? "easy" : "normal")} />;
 }
 
 function PracticeLoaderBody() {
@@ -71,7 +71,7 @@ function PracticeLoaderBody() {
 
   const [selectedLang, setSelectedLang] = useState<string | null>(urlLang);
   const [practiceDifficulty, setPracticeDifficulty] = useState<"easy" | "hard" | null>(
-    urlMode || urlWordId || urlIds || useClassic ? "hard" : null,
+    searchParams.get("easy") === "1" ? "easy" : urlMode || urlWordId || urlIds || useClassic ? "hard" : null,
   );
   const hardRun = searchParams.get("hardRun");
   const [easyBatchKey, setEasyBatchKey] = useState(0);
@@ -272,8 +272,10 @@ function PracticeLoaderBody() {
         newLimit={filteredWords.length}
         langFilter={`run:${hardRun}`}
         mode="learn"
+        completionActionLabel="Continue Easy Practice"
         onReload={() => {
-          router.push("/practice");
+          const lang = searchParams.get("returnLang") || "all";
+          router.push(`/practice?easy=1&lang=${encodeURIComponent(lang)}`);
         }}
       />
     );
@@ -328,7 +330,7 @@ function PracticeLoaderBody() {
         ignoreEligibility={true}
         includeDictation={true}
         promptMode="translation"
-        onPracticeHard={(hardWords) => router.push(`/practice?hardRun=${crypto.randomUUID()}&ids=${encodeURIComponent(hardWords.map(w => w.id).join(","))}`)}
+        onPracticeHard={(hardWords) => router.push(`/practice?hardRun=${crypto.randomUUID()}&ids=${encodeURIComponent(hardWords.map(w => w.id).join(","))}&returnLang=${encodeURIComponent(selectedLang || urlLang || "all")}`)}
         onReload={() => {
           setEasyBatchKey((k) => k + 1);
           reload();
