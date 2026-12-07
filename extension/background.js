@@ -4,7 +4,7 @@ import { CONFIG, getWebsiteUrl, normalizePdfUrl } from "./config.js";
 // ---------------------------------------------------------------------------
 // Translation & TTS
 // ---------------------------------------------------------------------------
-const CACHE_VERSION = "v2|";
+const CACHE_VERSION = "v3|";
 const cache = new Map();
 const ttsCache = new Map();
 
@@ -141,6 +141,27 @@ async function findSuggestCorrection(text) {
   }
 }
 
+// Only use dictionary evidence for the exact English word, never guess from suffixes.
+function normalizePos(value) {
+  const key = String(value || "").trim().toLowerCase().replace(/\.$/, "");
+  const aliases = { n: "noun", v: "verb", vt: "verb", vi: "verb", adj: "adjective", adv: "adverb", pron: "pronoun", prep: "preposition", conj: "conjunction", interj: "interjection" };
+  return aliases[key] || (["noun", "verb", "adjective", "adverb", "pronoun", "preposition", "conjunction", "interjection", "determiner", "article", "numeral", "phrase", "idiom"].includes(key) ? key : null);
+}
+
+async function lookupEnglishPos(text, language) {
+  const word = text.trim().toLowerCase();
+  if (!/^en(?:-|$)/i.test(language) || !/^[a-z][a-z'-]{0,39}$/.test(word)) return [];
+  try {
+    const response = await fetch(`https://api.dictionaryapi.dev/api/v2/entries/en/${encodeURIComponent(word)}`, { signal: AbortSignal.timeout(2200) });
+    if (!response.ok) return [];
+    const entries = await response.json();
+    if (!Array.isArray(entries)) return [];
+    return [...new Set(entries.filter(entry => entry?.word?.toLowerCase() === word).flatMap(entry => Array.isArray(entry.meanings) ? entry.meanings.map(meaning => normalizePos(meaning.partOfSpeech)).filter(Boolean) : []))];
+  } catch (_) {
+    return [];
+  }
+}
+
 async function translate(text, target, srcLang = "auto", context = "", requestedProvider = null) {
   let provider = requestedProvider;
   if (!provider) {
@@ -189,8 +210,8 @@ async function translate(text, target, srcLang = "auto", context = "", requested
         const eeTrs = uData.ee?.word?.trs || [];
         for (const item of eeTrs) {
           if (item.pos) {
-            const p = item.pos.replace(/\.$/, "").toLowerCase();
-            if (!partsOfSpeech.includes(p)) partsOfSpeech.push(p);
+            const p = normalizePos(item.pos);
+            if (p && !partsOfSpeech.includes(p)) partsOfSpeech.push(p);
           }
           if (Array.isArray(item.tr)) {
             for (const t of item.tr) {
@@ -201,6 +222,7 @@ async function translate(text, target, srcLang = "auto", context = "", requested
         }
 
         let trans = "";
+        let detectedSource = sl;
         if (target.startsWith("zh")) {
           trans = uData.ec?.word?.[0]?.trs?.[0]?.tr?.[0]?.l?.i?.[0] || "";
         }
@@ -216,6 +238,7 @@ async function translate(text, target, srcLang = "auto", context = "", requested
           if (gRes.ok) {
             const gData = await gRes.json();
             trans = (gData[0] || []).map((p) => p[0]).join("");
+            if (sl === "auto" && typeof gData[2] === "string") detectedSource = gData[2];
             if (Array.isArray(gData[1])) {
               for (const group of gData[1]) {
                 if (Array.isArray(group) && Array.isArray(group[1])) {
@@ -234,9 +257,10 @@ async function translate(text, target, srcLang = "auto", context = "", requested
           .map((s) => String(s.foreign || "").replace(/<[^>]+>/g, "").trim())
           .filter(Boolean);
 
+        if (!partsOfSpeech.length) partsOfSpeech.push(...await lookupEnglishPos(text, detectedSource));
         const result = {
           text: trans || text,
-          src: sl !== "auto" ? sl : "en",
+          src: detectedSource,
           partsOfSpeech,
           pos: partsOfSpeech[0] || null,
           alternatives: Array.from(altSet).slice(0, 6),
@@ -266,7 +290,7 @@ async function translate(text, target, srcLang = "auto", context = "", requested
       encodeURIComponent(sl) +
       "&tl=" +
       encodeURIComponent(target) +
-      "&dt=t&dt=bd&dt=qca&dt=at&q=" +
+      "&dt=t&dt=bd&dt=md&dt=qca&dt=at&q=" +
       encodeURIComponent(text);
 
     try {
@@ -307,7 +331,7 @@ async function translate(text, target, srcLang = "auto", context = "", requested
         if (fbData && fbData.translation) {
           data = [
             [[fbData.translation]],
-            [],
+            [...new Set([fbData.primaryPartOfSpeech, ...(Array.isArray(fbData.partsOfSpeech) ? fbData.partsOfSpeech : [])].filter(Boolean))].map(pos => [pos, []]),
             fbData.detectedSrcLang || (sl !== "auto" ? sl : "en"),
           ];
         }
@@ -347,6 +371,8 @@ async function translate(text, target, srcLang = "auto", context = "", requested
   // Check English dictionary definitions in data[12] for verb tenses
   if (Array.isArray(data[12])) {
     for (const group of data[12]) {
+      const definitionPos = Array.isArray(group) ? normalizePos(group[0]) : null;
+      if (definitionPos && !partsOfSpeech.includes(definitionPos)) partsOfSpeech.push(definitionPos);
       if (Array.isArray(group) && group[0] === "verb") {
         if (!partsOfSpeech.includes("verb")) partsOfSpeech.unshift("verb");
         const defStr = JSON.stringify(group[1] || "").toLowerCase();
@@ -370,6 +396,8 @@ async function translate(text, target, srcLang = "auto", context = "", requested
       }
     }
   }
+
+  if (!partsOfSpeech.length) partsOfSpeech = await lookupEnglishPos(text, detected);
 
   let correction = null;
   let correctionFromGoogleSpell = false;
@@ -433,7 +461,7 @@ async function translate(text, target, srcLang = "auto", context = "", requested
   }
 
   // Fallback dictionary for non-English words if dictionary was empty
-  if (partsOfSpeech.length === 0 && !text.includes(" ") && text.trim().length <= 35) {
+  if (partsOfSpeech.length === 0 && !/^en(?:-|$)/i.test(detected) && !text.includes(" ") && text.trim().length <= 35) {
     try {
       const enDictUrl =
         "https://translate.googleapis.com/translate_a/single?client=gtx&sl=auto&tl=en&dt=bd&q=" +
