@@ -56,6 +56,7 @@ export function TypingRound({
   onComplete: (results: Record<string, boolean>) => void;
 }) {
   const inputRef = useRef<HTMLInputElement>(null);
+  const ctrlHintArmed = useRef(false);
   const [index, setIndex] = useState(0);
   const [typed, setTyped] = useState("");
   const [isFocused, setIsFocused] = useState(false);
@@ -201,12 +202,29 @@ export function TypingRound({
   return (
     <section
       onKeyDownCapture={(event) => {
+        if (event.key !== "Control") ctrlHintArmed.current = false;
         if (event.altKey && !event.ctrlKey && !event.metaKey && !event.shiftKey && event.code === "KeyS") {
           event.preventDefault();
           if (!event.repeat) speak(current.text, current.src_lang || "en");
           return;
         }
-      }} className="apple-card p-5 sm:p-7 grid gap-5 min-w-0">
+        if (event.key === "Control" && !event.repeat) {
+          ctrlHintArmed.current = checked === "idle" && !checking && !event.altKey && !event.shiftKey && !event.metaKey;
+        }
+      }}
+      onKeyUpCapture={(event) => {
+        if (event.key !== "Control") return;
+        const activate = ctrlHintArmed.current;
+        ctrlHintArmed.current = false;
+        if (activate && checked === "idle" && !checking && !event.ctrlKey && !event.altKey && !event.shiftKey && !event.metaKey) {
+          event.preventDefault();
+          handleHint();
+        }
+      }}
+      onBlurCapture={(event) => {
+        if (!event.currentTarget.contains(event.relatedTarget)) ctrlHintArmed.current = false;
+      }}
+      className="apple-card p-5 sm:p-7 grid gap-5 min-w-0">
       <div className="flex flex-wrap items-center justify-between gap-2 text-xs font-bold text-muted">
         <span className="rounded-full bg-subtitle/20 border border-subtitle/30 px-3 py-0.5 text-ink">
           {roundLabel}
@@ -399,9 +417,11 @@ export function TypingRound({
                 type="button"
                 disabled={checking}
                 onClick={handleHint}
+                aria-keyshortcuts="Control"
+                title="Press and release Ctrl for a hint"
                 className="btn btn-quiet min-h-11 px-3.5 text-xs sm:text-sm font-semibold text-amber-700 dark:text-subtitle hover:bg-subtitle/10 cursor-pointer disabled:opacity-50"
               >
-                Hint
+                Hint <kbd className="ml-1 rounded border border-line px-1.5 py-0.5 text-[10px] font-semibold">Ctrl</kbd>
               </button>
             </div>
             <button
