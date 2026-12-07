@@ -1,6 +1,7 @@
 import { describe, it, expect } from "vitest";
 import {
   detectDeterminerIssues,
+  detectTargetUsageIssues,
   buildNaturalAlternative,
   detectFragmentIssue,
   evaluateGrammarLocally,
@@ -124,5 +125,20 @@ describe("Grammar & Determiner Checker", () => {
   it("accepts 'ur' without penalizing business: 'ur business is successful'", () => {
     const issues = detectDeterminerIssues("ur business is successful", "business", "Noun · اسم");
     expect(issues).toHaveLength(0);
+  });
+});
+
+
+describe("Target word usage", () => {
+  it("rejects treating a plural noun as a verb", () => {
+    const result = evaluateGrammarLocally({sentence: "i hate my friends they shenanigans me", word: "Shenanigans", partOfSpeech: "Noun"});
+    expect(result.hasStructuralErrors).toBe(true);
+    expect(result.grammarCorrections.join(" ")).toContain("not an action verb");
+    expect(detectTargetUsageIssues("I hate my friends' shenanigans", "shenanigans", "noun")).toEqual([]);
+  });
+  it("rejects singular determiner with plural noun and permits a word with a verb sense", () => {
+    expect(detectTargetUsageIssues("This is a crucial shenanigans", "shenanigans", "noun")).not.toHaveLength(0);
+    expect(detectTargetUsageIssues("We need to examine every shenanigans", "shenanigans", "noun")).not.toHaveLength(0);
+    expect(detectTargetUsageIssues("They play it", "play", "noun, verb")).toEqual([]);
   });
 });

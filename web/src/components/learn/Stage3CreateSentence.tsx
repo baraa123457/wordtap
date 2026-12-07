@@ -297,7 +297,7 @@ export function Stage3CreateSentence({
             <div className="flex items-center gap-2">
               <LightbulbIcon size={16} className="text-amber-800 dark:text-subtitle" />
               <h3 className="text-sm sm:text-base font-bold text-ink">
-                3 Real Examples with &ldquo;<span className="text-subtitle font-extrabold">{word.text}</span>&rdquo;
+                {examples.length || 3} Examples with &ldquo;<span className="text-subtitle font-extrabold">{word.text}</span>&rdquo;
               </h3>
             </div>
             <span className="text-[11px] font-medium text-muted">
@@ -425,7 +425,7 @@ export function Stage3CreateSentence({
             </div>
             <div className="flex flex-wrap items-center gap-2 text-xs font-bold">
               <span className="rounded-full bg-surface border border-line px-2.5 py-0.5 text-ink tabular-nums">
-                Grammar: {evaluation.grammarScore}/100
+                {evaluation.verificationIncomplete ? "Grammar: not verified" : `Grammar: ${evaluation.grammarScore}/100`}
               </span>
               <span
                 className={`rounded-full px-2.5 py-0.5 ${
@@ -434,7 +434,7 @@ export function Stage3CreateSentence({
                     : "bg-bad-soft text-bad-ink"
                 }`}
               >
-                {evaluation.usageCorrect ? "Word used correctly" : "Check word usage"}
+                {evaluation.verificationIncomplete ? "Usage not verified" : evaluation.usageCorrect ? "Word used correctly" : "Check word usage"}
               </span>
             </div>
           </div>

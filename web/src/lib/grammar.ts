@@ -650,6 +650,33 @@ export function detectFragmentIssue(
   return 'Your sentence appears to be missing a main verb (action or linking verb, such as "is", "was", or "studied").';
 }
 
+/** High-confidence target-word role errors, independent of punctuation/casing. */
+export function detectTargetUsageIssues(sentence: string, word: string, partOfSpeech = ""): string[] {
+  // Only enforce noun-only roles; words with a verb sense (e.g. play) may legitimately be verbs.
+  if (!/\bnoun\b/i.test(partOfSpeech) || /\bverb\b/i.test(partOfSpeech)) return [];
+  const target = word.trim().toLowerCase();
+  if (!/^[a-z][a-z'-]*$/.test(target)) return [];
+  const tokens = sentence.toLowerCase().match(/[a-z]+(?:['-][a-z]+)*/g) || [];
+  const subjects = new Set(["i", "you", "he", "she", "we", "they", "it"]);
+  const objects = new Set(["me", "him", "her", "us", "them", "you", "it", "myself", "themselves"]);
+  const singularDeterminers = new Set(["a", "an", "every", "each", "this", "that", "another", "one"]);
+  const issues: string[] = [];
+  for (let i = 0; i < tokens.length; i++) {
+    if (tokens[i] !== target) continue;
+    if (subjects.has(tokens[i - 1] || "") && objects.has(tokens[i + 1] || "")) {
+      issues.push(`"${word}" is a noun, not an action verb. Use a real verb with the noun instead.`);
+    }
+    if (isPluralNoun(target) && singularDeterminers.has(tokens[i - 1] || "")) {
+      issues.push(`"${word}" is plural. Use a plural determiner (such as "these" or "some") instead of "${tokens[i - 1]}".`);
+    }
+    if (isPluralNoun(target) && ["a", "an", "every", "each", "this", "that", "another"].includes(tokens[i - 2] || "") && !subjects.has(tokens[i - 1] || "")) {
+      // Recognize the common article + adjective + plural noun structure, not arbitrary clauses.
+      if (/^(crucial|important|major|small|big|new|old|good|bad|key|great|serious|minor)$/.test(tokens[i - 1] || "")) issues.push(`"${word}" is plural and cannot follow a singular article or determiner.`);
+    }
+  }
+  return [...new Set(issues)];
+}
+
 export function evaluateGrammarLocally(params: {
   sentence: string;
   word: string;
@@ -659,8 +686,9 @@ export function evaluateGrammarLocally(params: {
   const determinerIssues = detectDeterminerIssues(sentence, word, partOfSpeech);
   const fragmentIssue = detectFragmentIssue(sentence, word, partOfSpeech);
 
-  const grammarCorrections: string[] = [];
-  let scorePenalty = 0;
+  const usageIssues = detectTargetUsageIssues(sentence, word, partOfSpeech);
+  const grammarCorrections: string[] = [...usageIssues];
+  let scorePenalty = usageIssues.length * 35;
 
   if (fragmentIssue) {
     grammarCorrections.push(fragmentIssue);
@@ -692,7 +720,10 @@ export function evaluateGrammarLocally(params: {
   let explanation: string | null = null;
   let naturalnessFeedback: string | null = null;
 
-  if (determinerIssues.length > 0) {
+  if (usageIssues.length > 0) {
+    explanation = usageIssues[0]!;
+    naturalnessFeedback = "Use the target word in the correct grammatical role and try again.";
+  } else if (determinerIssues.length > 0) {
     const issueWords = determinerIssues.map((i) => `"${i.word}"`).join(" and ");
     explanation = `Singular countable nouns like ${issueWords} require an article (such as "a", "an", or "the") in English.`;
     naturalnessFeedback = "Add the missing articles to make your sentence grammatically complete and natural.";

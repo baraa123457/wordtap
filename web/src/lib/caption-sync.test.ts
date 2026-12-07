@@ -57,3 +57,13 @@ describe("Live word-by-word caption synchronization", () => {
     expect(targetTok.end).toBeLessThanOrEqual(65.0);
   });
 });
+
+
+it("matches the actual sentence and nearest occurrence instead of an earlier target match", () => {
+  const masked = maskWordInSentence("I like play today", "play")!;
+  const cues = [{start: 2, end: 4, text: "I like play today"}, {start: 50, end: 52, text: "Well I like"}, {start: 52, end: 54, text: "play today indeed"}];
+  const layout = buildTimedCaptionLayout(masked, cues, 50)!;
+  expect(layout.sentenceStart).toBeGreaterThan(50);
+  expect(layout.tokens.find(t => t.isTarget)?.start).toBe(52);
+  expect(buildTimedCaptionLayout(masked, [{start: 1, end: 5, text: "We play games"}])).toBeNull();
+});

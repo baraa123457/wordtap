@@ -1,4 +1,4 @@
-import { maskWordInSentence, type MaskedSentence } from "./placeholder";
+import { type MaskedSentence } from "./placeholder";
 import type { CaptionCue } from "./video/types";
 
 export type TimedCaptionToken = {
@@ -19,7 +19,7 @@ export type TimedCaptionLayout = {
 export type WordSpeechState = "idle" | "upcoming" | "speaking" | "spoken";
 
 function normalizeWord(w: string): string {
-  return w.toLowerCase().replace(/[^a-z0-9]/g, "");
+  return w.toLowerCase().replace(/[^\p{L}\p{N}]/gu, "");
 }
 
 function wordSpeechWeight(text: string): number {
@@ -40,12 +40,12 @@ function splitKeepingSpaces(text: string): Array<{ text: string; isSpace: boolea
 
 /**
  * Aligns every word in the displayed masked sentence (including the missing-word slot)
- * to the real timestamped SRT / transcript cues so each word highlights the instant
- * the speaker says it.
+ * to real transcript cues; individual word times are estimated within each cue.
  */
 export function buildTimedCaptionLayout(
   masked: MaskedSentence,
   captionCues?: CaptionCue[],
+  clipStart?: number,
 ): TimedCaptionLayout | null {
   if (!captionCues || captionCues.length === 0) return null;
 
@@ -62,93 +62,43 @@ export function buildTimedCaptionLayout(
   });
   if (wordIndices.length === 0) return null;
 
-  // Locate the cue containing the target word
-  const targetCueIdx = captionCues.findIndex((c) =>
-    Boolean(maskWordInSentence(c.text, masked.hiddenWord)),
+  // Match the displayed sentence verbatim to the actual transcript token sequence.
+  // Do not divide a sentence across unrelated surrounding cues by word count.
+  const displayWords = wordIndices.flatMap((index) =>
+    rawTokens[index]!.text.split(/\s+/).map(normalizeWord).filter(Boolean).map((word) => ({ word, index })),
   );
-  const anchorIdx = targetCueIdx >= 0 ? targetCueIdx : 0;
-
-  // Check if adjacent cues (prev / next) also contribute words to the displayed sentence
-  const sentenceWords = wordIndices
-    .map((i) => normalizeWord(rawTokens[i]!.text))
-    .filter(Boolean);
-
-  const matchedCues: CaptionCue[] = [captionCues[anchorIdx]!];
-
-  if (anchorIdx > 0) {
-    const prevCue = captionCues[anchorIdx - 1]!;
-    const prevWords = prevCue.text.split(/\s+/).map(normalizeWord).filter(Boolean);
-    const tail = prevWords.slice(-2);
-    if (
-      tail.length > 0 &&
-      captionCues[anchorIdx]!.start - prevCue.end <= 3.5 &&
-      sentenceWords.slice(0, Math.min(sentenceWords.length, prevWords.length + 2)).includes(tail[tail.length - 1]!)
-    ) {
-      matchedCues.unshift(prevCue);
-    }
-  }
-
-  if (anchorIdx + 1 < captionCues.length) {
-    const nextCue = captionCues[anchorIdx + 1]!;
-    const nextWords = nextCue.text.split(/\s+/).map(normalizeWord).filter(Boolean);
-    const head = nextWords[0];
-    if (
-      head &&
-      nextCue.start - captionCues[anchorIdx]!.end <= 3.5 &&
-      sentenceWords.slice(-Math.min(sentenceWords.length, nextWords.length + 2)).includes(head)
-    ) {
-      matchedCues.push(nextCue);
-    }
-  }
-
-  // Partition sentence word tokens across matchedCues proportionally to each cue's word count
-  const cueBuckets: Array<{ cue: CaptionCue; indices: number[] }> = matchedCues.map((cue) => ({
-    cue,
-    indices: [],
-  }));
-
-  if (cueBuckets.length === 1) {
-    cueBuckets[0]!.indices = [...wordIndices];
-  } else {
-    const cueWordCounts = matchedCues.map((c) =>
-      Math.max(1, c.text.split(/\s+/).map(normalizeWord).filter(Boolean).length),
-    );
-    const totalCueWords = cueWordCounts.reduce((a, b) => a + b, 0);
-    let cursor = 0;
-    for (let b = 0; b < cueBuckets.length; b += 1) {
-      const isLast = b === cueBuckets.length - 1;
-      const share = isLast
-        ? wordIndices.length - cursor
-        : Math.max(1, Math.round((cueWordCounts[b]! / totalCueWords) * wordIndices.length));
-      const endCursor = isLast ? wordIndices.length : Math.min(wordIndices.length, cursor + share);
-      cueBuckets[b]!.indices = wordIndices.slice(cursor, endCursor);
-      cursor = endCursor;
-    }
-  }
-
-  // Assign character-length-weighted [start, end] timings inside each cue
-  const timingByIndex = new Map<number, { start: number; end: number }>();
-
-  for (const bucket of cueBuckets) {
-    if (bucket.indices.length === 0) continue;
-    const cueStart = Math.max(0, bucket.cue.start);
-    const cueEnd = Math.max(cueStart + 0.4, bucket.cue.end);
-    const cueDur = cueEnd - cueStart;
-
-    const weights = bucket.indices.map((idx) => wordSpeechWeight(rawTokens[idx]!.text));
-    const totalWeight = weights.reduce((a, b) => a + b, 0) || 1;
-
-    let t = cueStart;
-    bucket.indices.forEach((tokIdx, pos) => {
-      const sliceDur = (weights[pos]! / totalWeight) * cueDur;
-      const nextT = pos === bucket.indices.length - 1 ? cueEnd : t + sliceDur;
-      timingByIndex.set(tokIdx, { start: t, end: nextT });
-      t = nextT;
+  if (!displayWords.length) return null;
+  const transcriptWords = [...captionCues]
+    .filter((cue) => Number.isFinite(cue.start) && Number.isFinite(cue.end) && cue.end > cue.start)
+    .sort((a, b) => a.start - b.start)
+    .flatMap((cue) => {
+      const words = cue.text.split(/\s+/).filter((word) => normalizeWord(word));
+      const weights = words.map(wordSpeechWeight);
+      const total = weights.reduce((sum, weight) => sum + weight, 0) || 1;
+      let start = cue.start;
+      return words.map((word, index) => {
+        const end = index === words.length - 1 ? cue.end : start + (cue.end - cue.start) * weights[index]! / total;
+        const token = { word: normalizeWord(word), start, end };
+        start = end;
+        return token;
+      });
     });
+  const matches: number[] = [];
+  for (let i = 0; i <= transcriptWords.length - displayWords.length; i++) {
+    if (displayWords.every((token, j) => token.word === transcriptWords[i + j]?.word &&
+      (j === 0 || transcriptWords[i + j]!.start - transcriptWords[i + j - 1]!.end <= 3.5))) matches.push(i);
   }
-
-  const sentenceStart = matchedCues[0]!.start;
-  const sentenceEnd = matchedCues[matchedCues.length - 1]!.end;
+  if (!matches.length) return null;
+  const anchor = typeof clipStart === "number" ? clipStart : transcriptWords[matches[0]!]!.start;
+  const match = matches.reduce((best, next) => Math.abs(transcriptWords[next]!.start - anchor) < Math.abs(transcriptWords[best]!.start - anchor) ? next : best);
+  const timingByIndex = new Map<number, { start: number; end: number }>();
+  displayWords.forEach(({ index }, offset) => {
+    const token = transcriptWords[match + offset]!;
+    const previous = timingByIndex.get(index);
+    timingByIndex.set(index, { start: previous?.start ?? token.start, end: token.end });
+  });
+  const sentenceStart = transcriptWords[match]!.start;
+  const sentenceEnd = transcriptWords[match + displayWords.length - 1]!.end;
 
   const tokens: TimedCaptionToken[] = rawTokens.map((tok, idx) => {
     const timing = timingByIndex.get(idx);

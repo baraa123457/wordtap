@@ -25,7 +25,7 @@ describe("POST /api/learn/evaluate-sentence", () => {
     expect(data.naturalAlternative).toBe("I will study a portion of the lesson.");
   });
 
-  it("accepts 'i will study a portion of the lesson' with 100/100", { timeout: 15000 }, async () => {
+  it("does not falsely certify 'i will study a portion of the lesson' without a full evaluator", { timeout: 15000 }, async () => {
     const req = new Request("http://localhost:3000/api/learn/evaluate-sentence", {
       method: "POST",
       headers: { "Content-Type": "application/json" },
@@ -40,12 +40,13 @@ describe("POST /api/learn/evaluate-sentence", () => {
     expect(res.status).toBe(200);
     const data = await res.json();
 
-    expect(data.isCorrect).toBe(true);
-    expect(data.grammarScore).toBe(100);
+    expect(data.isCorrect).toBe(false);
+    expect(data.verificationIncomplete).toBe(true);
+    expect(data.grammarScore).toBeLessThan(100);
     expect(data.grammarCorrections).toHaveLength(0);
   });
 
-  it("accepts informal 'i wanna study a portion of the lesson' with 100/100", { timeout: 15000 }, async () => {
+  it("does not falsely certify informal 'i wanna study a portion of the lesson' without a full evaluator", { timeout: 15000 }, async () => {
     const req = new Request("http://localhost:3000/api/learn/evaluate-sentence", {
       method: "POST",
       headers: { "Content-Type": "application/json" },
@@ -60,12 +61,13 @@ describe("POST /api/learn/evaluate-sentence", () => {
     expect(res.status).toBe(200);
     const data = await res.json();
 
-    expect(data.isCorrect).toBe(true);
-    expect(data.grammarScore).toBe(100);
+    expect(data.isCorrect).toBe(false);
+    expect(data.verificationIncomplete).toBe(true);
+    expect(data.grammarScore).toBeLessThan(100);
     expect(data.grammarCorrections).toHaveLength(0);
   });
 
-  it("accepts 'I accumulated a lot of English vocabulary last Thursday' with 100/100", { timeout: 15000 }, async () => {
+  it("does not falsely certify 'I accumulated a lot of English vocabulary last Thursday' without a full evaluator", { timeout: 15000 }, async () => {
     const req = new Request("http://localhost:3000/api/learn/evaluate-sentence", {
       method: "POST",
       headers: { "Content-Type": "application/json" },
@@ -80,8 +82,19 @@ describe("POST /api/learn/evaluate-sentence", () => {
     expect(res.status).toBe(200);
     const data = await res.json();
 
-    expect(data.isCorrect).toBe(true);
-    expect(data.grammarScore).toBe(100);
+    expect(data.isCorrect).toBe(false);
+    expect(data.verificationIncomplete).toBe(true);
+    expect(data.grammarScore).toBeLessThan(100);
     expect(data.grammarCorrections).toHaveLength(0);
+  });
+  it("rejects noun used as a verb", async () => {
+    const res = await POST(new Request("http://localhost:3000/api/learn/evaluate-sentence", {
+      method: "POST", headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({word: "Shenanigans", sentence: "i hate my friends they shenanigans me", partOfSpeech: "Noun"}),
+    }));
+    const data = await res.json();
+    expect(data.isCorrect).toBe(false);
+    expect(data.usageCorrect).toBe(false);
+    expect(data.grammarCorrections.some((c: string) => c.includes("noun"))).toBe(true);
   });
 });

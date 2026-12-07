@@ -6,6 +6,7 @@ import { buildTargetWordPattern } from "@/lib/placeholder";
 import {
   evaluateGrammarLocally,
   detectDeterminerIssues,
+  detectTargetUsageIssues,
   buildNaturalAlternative,
   isNumberLabelFalsePositive,
 } from "@/lib/grammar";
@@ -259,6 +260,8 @@ export async function POST(req: Request) {
       );
     }
 
+    const usageIssues = detectTargetUsageIssues(cleanSentence, word, partOfSpeech);
+
     // 1. Primary: Server-side AI Evaluation (Gemini or OpenAI)
     const systemPrompt = `You are a supportive, fair English teacher evaluating a student's original sentence for an ${level}-level learner.
 Evaluate the sentence on:
@@ -272,6 +275,8 @@ CRITICAL FAIRNESS & LENIENCY RULES:
 - COMPLETELY IGNORE informal / conversational English (e.g., "wanna", "gonna", "gotta", "kinda", "dunno", casual phrasing). Everyday spoken English is 100% valid and correct.
 - COMPLETELY IGNORE punctuation marks (e.g., missing period, question mark, exclamation mark, commas, or missing apostrophes like "dont"/"im"/"cant"). NEVER deduct points or mention punctuation.
 - MISSING ARTICLES & DETERMINERS ARE REAL GRAMMAR ERRORS: Singular countable nouns require an article or determiner (e.g. 'a portion of the lesson', NOT 'study portion of lesson'; 'have a car', NOT 'have car'). If a singular countable noun lacks an article/determiner, you MUST flag it in grammarCorrections, deduct grammar points (grammarScore < 75), and set isCorrect to false.
+- Verify the actual grammatical role of the target, not merely its presence. A noun cannot replace a verb; plural-only nouns cannot take singular articles. Check missing conjunctions, missing verbs, subject-verb agreement, wrong tense and incorrect word meaning.
+- If the word is used incorrectly, set usageCorrect and isCorrect to false and provide a corrected sentence. Never give 100 for a sentence containing a real grammar or usage error.
 - Do NOT reject a valid sentence simply because it is casual or differs from a textbook example. Accept any natural context where the target word is used accurately.
 
 Return ONLY valid JSON with these exact keys:
@@ -311,6 +316,18 @@ Return ONLY valid JSON with these exact keys:
           }
         }
 
+        if (usageIssues.length) {
+          evalData.usageCorrect = false;
+          evalData.isCorrect = false;
+          evalData.grammarScore = Math.min(evalData.grammarScore, 60);
+          evalData.grammarCorrections = [...new Set([...usageIssues, ...evalData.grammarCorrections])].slice(0, 5);
+          evalData.explanation = usageIssues[0]!;
+          evalData.naturalnessFeedback = "Use the word in its correct grammatical role.";
+        }
+        if (!evalData.usageCorrect || evalData.grammarCorrections.length || evalData.grammarScore < 75) {
+          evalData.isCorrect = false;
+          evalData.grammarScore = Math.min(evalData.grammarScore, 74);
+        }
         return NextResponse.json(
           {
             ...evalData,
@@ -356,8 +373,11 @@ Return ONLY valid JSON with these exact keys:
       }
     }
 
-    const grammarScore = Math.max(30, Math.min(100, 100 - penalty));
-    const isCorrect = containsTargetWord && grammarScore >= 75 && !localGrammar.hasStructuralErrors;
+    // A spelling/structural checker cannot establish correct semantic usage.
+    // Never claim a fully correct sentence solely because the target string appeared.
+    const verificationIncomplete = grammarCorrections.length === 0;
+    const grammarScore = Math.max(30, Math.min(verificationIncomplete ? 74 : 70, 100 - penalty));
+    const isCorrect = false;
 
     let naturalAlternative = localGrammar.naturalAlternative;
     if (!naturalAlternative && ltMatches && ltMatches.length > 0) {
@@ -382,19 +402,20 @@ Return ONLY valid JSON with these exact keys:
         }
       }
     }
-    const naturalnessFeedback = isCorrect
-      ? `Nice work! Your sentence uses "${word}" in a complete structure.`
+    const naturalnessFeedback = verificationIncomplete
+      ? "No obvious grammar errors were detected, but natural usage could not be verified."
       : localGrammar.naturalnessFeedback ||
         "Review the grammar notes below and try rewriting for an even smoother sentence.";
-    const explanation = isCorrect
-      ? `Your sentence is clear and grammatically sound (${grammarScore}/100).`
+    const explanation = verificationIncomplete
+      ? "Full sentence evaluation is temporarily unavailable. Try again for verified grammar and word usage feedback."
       : localGrammar.explanation ||
         `Good effort using "${word}"! Fix the suggested grammar points and try again to strengthen your mastery.`;
 
     return NextResponse.json(
       {
         isCorrect,
-        usageCorrect: containsTargetWord,
+        usageCorrect: false,
+        verificationIncomplete,
         grammarScore,
         grammarCorrections,
         naturalAlternative,

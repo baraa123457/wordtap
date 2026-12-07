@@ -24,7 +24,9 @@ export function MissingWordExercise({
   captionLabel,
   captionCues,
   currentTimeSec,
+  clipStart,
   isVideoMode,
+  transcriptVerified = true,
   hasMoreExamples,
   onWordLookupOpen,
   onReplay,
@@ -42,7 +44,9 @@ export function MissingWordExercise({
   captionLabel: string;
   captionCues?: CaptionCue[];
   currentTimeSec?: number;
+  clipStart?: number;
   isVideoMode: boolean;
+  transcriptVerified?: boolean;
   hasMoreExamples: boolean;
   onWordLookupOpen?: () => void;
   onReplay?: () => void;
@@ -176,6 +180,7 @@ export function MissingWordExercise({
         hint={hint}
         captionCues={captionCues}
         currentTimeSec={currentTimeSec}
+        clipStart={clipStart}
         typedAnswer={answer}
         isTypingFocused={isInputFocused}
         onBlankClick={() => {
@@ -186,7 +191,7 @@ export function MissingWordExercise({
         label={
           hasSubmitted
             ? isVideoMode
-              ? "Verified video caption (target word highlighted):"
+              ? transcriptVerified ? "Verified video caption (target word highlighted):" : "Your clip transcript (target word highlighted):"
               : "Complete context sentence (target word highlighted):"
             : captionLabel
         }
@@ -449,7 +454,7 @@ export function MissingWordExercise({
             <p className="text-xs text-muted mt-0.5">
               {hasMoreExamples
                 ? isVideoMode
-                  ? "Replay this clip, explore another verified video example, or continue to Stage 3."
+                  ? "Replay this clip, explore another video example, or continue to Stage 3."
                   : "Try another context sentence or continue to Stage 3."
                 : "Now write your own original sentence in Stage 3."}
             </p>

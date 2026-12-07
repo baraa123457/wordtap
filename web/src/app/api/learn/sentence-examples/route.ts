@@ -1,6 +1,8 @@
 import { NextResponse } from "next/server";
 import { z } from "zod";
 import { getCorsHeaders, guardApiRequestShared, handleCorsPreflight } from "@/lib/api-guard";
+import { detectTargetUsageIssues } from "@/lib/grammar";
+import { buildTargetWordPattern } from "@/lib/placeholder";
 import { callAiJson } from "@/lib/ai-server";
 import { getCachedWordExercise, saveWordExerciseToCache } from "@/lib/word-exercise-cache";
 
@@ -65,37 +67,6 @@ async function fetchDictionaryExamples(word: string): Promise<string[]> {
   return results;
 }
 
-function buildTemplateExamples(word: string, pos: string): string[] {
-  const p = pos.toLowerCase();
-  const clean = word.trim();
-  if (p.includes("verb")) {
-    return [
-      `It took them several hours to ${clean} all the information they needed.`,
-      `You should always ${clean} this carefully before moving forward.`,
-      `She was able to ${clean} the situation with calm confidence.`,
-    ];
-  }
-  if (p.includes("noun")) {
-    return [
-      `We need to examine every ${clean} of the project before reaching a conclusion.`,
-      `This is a crucial ${clean} that should not be overlooked.`,
-      `Her report highlighted several key ${clean} for the team to focus on.`,
-    ];
-  }
-  if (p.includes("adj")) {
-    return [
-      `The manager provided a very clear and ${clean} summary of the quarterly results.`,
-      `She remained remarkably ${clean} throughout the entire process.`,
-      `Finding a truly ${clean} solution requires patience and creativity.`,
-    ];
-  }
-  return [
-    `Understanding how to use "${clean}" naturally will make your English sound more fluent.`,
-    `Our teacher shared a wonderful practical example of "${clean}" in today's class.`,
-    `Practice using "${clean}" in your everyday conversations with friends or coworkers.`,
-  ];
-}
-
 export async function POST(req: Request) {
   const blocked = await guardApiRequestShared(req, "learn-examples", 60, 1200);
   if (blocked) return blocked;
@@ -113,16 +84,20 @@ export async function POST(req: Request) {
 
     const { word, definition, partOfSpeech, exclude } = parsed.data;
     const excluded = new Set(exclude.map(sentence => sentence.trim().toLowerCase()));
+    const targetPattern = buildTargetWordPattern(word);
+    // Reject old generic templates and obvious role/agreement errors in cached or generated examples.
+    const legacyTemplate = /^(?:we need to examine every |this is a crucial |her report highlighted several key |it took them several hours to |you should always |she was able to |the manager provided a very clear and |she remained remarkably |finding a truly |understanding how to use |our teacher shared a wonderful practical example of |practice using )/i;
     const freshExamples = (sentences: string[]) => Array.from(new Set(sentences))
-      .filter(sentence => !excluded.has(sentence.trim().toLowerCase()));
+      .filter(sentence => !excluded.has(sentence.trim().toLowerCase()) && targetPattern.test(sentence) && !legacyTemplate.test(sentence) && detectTargetUsageIssues(sentence, word, partOfSpeech).length === 0);
 
     // 0. High-speed cache check (zero AI token cost, sub-25ms response)
     const cached = await getCachedWordExercise(word, "ar");
-    if (!exclude.length && cached?.examples && cached.examples.length >= 3) {
+    const cachedExamples = freshExamples(cached?.examples || []);
+    if (!exclude.length && cachedExamples.length >= 3) {
       return NextResponse.json(
         {
           word,
-          examples: cached.examples.slice(0, 3),
+          examples: cachedExamples.slice(0, 3),
           provider: "cache",
         },
         { headers: corsHeaders },
@@ -144,16 +119,20 @@ Rules:
 - Each sentence must be between 8 and 20 words.
 - Use clear, modern English that an intermediate learner can understand.
 - The target word (or its natural grammatical inflection) must appear in each sentence.
+- Preserve the grammatical role and countability of the target word. Never use a plural noun after an article like "a" or "every" or invent an unnatural sentence just to include the word.
 - The 3 sentences must cover different contexts (e.g. work/study, daily conversation, life experience).`;
 
     const userPrompt = `Target English word: "${word}"\nPart of speech: ${partOfSpeech || "unspecified"}\nDefinition hint: ${definition || "general meaning"}
 Avoid repeating these examples: ${JSON.stringify(exclude)}`;
 
     const aiRes = await callAiJson<unknown>(systemPrompt, userPrompt);
+    let aiExamples: string[] = [];
     if (aiRes) {
       const checked = aiResponseSchema.safeParse(aiRes.data);
       if (checked.success) {
         const exs = freshExamples(checked.data.examples).slice(0, 3);
+        aiExamples = exs;
+        if (exs.length >= 3) {
         if (!exclude.length) void saveWordExerciseToCache({
           word,
           targetLang: "ar",
@@ -173,10 +152,12 @@ Avoid repeating these examples: ${JSON.stringify(exclude)}`;
       }
     }
 
+    }
+
     // 2. Secondary fallback: Authentic Google Translate dictionary example sentences
     const dictExamples = freshExamples(await fetchDictionaryExamples(word));
     if (exclude.length) {
-      return NextResponse.json({ word, examples: dictExamples, provider: "dictionary" }, { headers: corsHeaders });
+      return NextResponse.json({ word, examples: Array.from(new Set([...aiExamples, ...dictExamples])).slice(0, 3), provider: "dictionary" }, { headers: corsHeaders });
     }
     if (dictExamples.length >= 3) {
       const exs = dictExamples.slice(0, 3);
@@ -198,11 +179,10 @@ Avoid repeating these examples: ${JSON.stringify(exclude)}`;
       );
     }
 
-    // 3. Fallback: Curated structural templates
-    const templates = buildTemplateExamples(word, partOfSpeech);
-    const combined = Array.from(new Set([...dictExamples, ...templates])).slice(0, 3);
+    // Return fewer authentic examples rather than fabricating grammatically unreliable templates.
+    const combined = Array.from(new Set([...cachedExamples, ...aiExamples, ...dictExamples])).slice(0, 3);
 
-    void saveWordExerciseToCache({
+    if (combined.length) void saveWordExerciseToCache({
       word,
       targetLang: "ar",
       examples: combined,
@@ -214,7 +194,7 @@ Avoid repeating these examples: ${JSON.stringify(exclude)}`;
       {
         word,
         examples: combined,
-        provider: "templates",
+        provider: "dictionary",
       },
       { headers: corsHeaders },
     );

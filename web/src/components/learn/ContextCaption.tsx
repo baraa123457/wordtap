@@ -75,6 +75,7 @@ export function ContextCaption({
   hint,
   captionCues,
   currentTimeSec,
+  clipStart,
   label,
   typedAnswer = "",
   isTypingFocused = false,
@@ -93,6 +94,7 @@ export function ContextCaption({
   hint: string | null;
   captionCues?: CaptionCue[];
   currentTimeSec?: number;
+  clipStart?: number;
   label: string;
   typedAnswer?: string;
   isTypingFocused?: boolean;
@@ -111,8 +113,8 @@ export function ContextCaption({
 
   // Word-by-word karaoke timing layout synced to real SRT / transcript cues
   const timedLayout = useMemo(
-    () => buildTimedCaptionLayout(masked, captionCues),
-    [masked, captionCues],
+    () => buildTimedCaptionLayout(masked, captionCues, clipStart),
+    [masked, captionCues, clipStart],
   );
 
   const fallbackBeforeTokens = useMemo(() => splitSentenceWords(masked.before), [masked.before]);
@@ -132,18 +134,9 @@ export function ContextCaption({
 
   // Synchronized surrounding cue indicator when playback moves outside the target sentence
   const syncedLiveCue = useMemo(() => {
-    if (!captionCues || captionCues.length <= 1 || typeof currentTimeSec !== "number") {
-      return null;
-    }
-    if (
-      timedLayout &&
-      currentTimeSec >= timedLayout.sentenceStart - 0.1 &&
-      currentTimeSec <= timedLayout.sentenceEnd + 0.2
-    ) {
-      return null;
-    }
+    if (!captionCues?.length || typeof currentTimeSec !== "number") return null;
     const active = captionCues.find(
-      (c) => currentTimeSec >= c.start - 0.2 && currentTimeSec <= c.end + 0.3,
+      (c) => currentTimeSec >= c.start && currentTimeSec < c.end,
     );
     if (!active) return null;
     if (revealed) return active.text;
@@ -151,7 +144,7 @@ export function ContextCaption({
     const maskedCue = maskWordInSentence(active.text, targetWord);
     if (!maskedCue) return active.text;
     return `${maskedCue.before}${maskedCue.placeholder}${maskedCue.after}`;
-  }, [captionCues, currentTimeSec, revealed, targetWord, timedLayout]);
+  }, [captionCues, currentTimeSec, revealed, targetWord]);
 
   const renderMissingBlank = (speechState: WordSpeechState, key?: string) => {
     const cleanTyped = typedAnswer.replace(/\s+/g, "");
@@ -355,7 +348,7 @@ export function ContextCaption({
         />
       ) : null}
 
-      {/* Live synchronized surrounding caption cue when speaker is before/after the target sentence */}
+      {/* Live caption cue using the actual subtitle timestamps */}
       {syncedLiveCue ? (
         <p
           aria-live="polite"

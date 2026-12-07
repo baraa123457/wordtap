@@ -1,3 +1,5 @@
+import { buildTimedCaptionLayout } from "../caption-sync";
+import { maskWordInSentence } from "../placeholder";
 import { createClient, type SupabaseClient } from "@supabase/supabase-js";
 import { isAllowedMediaUrl, isNonEnglishVideoTitle } from "./video-language-filter";
 import type {
@@ -96,23 +98,11 @@ function mapRowToExample(row: DbVideoRow): VerifiedVideoExample {
   // window from the saved cues so cached clips stay in sync too.
   let endSeconds: number | undefined;
   if (source === "wikimedia_commons") {
-    const normalizedSentence = row.context_sentence.replace(/\s+/g, " ").trim().toLowerCase();
-    const sentenceKey = normalizedSentence.slice(0, 24);
-    const startIndex = sentenceKey
-      ? captionCues.findIndex((cue) =>
-          cue.text.replace(/\s+/g, " ").toLowerCase().includes(sentenceKey),
-        )
-      : -1;
-    if (startIndex >= 0) {
-      const startCue = captionCues[startIndex]!;
-      let endCue = startCue;
-      for (let i = startIndex + 1; i < captionCues.length; i += 1) {
-        const cueText = captionCues[i]!.text.replace(/\s+/g, " ").trim().toLowerCase();
-        if (cueText && normalizedSentence.includes(cueText)) endCue = captionCues[i]!;
-        else break;
-      }
-      ts = Math.max(0, Math.floor(startCue.start));
-      endSeconds = Math.max(ts + 2, Math.ceil(endCue.end));
+    const masked = maskWordInSentence(row.context_sentence, row.word_normalized);
+    const layout = masked && buildTimedCaptionLayout(masked, captionCues, ts);
+    if (layout) {
+      ts = Math.max(0, Math.floor(layout.sentenceStart));
+      endSeconds = Math.max(ts + 2, Math.ceil(layout.sentenceEnd));
     }
   }
 

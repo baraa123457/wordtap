@@ -32,6 +32,7 @@ export type UnderstandingQuestion = {
 export type SentenceEvaluation = {
   isCorrect: boolean;
   usageCorrect: boolean;
+  verificationIncomplete?: boolean;
   grammarScore: number;
   grammarCorrections: string[];
   naturalAlternative: string | null;
