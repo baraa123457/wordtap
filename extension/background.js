@@ -4,7 +4,7 @@ import { CONFIG, getWebsiteUrl, normalizePdfUrl } from "./config.js";
 // ---------------------------------------------------------------------------
 // Translation & TTS
 // ---------------------------------------------------------------------------
-const CACHE_VERSION = "v3|";
+const CACHE_VERSION = "v4|";
 const cache = new Map();
 const ttsCache = new Map();
 
@@ -94,7 +94,7 @@ async function findSuggestCorrection(text) {
 
   try {
     const suggestUrl = `https://suggestqueries.google.com/complete/search?client=chrome&q=${encodeURIComponent(clean)}`;
-    const sRes = await fetch(suggestUrl);
+    const sRes = await fetch(suggestUrl, { signal: AbortSignal.timeout(2500) });
     if (!sRes.ok) return null;
     const sData = await sRes.json();
     const suggestions = Array.isArray(sData && sData[1]) ? sData[1] : [];
@@ -194,6 +194,7 @@ async function translate(text, target, srcLang = "auto", context = "", requested
   if (provider === "udictionary") {
     try {
       const uRes = await fetch("https://dict.youdao.com/jsonapi?q=" + encodeURIComponent(text.trim()), {
+        signal: AbortSignal.timeout(4000),
         headers: {
           "User-Agent":
             "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0.0.0 Safari/537.36",
@@ -234,7 +235,7 @@ async function translate(text, target, srcLang = "auto", context = "", requested
             encodeURIComponent(target) +
             "&dt=t&dt=bd&q=" +
             encodeURIComponent(text);
-          const gRes = await fetch(gUrl);
+          const gRes = await fetch(gUrl, { signal: AbortSignal.timeout(4000) });
           if (gRes.ok) {
             const gData = await gRes.json();
             trans = (gData[0] || []).map((p) => p[0]).join("");
@@ -258,8 +259,9 @@ async function translate(text, target, srcLang = "auto", context = "", requested
           .filter(Boolean);
 
         if (!partsOfSpeech.length) partsOfSpeech.push(...await lookupEnglishPos(text, detectedSource));
+        if (!trans.trim()) throw new Error("Dictionary returned no translation");
         const result = {
-          text: trans || text,
+          text: trans,
           src: detectedSource,
           partsOfSpeech,
           pos: partsOfSpeech[0] || null,
@@ -296,7 +298,9 @@ async function translate(text, target, srcLang = "auto", context = "", requested
     try {
       const res = await fetch(url, { signal: AbortSignal.timeout(1800) });
       if (res.ok) {
-        data = await res.json();
+        const candidate = await res.json();
+        if (!Array.isArray(candidate?.[0]) || !candidate[0].some(part => typeof part?.[0] === "string" && part[0].trim())) continue;
+        data = candidate;
         if (data && data[2] && sl === "auto") {
           sl = data[2].toLowerCase();
         }
@@ -317,6 +321,7 @@ async function translate(text, target, srcLang = "auto", context = "", requested
       const s = await chrome.storage.sync.get({ customApiKey: "" }).catch(() => ({}));
       const fallbackRes = await fetch(`${webUrl}/api/translate`, {
         method: "POST",
+        signal: AbortSignal.timeout(12000),
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({
           text,
@@ -439,7 +444,7 @@ async function translate(text, target, srcLang = "auto", context = "", requested
         encodeURIComponent(target) +
         "&dt=t&dt=bd&dt=qca&dt=at&q=" +
         encodeURIComponent(correction);
-      const cRes = await fetch(corrDictUrl);
+      const cRes = await fetch(corrDictUrl, { signal: AbortSignal.timeout(2500) });
       if (cRes.ok) {
         const cData = await cRes.json();
         if (Array.isArray(cData[1])) {
@@ -466,7 +471,7 @@ async function translate(text, target, srcLang = "auto", context = "", requested
       const enDictUrl =
         "https://translate.googleapis.com/translate_a/single?client=gtx&sl=auto&tl=en&dt=bd&q=" +
         encodeURIComponent(text.trim());
-      const enRes = await fetch(enDictUrl);
+      const enRes = await fetch(enDictUrl, { signal: AbortSignal.timeout(2500) });
       if (enRes.ok) {
         const enData = await enRes.json();
         if (Array.isArray(enData[1])) {
@@ -606,6 +611,7 @@ async function request(path, { body, token, method } = {}) {
   }
   const res = await fetch(CONFIG.SUPABASE_URL + path, {
     method: httpMethod,
+    signal: AbortSignal.timeout(12000),
     headers,
     body: body ? JSON.stringify(body) : undefined,
   });
@@ -1326,21 +1332,50 @@ if (chrome.contextMenus?.onClicked) {
   });
 }
 
+// Alarms survive MV3 worker suspension. Retry queued saves even when no popup is open.
+const SYNC_ALARM = "wordtap-reconnect";
+let recovering = null;
+function recoverConnection() {
+  if (!recovering) recovering = doRecoverConnection().finally(() => { recovering = null; });
+  return recovering;
+}
+async function doRecoverConnection() {
+  try {
+    await dropLegacySharedSession();
+    const token = await getToken();
+    if (!token) return;
+    if (await pendingTotal() > 0) await flush();
+  } catch (_) {
+    // Preserve the owned session and pending words during transient failures.
+    // The next alarm or startup will retry.
+  }
+}
+async function ensureReconnectAlarm() {
+  if (!await chrome.alarms.get(SYNC_ALARM)) {
+    await chrome.alarms.create(SYNC_ALARM, { periodInMinutes: 1 });
+  }
+}
+chrome.alarms.onAlarm.addListener(alarm => {
+  if (alarm.name === SYNC_ALARM) void recoverConnection();
+});
 chrome.runtime.onInstalled?.addListener(() => {
   cache.clear();
   chrome.storage.local.remove("tr_cache").catch(() => {});
   setupContextMenus();
-  dropLegacySharedSession().then(() => flush(true)).then(pullCloudWords).catch(() => {});
+  void ensureReconnectAlarm().catch(() => {});
+  void recoverConnection().then(pullCloudWords).catch(() => {});
 });
 
 chrome.runtime.onStartup.addListener(() => {
   setupContextMenus();
-  dropLegacySharedSession().then(() => flush(true)).then(pullCloudWords).catch(() => {});
+  void ensureReconnectAlarm().catch(() => {});
+  void recoverConnection().then(pullCloudWords).catch(() => {});
 });
 
 // Immediate run when background script initializes:
 setupContextMenus();
-dropLegacySharedSession().then(() => flush(true)).then(pullCloudWords).catch(() => {});
+void ensureReconnectAlarm().catch(() => {});
+void recoverConnection().then(pullCloudWords).catch(() => {});
 
 // ── Automatic PDF Redirection to WordTap Reader ───────────────────────────
 const skipRedirectTabs = new Map(); // tabId -> bypass expiry (10s)
@@ -1470,8 +1505,8 @@ async function getAccountStats() {
     const token = await getToken();
     if (!token) return { ok: false };
     const [wordRows, statsRows] = await Promise.all([
-      request("/rest/v1/words?select=next_review,box", { method: "GET", token }).catch(() => []),
-      request("/rest/v1/user_stats?select=streak,xp,daily_goal,today_xp&limit=1", { method: "GET", token }).catch(() => []),
+      request("/rest/v1/words?select=next_review,box", { method: "GET", token }),
+      request("/rest/v1/user_stats?select=streak,xp,daily_goal,today_xp&limit=1", { method: "GET", token }),
     ]);
     const nowMs = Date.now();
     const words = Array.isArray(wordRows) ? wordRows : [];
@@ -1862,6 +1897,7 @@ chrome.runtime.onMessage.addListener((msg, sender, sendResponse) => {
         translate(msg.text, msg.target, msg.srcLang, msg.context, msg.provider).then((r) => ({
           ok: true,
           ...r,
+          translation: r.text,
         })),
       );
     case "tts:speak":

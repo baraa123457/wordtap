@@ -299,9 +299,7 @@ async function renderAccount(s) {
   const heroSignedOut = $("heroSignedOutState");
 
   if (!s || !s.ok) {
-    showPanel("acctUnconfigured");
-    if (heroSignedIn) heroSignedIn.hidden = true;
-    if (heroSignedOut) heroSignedOut.hidden = false;
+    // A temporarily unavailable worker does not mean the user signed out.
     updateSyncStatusUI({ offline: true });
     return;
   }
@@ -338,6 +336,7 @@ async function renderAccount(s) {
     const studyBadge = $("studyBadge");
 
     if (st && st.ok) {
+      updateSyncStatusUI({ pending: s.pending || 0 });
       const due = typeof st.due === "number" ? st.due : 0;
       const streak = typeof st.streak === "number" ? st.streak : 0;
       const xp = typeof st.xp === "number" ? st.xp : 0;
@@ -370,8 +369,8 @@ async function renderAccount(s) {
         studyBadge.hidden = false;
       }
     } else {
-      if (dueCountEl) dueCountEl.textContent = "0";
-      if (dueLabelEl) dueLabelEl.textContent = "Ready to practice";
+      if (dueLabelEl) dueLabelEl.textContent = "Connection interrupted — retrying";
+      updateSyncStatusUI({ offline: true });
       if (studyBadge) studyBadge.hidden = true;
     }
   });
@@ -497,6 +496,8 @@ if ($("syncBtn")) {
 }
 
 refreshAccount();
+window.addEventListener("online", refreshAccount);
+setInterval(refreshAccount, 15000);
 
 // ---------- Saved Words (Device Cache & 5 Recent Display) ----------
 let words = {};
@@ -989,16 +990,20 @@ async function handleQuickTranslate(text) {
   trEl.textContent = "Translating…";
   if (posEl) posEl.style.display = "none";
   if (statusEl) statusEl.textContent = "";
+  if (saveBtn) { saveBtn.disabled = true; saveBtn.onclick = null; }
 
   const s = await chrome.storage.sync.get({ targetLang: "ar", translateSaveMode: "manual", saveWords: false }).catch(() => ({}));
   const target = s.targetLang || "ar";
 
   safeSendMessage({ type: "translate", text: clean, target, srcLang: "auto" }, (res) => {
+    if (wordEl.textContent !== clean) return;
     if (!res || !res.ok) {
       trEl.textContent = "Translation unavailable";
       return;
     }
-    trEl.textContent = res.translation || clean;
+    const translated = res.text || res.translation;
+    if (!translated) { trEl.textContent = "Translation unavailable — try again"; return; }
+    trEl.textContent = translated;
     if (res.pos && posEl) {
       posEl.textContent = res.pos;
       posEl.style.display = "inline-block";
@@ -1025,13 +1030,13 @@ async function handleQuickTranslate(text) {
       };
     }
 
-    const shouldAutoSave = s.translateSaveMode === "auto" || s.saveWords === true;
+    const shouldAutoSave = s.translateSaveMode ? s.translateSaveMode === "auto" : s.saveWords === true;
     if (shouldAutoSave) {
       safeSendMessage({
         type: "words:save",
         entry: {
           text: clean,
-          translation: res.translation,
+          translation: translated,
           src: srcLang,
           lang: target,
           source: "selection",
@@ -1051,7 +1056,7 @@ async function handleQuickTranslate(text) {
             type: "words:save",
             entry: {
               text: clean,
-              translation: res.translation,
+              translation: translated,
               src: srcLang,
               lang: target,
               source: "selection",
