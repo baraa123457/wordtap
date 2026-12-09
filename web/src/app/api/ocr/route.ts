@@ -1,10 +1,14 @@
+import { tmpdir } from "node:os";
 import { NextResponse } from "next/server";
-import { createWorker, type Worker } from "tesseract.js";
+import { createWorker, PSM, type Worker } from "tesseract.js";
 import { getCorsHeaders, guardApiRequestShared, handleCorsPreflight } from "@/lib/api-guard";
 
 export async function OPTIONS(req: Request) {
   return handleCorsPreflight(req);
 }
+
+export const runtime = "nodejs";
+export const maxDuration = 60;
 
 const MAX_BASE64_LENGTH = 5_500_000; // ~4 MB decoded image
 
@@ -103,7 +107,7 @@ function getWorker(langs: string): Promise<Worker> {
   const existing = workerCache.get(langs);
   if (existing) return existing;
 
-  const created = createWorker(langs.split("+")).catch((err: unknown) => {
+  const created = createWorker(langs.split("+"), 1, { cachePath: tmpdir() }).catch((err: unknown) => {
     workerCache.delete(langs);
     throw err;
   });
@@ -173,8 +177,9 @@ async function runCloudOcr(imageBase64: string, lang: string): Promise<string> {
  */
 async function runTesseractOcr(buffer: Buffer, lang: string): Promise<{ text: string; confidence: number }> {
   const mapped = TESSERACT_LANG_MAP[lang];
-  const workerLangs = mapped && mapped !== "eng" ? `eng+${mapped}` : "eng+deu";
+  const workerLangs = mapped && mapped !== "eng" ? `eng+${mapped}` : "eng";
   const worker = await getWorker(workerLangs);
+  await worker.setParameters({ tessedit_pageseg_mode: PSM.SPARSE_TEXT });
   const ret = await worker.recognize(buffer);
   const rawText = ret?.data?.text || "";
   const confidence = ret?.data?.confidence || 0;
@@ -229,51 +234,21 @@ export async function POST(req: Request) {
     }
 
     const rawLang = typeof body.lang === "string" ? body.lang.toLowerCase().slice(0, 2) : "auto";
-    const isVercelServerless = Boolean(process.env.VERCEL || process.env.AWS_LAMBDA_FUNCTION_NAME);
-
-    let text = "";
-    let confidence = 0;
-
-    // Strategy 1: On Vercel serverless, run ultra-fast Cloud OCR Engine 2 first
-    // This avoids cold-starting 30MB Tesseract WASM on a serverless container.
-    if (isVercelServerless) {
-      text = await runCloudOcr(imageBase64, rawLang);
-      if (text) {
-        return NextResponse.json(
-          { ok: true, text, confidence: 95, provider: "cloud-engine-2" },
-          { headers: corsHeaders },
-        );
-      }
-      // If Cloud OCR returned empty or errored, try Tesseract with a safe timeout
-      try {
-        const timeoutPromise = new Promise<{ text: string; confidence: number }>((_, reject) =>
-          setTimeout(() => reject(new Error("Tesseract timeout")), 4000),
-        );
-        const res = await Promise.race([runTesseractOcr(buffer, rawLang), timeoutPromise]);
-        text = res.text;
-        confidence = res.confidence;
-      } catch (tessErr) {
-        console.warn("Tesseract fallback on Vercel timed out or failed:", tessErr);
-      }
-    } else {
-      // Local dev environment: Run Cloud OCR and Tesseract competitively for minimum latency
-      const cloudPromise = runCloudOcr(imageBase64, rawLang);
-      const tesseractPromise = runTesseractOcr(buffer, rawLang).then((r) => r.text).catch(() => "");
-
-      // Whichever completes first with non-empty text wins
-      try {
-        const first = await Promise.race([
-          cloudPromise.then((t) => (t ? { text: t, prov: "cloud" } : Promise.reject("empty"))),
-          tesseractPromise.then((t) => (t ? { text: t, prov: "tesseract" } : Promise.reject("empty"))),
-        ]);
-        text = first.text;
-      } catch {
-        // If neither resolved first, wait for cloud then tesseract
-        text = (await cloudPromise) || (await tesseractPromise);
-      }
+    const cloudText = await runCloudOcr(imageBase64, rawLang);
+    if (cloudText) return NextResponse.json({ ok: true, text: cloudText, provider: "cloud-engine-2" }, { headers: corsHeaders });
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    try {
+      const result = await Promise.race([
+        runTesseractOcr(buffer, rawLang),
+        new Promise<never>((_, reject) => { timer = setTimeout(() => reject(new Error("OCR timeout")), 22000); }),
+      ]);
+      return NextResponse.json({ ok: true, ...result, provider: "tesseract" }, { headers: corsHeaders });
+    } catch (err) {
+      console.warn("OCR fallback failed:", err);
+      return NextResponse.json({ ok: false, error: "OCR engine unavailable. Please try again shortly." }, { status: 503, headers: corsHeaders });
+    } finally {
+      if (timer) clearTimeout(timer);
     }
-
-    return NextResponse.json({ ok: true, text, confidence }, { headers: corsHeaders });
   } catch (err: unknown) {
     console.error("OCR API Error:", err);
     const message = err instanceof Error && err.message ? err.message : "Failed to process image OCR";
