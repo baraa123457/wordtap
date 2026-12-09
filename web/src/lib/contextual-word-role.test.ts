@@ -1,3 +1,4 @@
+import { detectFragmentIssue, detectTargetUsageIssues } from "./grammar";
 import { describe, expect, it } from "vitest";
 import { inferContextualWordRole, localSentenceExamples } from "./contextual-word-role";
 
@@ -12,6 +13,15 @@ describe("contextual target word role", () => {
   it("does not assume a role from the target alone", () => {
     expect(inferContextualWordRole("accumulated", "accumulated", "verb")).toBeNull();
     expect(inferContextualWordRole("I accumulated knowledge", "accumulated", "noun")).toBeNull();
+  });
+  it.each(["resiliency", "resilience"])("provides three valid noun examples for %s", (word) => {
+    const examples = localSentenceExamples(word);
+    expect(examples).toHaveLength(3);
+    for (const sentence of examples) {
+      expect(sentence.toLowerCase()).toContain(word);
+      expect(detectFragmentIssue(sentence, word, "noun")).toBeFalsy();
+      expect(detectTargetUsageIssues(sentence, word, "noun")).toEqual([]);
+    }
   });
   it("provides three complete local examples for the reported word", () => {
     expect(localSentenceExamples("Accumulated")).toHaveLength(3);
