@@ -18,6 +18,8 @@ const cspHeader = `
   .trim();
 
 const nextConfig: NextConfig = {
+  serverExternalPackages: ["tesseract.js", "tesseract.js-core"],
+  outputFileTracingIncludes: { "/api/ocr": ["./node_modules/tesseract.js/**/*", "./node_modules/tesseract.js-core/**/*"] },
   reactStrictMode: true,
   poweredByHeader: false,
   async headers() {
