@@ -1,4 +1,12 @@
+import { createClient } from "@supabase/supabase-js";
 import { getSupabase } from "./supabase";
+
+function getCacheWriter() {
+  if (typeof window !== "undefined") return null;
+  const url = process.env.NEXT_PUBLIC_SUPABASE_URL;
+  const key = process.env.SUPABASE_SERVICE_ROLE_KEY;
+  return url && key ? createClient(url, key, { auth: { persistSession: false, autoRefreshToken: false } }) : null;
+}
 
 export type CachedUnderstanding = {
   word: string;
@@ -80,8 +88,7 @@ export async function getCachedWordExercise(
     MEMORY_CACHE.set(key, { data: res, cachedAt: Date.now() });
 
     // Asynchronously increment hits_count via secure RPC in background
-    void supabase
-      .rpc("increment_cached_word_hits", {
+    void getCacheWriter()?.rpc("increment_cached_word_hits", {
         p_word: word.toLowerCase().trim(),
         p_target_lang: targetLang.toLowerCase().trim(),
       })
@@ -120,7 +127,8 @@ export async function saveWordExerciseToCache(params: {
 
   // Persist to Supabase via secure RPC
   try {
-    const supabase = getSupabase();
+    const supabase = getCacheWriter();
+    if (!supabase) return;
     const { error } = await supabase.rpc("save_cached_word_exercise", {
       p_word: cleanWord,
       p_target_lang: targetLang,
@@ -131,22 +139,7 @@ export async function saveWordExerciseToCache(params: {
       p_part_of_speech: params.partOfSpeech || updatedData.understanding?.partOfSpeech || "",
     });
 
-    // Graceful fallback to upsert if migration 014 RPC has not executed yet
-    if (error) {
-      await supabase.from("cached_word_exercises").upsert(
-        {
-          word: cleanWord,
-          target_lang: targetLang,
-          understanding_question: updatedData.understanding || null,
-          sentence_examples: updatedData.examples || [],
-          meanings: updatedData.meanings || [],
-          definition: params.definition || updatedData.understanding?.definition || "",
-          part_of_speech: params.partOfSpeech || updatedData.understanding?.partOfSpeech || "",
-          updated_at: new Date().toISOString(),
-        },
-        { onConflict: "word,target_lang" },
-      );
-    }
+    if (error) return;
   } catch {
     // Best effort persistence
   }

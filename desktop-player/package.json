@@ -25,8 +25,30 @@
       }
     ],
     "fileAssociations": [
-      { "ext": ["mp4", "mkv", "webm", "mov", "avi", "m4v", "ts", "flv", "mpg", "mpeg"], "name": "Video File", "role": "Viewer" },
-      { "ext": ["srt", "vtt"], "name": "Subtitle File", "role": "Viewer" }
+      {
+        "ext": [
+          "mp4",
+          "mkv",
+          "webm",
+          "mov",
+          "avi",
+          "m4v",
+          "ts",
+          "flv",
+          "mpg",
+          "mpeg"
+        ],
+        "name": "Video File",
+        "role": "Viewer"
+      },
+      {
+        "ext": [
+          "srt",
+          "vtt"
+        ],
+        "name": "Subtitle File",
+        "role": "Viewer"
+      }
     ],
     "directories": {
       "output": "dist-release"
@@ -120,7 +142,7 @@
   "author": "WordTap",
   "license": "MIT",
   "devDependencies": {
-    "electron": "^33.2.1",
+    "electron": "^45.7.0",
     "electron-builder": "^26.18.0",
     "electron-packager": "^17.1.2"
   },

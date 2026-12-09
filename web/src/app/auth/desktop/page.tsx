@@ -10,6 +10,7 @@ import { getAuthRedirectUrl, getSupabase, isSupabaseConfigured } from "@/lib/sup
 function DesktopAuthContent() {
   const searchParams = useSearchParams();
   const port = parseInt(searchParams.get("port") || "54321", 10);
+  const state = searchParams.get("state") || "";
   const [status, setStatus] = useState<"loading" | "redirecting" | "success" | "error">("loading");
   const [email, setEmail] = useState<string | null>(null);
   const [errorMessage, setErrorMessage] = useState<string | null>(null);
@@ -36,7 +37,7 @@ function DesktopAuthContent() {
 
         // If not signed in yet, initiate Google sign-in redirect
         if (!session) {
-          const callbackUrl = getAuthRedirectUrl(`/auth/callback?next=${encodeURIComponent(`/auth/desktop?port=${port}`)}`);
+          const callbackUrl = getAuthRedirectUrl(`/auth/callback?next=${encodeURIComponent(`/auth/desktop?port=${port}&state=${encodeURIComponent(state)}`)}`);
           const { error: signInErr } = await supabase.auth.signInWithOAuth({
             provider: "google",
             options: {
@@ -80,7 +81,7 @@ function DesktopAuthContent() {
         };
 
         // Construct direct loopback navigation URL (leaves HTTPS to avoid Mixed Content block)
-        const targetLoopback = `http://127.0.0.1:${port}/auth/callback#token_hash=${encodeURIComponent(tokenHash)}&type=magiclink&email=${encodeURIComponent(session.user.email || "")}&user_id=${encodeURIComponent(session.user.id || "")}`;
+        const targetLoopback = `http://127.0.0.1:${port}/auth/callback#token_hash=${encodeURIComponent(tokenHash)}&type=magiclink&state=${encodeURIComponent(state)}&email=${encodeURIComponent(session.user.email || "")}&user_id=${encodeURIComponent(session.user.id || "")}`;
         setLoopbackUrl(targetLoopback);
 
         // Also prepare Base64 token payload for 1-click manual fallback
@@ -115,7 +116,7 @@ function DesktopAuthContent() {
     return () => {
       active = false;
     };
-  }, [port]);
+  }, [port, state]);
 
   const handleCopyKey = () => {
     if (!authKey) return;

@@ -224,6 +224,7 @@ async function guardApiRequestPostgres(
   const ip = getClientIp(req).replace(/[^A-Za-z0-9:._-]/g, "_").slice(0, 64);
 
   const minute = await bumpSharedCounter(`rl:${routeKey}:${ip}`, maxPerMinute, 60);
+  if (!minute && perDay > 0 && process.env.NODE_ENV === "production") return NextResponse.json({ error: "Rate limit service temporarily unavailable." }, { status: 503, headers: getCorsHeaders(req) });
   if (minute && minute.hits > maxPerMinute) {
     const resetAt = minute.resetAt ?? now + 60_000;
     return minuteLimited(req, Math.max(1, Math.ceil((resetAt - now) / 1000)));
@@ -236,6 +237,7 @@ async function guardApiRequestPostgres(
       perDay,
       dayWindow,
     );
+    if (!day && process.env.NODE_ENV === "production") return NextResponse.json({ error: "Rate limit service temporarily unavailable." }, { status: 503, headers: getCorsHeaders(req) });
     if (day && day.hits > perDay) {
       return dayLimited(req, Math.max(1, dayWindow));
     }
@@ -281,21 +283,23 @@ export async function guardApiRequestShared(
       signal: AbortSignal.timeout(800),
       cache: "no-store",
     });
-    if (!res.ok) return null;
+    if (!res.ok) return guardApiRequestPostgres(req, routeKey, maxPerMinute, perDay);
     const data = (await res.json()) as Array<{ result?: unknown }>;
     const count = Number(data?.[0]?.result);
+    if (!Number.isFinite(count)) return guardApiRequestPostgres(req, routeKey, maxPerMinute, perDay);
     if (Number.isFinite(count) && count > maxPerMinute) {
       return minuteLimited(req, Math.max(1, 60 - Math.floor((now % 60_000) / 1000)));
     }
 
     if (perDay > 0) {
       const dayCount = Number(data?.[2]?.result);
+      if (!Number.isFinite(dayCount)) return guardApiRequestPostgres(req, routeKey, maxPerMinute, perDay);
       if (Number.isFinite(dayCount) && dayCount > perDay) {
         return dayLimited(req, Math.max(1, Math.ceil((nextUtcMidnight(now) - now) / 1000)));
       }
     }
   } catch {
-    // Fail open: a Redis outage must not take the API down.
+    return guardApiRequestPostgres(req, routeKey, maxPerMinute, perDay);
   }
   return null;
 }

@@ -9,6 +9,10 @@ contextBridge.exposeInMainWorld('WordTapAPI', {
     } catch {}
     return file.path || '';
   },
+  approveDroppedMedia: (file) => {
+    const filePath = webUtils.getPathForFile(file);
+    return filePath ? ipcRenderer.invoke('media:approve-drop', filePath) : Promise.resolve(false);
+  },
   openPlaylist: () => ipcRenderer.invoke("dialog:open-playlist"),
   openVideoFile: () => ipcRenderer.invoke('dialog:open-video'),
   getInitialFile: () => ipcRenderer.invoke('app:get-initial-file'),

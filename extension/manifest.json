@@ -14,8 +14,11 @@
     "https://translate.googleapis.com/*",
     "https://*.supabase.co/*",
     "https://api.ocr.space/*",
-    "file:///*",
-    "<all_urls>"
+    "https://suggestqueries.google.com/*",
+    "https://api.dictionaryapi.dev/*",
+    "https://dict.youdao.com/*",
+    "https://wordtap.app/*",
+    "https://wordtap.vercel.app/*"
   ],
   "background": {
     "service_worker": "background.js",

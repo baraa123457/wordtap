@@ -1,4 +1,4 @@
-const { app, BrowserWindow, Menu, ipcMain, dialog, shell, powerMonitor } = require('electron');
+const { app, BrowserWindow, Menu, ipcMain, dialog, shell, powerMonitor, safeStorage } = require('electron');
 const path = require('path');
 const fs = require('fs');
 const os = require('os');
@@ -269,7 +269,8 @@ function saveSubtitleToDisk(videoPath, rawFileName, langCode, content) {
         const videoDir = path.dirname(videoPath);
         if (fs.existsSync(videoDir)) {
           const targetPath = path.join(videoDir, cleanName);
-          fs.writeFileSync(targetPath, content, 'utf-8');
+          fs.writeFileSync(targetPath, content, {encoding:'utf-8', flag:'wx'});
+          approvedSubtitles.add(canonicalFile(targetPath));
           console.log(`Saved subtitle next to video: ${targetPath}`);
           return targetPath;
         }
@@ -283,7 +284,8 @@ function saveSubtitleToDisk(videoPath, rawFileName, langCode, content) {
       const downloadsDir = app.getPath('downloads');
       if (fs.existsSync(downloadsDir)) {
         const targetPath = path.join(downloadsDir, cleanName);
-        fs.writeFileSync(targetPath, content, 'utf-8');
+        fs.writeFileSync(targetPath, content, {encoding:'utf-8', flag:'wx'});
+          approvedSubtitles.add(canonicalFile(targetPath));
         console.log(`Saved subtitle in Downloads: ${targetPath}`);
         return targetPath;
       }
@@ -297,7 +299,8 @@ function saveSubtitleToDisk(videoPath, rawFileName, langCode, content) {
       fs.mkdirSync(subsDir, { recursive: true });
     }
     const targetPath = path.join(subsDir, cleanName);
-    fs.writeFileSync(targetPath, content, 'utf-8');
+    fs.writeFileSync(targetPath, content, {encoding:'utf-8', flag:'wx'});
+          approvedSubtitles.add(canonicalFile(targetPath));
     console.log(`Saved subtitle in AppData: ${targetPath}`);
     return targetPath;
   } catch (err) {
@@ -306,13 +309,33 @@ function saveSubtitleToDisk(videoPath, rawFileName, langCode, content) {
   }
 }
 
+const approvedMedia = new Set();
+const approvedSubtitles = new Set();
+function secureHandle(channel, handler) { ipcMain.handle(channel, (event, ...args) => { if (!trustedSender(event)) throw new Error("Untrusted IPC sender"); return handler(event, ...args); }); }
+function trustedSender(event) {
+  return mainWindow && event.sender === mainWindow.webContents && event.senderFrame === mainWindow.webContents.mainFrame;
+}
+function canonicalFile(filePath) {
+  try { return typeof filePath === 'string' && fs.statSync(filePath).isFile() ? fs.realpathSync(filePath) : null; } catch { return null; }
+}
+function approveMedia(filePath) {
+  const real = canonicalFile(filePath);
+  if (!real || !/\.(mp4|mkv|webm|mov|avi|m4v|ts|flv|wmv|m4a|mp3|mpg|mpeg)$/i.test(real)) return false;
+  approvedMedia.add(real); return true;
+}
+function mediaAllowed(filePath) { return approvedMedia.has(canonicalFile(filePath)); }
+function subtitleAllowed(filePath) {
+  const real = canonicalFile(filePath);
+  if (!real || !/\.(srt|vtt|sub)$/i.test(real)) return false;
+  return approvedSubtitles.has(real) || [...approvedMedia].some(media => media.replace(/\.[^/.]+$/, '').toLowerCase() === real.replace(/\.[^/.]+$/, '').toLowerCase());
+}
 function prepareFilePayload(filePath) {
   if (!filePath) return null;
   try {
     const resolvedPath = path.resolve(cleanPath(filePath));
     if (!fs.existsSync(resolvedPath)) return null;
     const stat = fs.statSync(resolvedPath);
-    if (!stat.isFile()) return null;
+    if (!stat.isFile() || !approveMedia(resolvedPath)) return null;
 
     // Check media history first to see if a subtitle, sync offset, and playback position were previously saved
     const cfg = readJsonFile(CONFIG_FILE, {});
@@ -326,7 +349,7 @@ function prepareFilePayload(filePath) {
     if (history) {
       subtitleDelayMs = typeof history.subtitleDelayMs === 'number' ? history.subtitleDelayMs : 0;
       savedTime = typeof history.savedTime === 'number' ? history.savedTime : 0;
-      if (history.subPath && fs.existsSync(history.subPath)) {
+      if (history.subPath && subtitleAllowed(history.subPath)) {
         subFile = history.subPath;
         try {
           subContent = fs.readFileSync(subFile, 'utf-8');
@@ -368,47 +391,10 @@ if (initialArgPath) {
 
 // Deep link protocol handler for wordtap://auth
 let activeOAuthResolver = null;
+let activeOAuthState = null;
+let activeOAuthRejecter = null;
 
-function handleDeepLinkUrl(rawUrl) {
-  if (!rawUrl || typeof rawUrl !== 'string' || !rawUrl.startsWith('wordtap://')) return false;
-  try {
-    const urlObj = new URL(rawUrl.replace(/^wordtap:\/\//, 'http://dummy/'));
-    const params = urlObj.searchParams;
-    const accessToken = params.get('access_token');
-    const refreshToken = params.get('refresh_token');
-    const email = params.get('email');
-    const userId = params.get('user_id');
-
-    if (accessToken && email) {
-      const session = {
-        access_token: accessToken,
-        refresh_token: refreshToken || '',
-        expires_at: Math.floor(Date.now() / 1000) + 3600,
-        email: email,
-        user_id: userId || '',
-        // Desktop-owned session: never shared with the website's refresh token.
-        owned: true,
-      };
-
-      if (activeOAuthResolver) {
-        activeOAuthResolver(session);
-        activeOAuthResolver = null;
-      }
-
-      if (mainWindow && !mainWindow.isDestroyed()) {
-        if (mainWindow.isMinimized()) mainWindow.restore();
-        mainWindow.show();
-        mainWindow.focus();
-        mainWindow.flashFrame(false);
-        mainWindow.webContents.send('app:auth-session', session);
-      }
-      return true;
-    }
-  } catch (err) {
-    console.warn('Failed to parse deep link url:', err);
-  }
-  return false;
-}
+function handleDeepLinkUrl(rawUrl) { return false; }
 
 const gotTheLock = app.requestSingleInstanceLock();
 if (!gotTheLock) {
@@ -464,7 +450,12 @@ function readJsonFile(filePath, defaultValue) {
   try {
     if (fs.existsSync(filePath)) {
       const raw = fs.readFileSync(filePath, 'utf-8').replace(/^\uFEFF/, '');
-      return JSON.parse(raw);
+      const parsed = JSON.parse(raw);
+      if (filePath === CONFIG_FILE && parsed.encryptedSession) {
+        try { parsed.session = safeStorage.isEncryptionAvailable() ? JSON.parse(safeStorage.decryptString(Buffer.from(parsed.encryptedSession, 'base64'))) : null; } catch { parsed.session = null; }
+        delete parsed.encryptedSession;
+      }
+      return parsed;
     }
   } catch (err) {
     console.error(`Error reading ${filePath}:`, err);
@@ -474,7 +465,14 @@ function readJsonFile(filePath, defaultValue) {
 
 function writeJsonFile(filePath, data) {
   try {
-    fs.writeFileSync(filePath, JSON.stringify(data, null, 2), 'utf-8');
+    if (filePath === CONFIG_FILE) {
+      data = {...data};
+      if (data.session) {
+        if (safeStorage.isEncryptionAvailable()) data.encryptedSession = safeStorage.encryptString(JSON.stringify(data.session)).toString('base64');
+        delete data.session;
+      }
+    }
+    fs.writeFileSync(filePath, JSON.stringify(data, null, 2), {encoding:'utf-8', mode:0o600});
     return true;
   } catch (err) {
     console.error(`Error writing ${filePath}:`, err);
@@ -496,9 +494,9 @@ function createWindow() {
       preload: path.join(__dirname, 'preload.js'),
       contextIsolation: true,
       nodeIntegration: false,
-      webSecurity: false, // Allows streaming local video and audio files from hard drive
+      webSecurity: true,
       backgroundThrottling: false,
-      sandbox: false
+      sandbox: true
     }
   });
 
@@ -526,6 +524,9 @@ function createWindow() {
     }
   });
 
+  mainWindow.webContents.setWindowOpenHandler(() => ({ action: 'deny' }));
+  mainWindow.webContents.on('will-navigate', (event) => event.preventDefault());
+  mainWindow.webContents.session.setPermissionRequestHandler((_contents, _permission, callback) => callback(false));
   mainWindow.loadFile('index.html');
 
   mainWindow.on('closed', () => {
@@ -558,7 +559,7 @@ app.on('window-all-closed', () => {
 });
 
 // IPC: Initial File for "Open with", File Association, or Resume Last Session
-ipcMain.handle('app:get-initial-file', async () => {
+secureHandle('app:get-initial-file', async () => {
   if (pendingFilePayload) {
     const payload = pendingFilePayload;
     pendingFilePayload = null;
@@ -570,9 +571,10 @@ ipcMain.handle('app:get-initial-file', async () => {
     const cfg = readJsonFile(CONFIG_FILE, {});
     if (cfg.lastMedia && cfg.lastMedia.filePath && fs.existsSync(cfg.lastMedia.filePath)) {
       const last = cfg.lastMedia;
+      if (!approveMedia(last.filePath)) return null;
       let subFile = last.subPath || null;
       let subContent = null;
-      if (subFile && fs.existsSync(subFile)) {
+      if (subFile && subtitleAllowed(subFile)) {
         try {
           subContent = fs.readFileSync(subFile, 'utf-8');
         } catch {}
@@ -599,7 +601,8 @@ ipcMain.handle('app:get-initial-file', async () => {
 });
 
 function persistMediaSession(sessionData) {
-  if (!sessionData || !sessionData.filePath) return false;
+  if (!sessionData || !mediaAllowed(sessionData.filePath)) return false;
+  if (sessionData.subPath && !subtitleAllowed(sessionData.subPath)) sessionData = {...sessionData, subPath: null};
   try {
     const cfg = readJsonFile(CONFIG_FILE, {});
     if (!cfg.mediaHistory) cfg.mediaHistory = {};
@@ -631,24 +634,25 @@ function persistMediaSession(sessionData) {
 }
 
 // IPC: Media Session & Subtitle Sync Persistence
-ipcMain.handle('app:save-media-session', async (_event, sessionData) => {
+secureHandle('app:save-media-session', async (_event, sessionData) => {
   const ok = persistMediaSession(sessionData);
   return { ok };
 });
 
 ipcMain.on('app:save-media-session-sync', (event, sessionData) => {
-  const ok = persistMediaSession(sessionData);
-  event.returnValue = ok;
+  event.returnValue = trustedSender(event) && persistMediaSession(sessionData);
 });
 
-ipcMain.handle('app:get-media-history', async (_event, filePath) => {
+secureHandle('app:get-media-history', async (_event, filePath) => {
+  if (!mediaAllowed(filePath)) return null;
   if (!filePath) return null;
   const cfg = readJsonFile(CONFIG_FILE, {});
   return (cfg.mediaHistory && cfg.mediaHistory[filePath]) || null;
 });
 
 // IPC: Open Video File Dialog
-ipcMain.handle('dialog:open-video', async () => {
+secureHandle('media:approve-drop', async (_event, filePath) => approveMedia(filePath));
+secureHandle('dialog:open-video', async () => {
   if (!mainWindow) return null;
   const result = await dialog.showOpenDialog(mainWindow, {
     title: 'Open Media File (WordTap VLC)',
@@ -663,7 +667,7 @@ ipcMain.handle('dialog:open-video', async () => {
   return prepareFilePayload(result.filePaths[0]);
 });
 
-ipcMain.handle('dialog:open-playlist', async (event) => {
+secureHandle('dialog:open-playlist', async (event) => {
   if (!mainWindow || event.sender !== mainWindow.webContents || event.senderFrame !== mainWindow.webContents.mainFrame) return [];
   const result = await dialog.showOpenDialog(mainWindow, {
     title: 'Add media to playlist', properties: ['openFile', 'multiSelections'],
@@ -673,7 +677,7 @@ ipcMain.handle('dialog:open-playlist', async (event) => {
   return Promise.all(result.filePaths.slice(0, 100).map(prepareFilePayload));
 });
 // IPC: Open Subtitle File Dialog
-ipcMain.handle('dialog:open-subtitle', async () => {
+secureHandle('dialog:open-subtitle', async () => {
   if (!mainWindow) return null;
   const result = await dialog.showOpenDialog(mainWindow, {
     title: 'Open Subtitle File (.srt or .vtt)',
@@ -686,6 +690,7 @@ ipcMain.handle('dialog:open-subtitle', async () => {
 
   if (result.canceled || result.filePaths.length === 0) return null;
   const filePath = result.filePaths[0];
+  if (/\.(srt|vtt|sub)$/i.test(filePath)) approvedSubtitles.add(canonicalFile(filePath));
 
   try {
     const content = fs.readFileSync(filePath, 'utf-8');
@@ -701,7 +706,8 @@ ipcMain.handle('dialog:open-subtitle', async () => {
 });
 
 // IPC: Read Subtitle from Path (e.g. from drag & drop)
-ipcMain.handle('fs:read-subtitle', async (_event, filePath) => {
+secureHandle('fs:read-subtitle', async (_event, filePath) => {
+  if (!subtitleAllowed(filePath)) return null;
   try {
     if (fs.existsSync(filePath)) {
       const content = fs.readFileSync(filePath, 'utf-8');
@@ -718,11 +724,11 @@ ipcMain.handle('fs:read-subtitle', async (_event, filePath) => {
 });
 
 // IPC: Saved Words Management
-ipcMain.handle('storage:get-words', async () => {
+secureHandle('storage:get-words', async () => {
   return readJsonFile(SAVED_WORDS_FILE, []);
 });
 
-ipcMain.handle('storage:save-word', async (_event, wordEntry) => {
+secureHandle('storage:save-word', async (_event, wordEntry) => {
   const words = readJsonFile(SAVED_WORDS_FILE, []);
   const existingIndex = words.findIndex(
     w => w.text.toLowerCase() === wordEntry.text.toLowerCase()
@@ -749,7 +755,7 @@ ipcMain.handle('storage:save-word', async (_event, wordEntry) => {
   return { ok: true, total: words.length };
 });
 
-ipcMain.handle('storage:update-word', async (_event, { oldText, updates }) => {
+secureHandle('storage:update-word', async (_event, { oldText, updates }) => {
   const words = readJsonFile(SAVED_WORDS_FILE, []);
   const prevLower = String(oldText || '').trim().toLowerCase();
   const idx = words.findIndex(w => (w.text || '').trim().toLowerCase() === prevLower);
@@ -783,7 +789,7 @@ ipcMain.handle('storage:update-word', async (_event, { oldText, updates }) => {
   return { ok: true, word: words[idx], total: deduped.length };
 });
 
-ipcMain.handle('storage:delete-word', async (_event, wordText) => {
+secureHandle('storage:delete-word', async (_event, wordText) => {
   if (!wordText || typeof wordText !== 'string') return { ok: false, error: 'Invalid word' };
   const target = wordText.trim().toLowerCase();
   const words = readJsonFile(SAVED_WORDS_FILE, []);
@@ -793,7 +799,7 @@ ipcMain.handle('storage:delete-word', async (_event, wordText) => {
 });
 
 // IPC: User Account Configuration
-ipcMain.handle('storage:get-config', async () => {
+secureHandle('storage:get-config', async () => {
   const cfg = readJsonFile(CONFIG_FILE, {
     session: null,
     targetLang: 'ar',
@@ -810,20 +816,22 @@ ipcMain.handle('storage:get-config', async () => {
     subFontWeight: '700',
     subBottomOffset: 46
   });
+  if (cfg.session) writeJsonFile(CONFIG_FILE, cfg);
   cfg.subtitleDelayMs = 0; // Always initialize subtitle sync at 0ms
   return cfg;
 });
 
-ipcMain.handle('storage:save-config', async (_event, newConfig) => {
+secureHandle('storage:save-config', async (_event, newConfig) => {
   const current = readJsonFile(CONFIG_FILE, {});
-  const merged = { ...current, ...newConfig };
+  const {mediaHistory, lastMedia, encryptedSession, ...settings} = newConfig || {};
+  const merged = { ...current, ...settings };
   delete merged.subtitleDelayMs; // Subtitle delay is strictly per-video and always resets to 0ms
   writeJsonFile(CONFIG_FILE, merged);
   return merged;
 });
 
 // IPC: Shell
-ipcMain.handle('shell:open-external', async (_event, url) => {
+secureHandle('shell:open-external', async (_event, url) => {
   if (url && (url.startsWith('https://') || url.startsWith('http://'))) {
     shell.openExternal(url);
   }
@@ -831,23 +839,26 @@ ipcMain.handle('shell:open-external', async (_event, url) => {
 
 // IPC: Google OAuth via Loopback Server & Web Bridge
 let activeOAuthServer = null;
+const SUPABASE_AUTH_URL = 'https://vjjilwbhvoxfigrokqch.supabase.co';
+    const SUPABASE_ANON_KEY = 'sb_publishable_YzMg6sNWjpwwfP2T-apa-Q_c3EHVBNa';
 
-ipcMain.handle('auth:sign-in-google', async () => {
+secureHandle('auth:sign-in-google', async () => {
   return new Promise((resolve, reject) => {
     if (activeOAuthServer) {
       try { activeOAuthServer.close(); } catch {}
       activeOAuthServer = null;
     }
 
+    activeOAuthState = crypto.randomBytes(32).toString("hex");
+    const oauthState = activeOAuthState;
     activeOAuthResolver = resolve;
     activeOAuthRejecter = reject;
 
-    const SUPABASE_AUTH_URL = 'https://vjjilwbhvoxfigrokqch.supabase.co';
-    const SUPABASE_ANON_KEY = 'sb_publishable_YzMg6sNWjpwwfP2T-apa-Q_c3EHVBNa';
     const candidatePorts = [54321, 54322, 54323, 54324, 54325];
 
     let timer = null;
     let resolved = false;
+    let claimed = false;
 
     const cleanup = () => {
       if (timer) clearTimeout(timer);
@@ -857,12 +868,13 @@ ipcMain.handle('auth:sign-in-google', async () => {
       }
       activeOAuthResolver = null;
       activeOAuthRejecter = null;
+      activeOAuthState = null;
     };
 
     const handler = async (req, res) => {
       try {
         // Handle CORS & Private Network Access for Web App Handoff
-        res.setHeader('Access-Control-Allow-Origin', '*');
+        res.setHeader('Access-Control-Allow-Origin', 'http://127.0.0.1:' + req.socket.localPort);
         res.setHeader('Access-Control-Allow-Methods', 'GET, POST, OPTIONS');
         res.setHeader('Access-Control-Allow-Headers', 'Content-Type, Authorization');
         res.setHeader('Access-Control-Allow-Private-Network', 'true');
@@ -936,43 +948,18 @@ ipcMain.handle('auth:sign-in-google', async () => {
 
         if (reqUrl.pathname === '/auth-exchange' && req.method === 'POST') {
           let bodyStr = '';
-          req.on('data', chunk => { bodyStr += chunk; });
+          req.on('data', chunk => { bodyStr += chunk; if (bodyStr.length > 16384) req.destroy(); });
           req.on('end', async () => {
             try {
               const body = JSON.parse(bodyStr || '{}');
 
-              // If session was delivered directly from web handoff
-              if (body.access_token && body.email) {
-                const session = {
-                  access_token: body.access_token,
-                  refresh_token: body.refresh_token || '',
-                  expires_at: body.expires_at || (Math.floor(Date.now() / 1000) + (body.expires_in || 3600)),
-                  email: body.email,
-                  user_id: body.user_id || ''
-                };
-
-                res.writeHead(200, { 'Content-Type': 'application/json' });
-                res.end(JSON.stringify({ ok: true, email: session.email }));
-
-                cleanup();
-
-                if (mainWindow && !mainWindow.isDestroyed()) {
-                  if (mainWindow.isMinimized()) mainWindow.restore();
-                  mainWindow.show();
-                  mainWindow.focus();
-                  mainWindow.flashFrame(false);
-                  mainWindow.webContents.send('app:auth-session', session);
-                }
-
-                if (!resolved) {
-                  resolved = true;
-                  resolve(session);
-                }
-                return;
+              const params = new URLSearchParams(body.hash || body.search || '');
+              if (!activeOAuthState || params.get('state') !== oauthState || activeOAuthState !== oauthState || resolved || claimed) {
+                res.writeHead(403, { 'Content-Type': 'application/json' });
+                return res.end(JSON.stringify({ok:false,error:'Invalid authentication state'}));
               }
 
-              const params = new URLSearchParams(body.hash || body.search || '');
-
+              claimed = true;
               const errorDesc = params.get('error_description') || params.get('error');
               if (errorDesc) {
                 res.writeHead(400, { 'Content-Type': 'application/json' });
@@ -1119,7 +1106,7 @@ ipcMain.handle('auth:sign-in-google', async () => {
         }, 120000);
 
         // Open official Web App Desktop Auth bridge (100% permitted by Supabase redirect whitelist)
-        const authUrl = `https://wordtap.vercel.app/auth/desktop?port=${port}`;
+        const authUrl = `https://wordtap.vercel.app/auth/desktop?port=${port}&state=${oauthState}`;
         shell.openExternal(authUrl);
       });
     }
@@ -1128,8 +1115,8 @@ ipcMain.handle('auth:sign-in-google', async () => {
   });
 });
 
-ipcMain.handle('auth:import-session-key', async (_event, keyString) => {
- if (!keyString || typeof keyString !== 'string') {
+secureHandle('auth:import-session-key', async (_event, keyString) => {
+ if (!keyString || typeof keyString !== 'string' || keyString.length > 16384) {
  throw new Error('Please enter a valid sign-in key.');
  }
  try {
@@ -1160,35 +1147,25 @@ ipcMain.handle('auth:import-session-key', async (_event, keyString) => {
  };
  }
 
- if (!data.access_token || !data.email) {
- throw new Error('Invalid key: missing access credentials.');
- }
- const session = {
- access_token: data.access_token,
- refresh_token: data.refresh_token || '',
- expires_at: data.expires_at || (Math.floor(Date.now() / 1000) + (data.expires_in || 3600)),
- email: data.email,
- user_id: data.user_id || ''
- };
- return session;
+ throw new Error('Use a fresh one-time sign-in key from WordTap.');
  } catch (err) {
  throw new Error('Could not parse sign-in key: ' + (err.message || 'Invalid format'));
  }
  });
 
-ipcMain.handle('app:quit', async () => {
+secureHandle('app:quit', async () => {
   app.quit();
 });
 
 // IPC: Native Fullscreen Window Management
-ipcMain.handle('window:toggle-fullscreen', async () => {
+secureHandle('window:toggle-fullscreen', async () => {
   if (!mainWindow) return false;
   const isFS = mainWindow.isFullScreen();
   mainWindow.setFullScreen(!isFS);
   return !isFS;
 });
 
-ipcMain.handle('window:is-fullscreen', async () => {
+secureHandle('window:is-fullscreen', async () => {
   return mainWindow ? mainWindow.isFullScreen() : false;
 });
 
@@ -1203,6 +1180,7 @@ function probeAudio(filePath) {
     }
 
     let resolved = false;
+    let claimed = false;
     const safeResolve = (data) => {
       if (!resolved) {
         resolved = true;
@@ -1417,12 +1395,12 @@ function transcodeAudio(filePath) {
   });
 }
 
-ipcMain.handle('audio:probe', async (_event, filePath) => {
-  return probeAudio(filePath);
+secureHandle('audio:probe', async (_event, filePath) => {
+  return mediaAllowed(filePath) ? probeAudio(filePath) : null;
 });
 
-ipcMain.handle('audio:transcode', async (_event, filePath) => {
-  return transcodeAudio(filePath);
+secureHandle('audio:transcode', async (_event, filePath) => {
+  return mediaAllowed(filePath) ? transcodeAudio(filePath) : null;
 });
 
 // ==========================================
@@ -1432,6 +1410,7 @@ ipcMain.handle('audio:transcode', async (_event, filePath) => {
 let audioServer = null;
 let audioServerPort = 0;
 let currentAudioProc = null;
+const audioCapability = crypto.randomBytes(32).toString("hex");
 
 function startAudioServer() {
   if (audioServer) return;
@@ -1439,7 +1418,7 @@ function startAudioServer() {
   audioServer = http.createServer((req, res) => {
     try {
       const parsedUrl = new URL(req.url, 'http://127.0.0.1');
-      if (parsedUrl.pathname !== '/audio') {
+      if (req.method !== 'GET' || parsedUrl.pathname !== '/audio' || parsedUrl.searchParams.get('cap') !== audioCapability) {
         res.writeHead(404);
         return res.end();
       }
@@ -1450,7 +1429,7 @@ function startAudioServer() {
       const trackIndex = (trackParam !== null && trackParam !== '') ? parseInt(trackParam, 10) : 0;
       const safeTrackIndex = (!isNaN(trackIndex) && trackIndex >= 0) ? trackIndex : 0;
 
-      if (!filePath || !fs.existsSync(filePath)) {
+      if (!mediaAllowed(filePath) || !Number.isFinite(startTime) || startTime < 0 || safeTrackIndex > 100) {
         res.writeHead(404);
         return res.end('File not found');
       }
@@ -1524,7 +1503,8 @@ function startAudioServer() {
   });
 }
 
-ipcMain.handle('audio:get-stream-url', async (_event, { filePath, startTime, trackIndex }) => {
+secureHandle('audio:get-stream-url', async (_event, { filePath, startTime, trackIndex }) => {
+  if (!mediaAllowed(filePath) || !Number.isFinite(Number(startTime || 0))) return null;
   if (!audioServerPort) {
     startAudioServer();
     for (let i = 0; i < 20 && !audioServerPort; i++) {
@@ -1533,7 +1513,7 @@ ipcMain.handle('audio:get-stream-url', async (_event, { filePath, startTime, tra
   }
   if (!audioServerPort) return null;
   const track = (typeof trackIndex === 'number' && trackIndex >= 0) ? `&track=${trackIndex}` : '';
-  return `http://127.0.0.1:${audioServerPort}/audio?file=${encodeURIComponent(filePath)}&t=${startTime || 0}${track}&_=${Date.now()}`;
+  return `http://127.0.0.1:${audioServerPort}/audio?cap=${audioCapability}&file=${encodeURIComponent(filePath)}&t=${startTime || 0}${track}&_=${Date.now()}`;
 });
 
 // ==========================================
@@ -1608,12 +1588,12 @@ function getValidToken() {
   });
 }
 
-ipcMain.handle('vlsub:calculate-hash', async (_event, filePath) => {
+secureHandle('vlsub:calculate-hash', async (_event, filePath) => {
   if (!filePath || !fs.existsSync(filePath)) return null;
-  return computeOpenSubtitlesHash(filePath);
+  return mediaAllowed(filePath) ? computeOpenSubtitlesHash(filePath) : null;
 });
 
-ipcMain.handle('vlsub:search', async (_event, params) => {
+secureHandle('vlsub:search', async (_event, params) => {
   try {
     const token = await getValidToken();
     const client = getOpenSubtitlesClient();
@@ -1660,7 +1640,7 @@ ipcMain.handle('vlsub:search', async (_event, params) => {
   }
 });
 
-ipcMain.handle('vlsub:download', async (_event, params) => {
+secureHandle('vlsub:download', async (_event, params) => {
   try {
     let subId;
     let videoPath = null;
@@ -1670,8 +1650,9 @@ ipcMain.handle('vlsub:download', async (_event, params) => {
     if (typeof params === 'object' && params !== null) {
       subId = params.subId;
       videoPath = params.videoPath || null;
+      if (videoPath && !mediaAllowed(videoPath)) return {ok:false,error:"Unapproved media path"};
       fileName = params.fileName || fileName;
-      langCode = params.langCode || langCode;
+      langCode = String(params.langCode || langCode).replace(/[^a-zA-Z0-9_-]/g, "").slice(0, 12);
     } else {
       subId = params;
     }
@@ -1691,7 +1672,7 @@ ipcMain.handle('vlsub:download', async (_event, params) => {
         try {
           const rawBase64 = res.data[0].data;
           const gzBuf = Buffer.from(rawBase64, 'base64');
-          const unzipped = zlib.gunzipSync(gzBuf).toString('utf-8');
+          const unzipped = zlib.gunzipSync(gzBuf, {maxOutputLength: 8 * 1024 * 1024}).toString('utf-8');
 
           // Download & save the .srt file directly to disk (matching VLC behavior)
           const savedPath = saveSubtitleToDisk(videoPath, fileName, langCode, unzipped);

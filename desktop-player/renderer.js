@@ -1623,7 +1623,7 @@
         html += `<span class="wt-word" data-idx="${wordIdx}" data-word="${cleanWord}" data-raw="${tok}">${tok}</span>`;
         wordIdx++;
       } else {
-        html += `<span class="wt-punct">${tok}</span>`;
+        html += `<span class="wt-punct">${tok.replace(/[&<>"']/g, c => ({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"}[c]))}</span>`;
       }
     }
     html += '</div>';
@@ -1820,10 +1820,16 @@
     const highlightRegex = overridePhrase
       ? new RegExp(escapedRaw, 'i')
       : new RegExp(`\\b(${escapedRaw})\\b`, 'i');
-    popoverContextBox.innerHTML = contextSentence.replace(
-      highlightRegex,
-      '<strong class="popover-context-keyword">$&</strong>'
-    );
+    const match = highlightRegex.exec(contextSentence);
+    popoverContextBox.replaceChildren();
+    if (match) {
+      const strong = document.createElement('strong');
+      strong.className = 'popover-context-keyword';
+      strong.textContent = match[0];
+      popoverContextBox.append(document.createTextNode(contextSentence.slice(0, match.index)), strong, document.createTextNode(contextSentence.slice(match.index + match[0].length)));
+    } else {
+      popoverContextBox.textContent = contextSentence;
+    }
 
     const isAlreadySaved = savedWords.some(w => (w.text || '').toLowerCase() === cleanWord.toLowerCase());
     if (isAlreadySaved) {
@@ -4881,6 +4887,7 @@
           const fileUrl = URL.createObjectURL(file);
           const droppedPath = (window.WordTapAPI && window.WordTapAPI.getPathForFile) ? window.WordTapAPI.getPathForFile(file) : (file.path || '');
           
+          if (droppedPath) await window.WordTapAPI.approveDroppedMedia(file);
           let hist = null;
           if (droppedPath && window.WordTapAPI && window.WordTapAPI.getMediaHistory) {
             try {
