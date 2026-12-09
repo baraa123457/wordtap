@@ -1598,14 +1598,14 @@ const OCR_LANG_MAP = {
 };
 
 async function recognizeTextFromImage(imageBase64, srcLang = "en") {
-  // 1. Try local/configured WordTap server first if reachable (max 3s timeout)
+  // 1. Try local/configured WordTap server first if reachable (allows cold OCR initialization)
   const webUrl = await getWebsiteUrl();
   try {
     const localRes = await fetch(`${webUrl}/api/ocr`, {
       method: "POST",
       headers: { "Content-Type": "application/json" },
       body: JSON.stringify({ image: imageBase64, lang: srcLang }),
-      signal: AbortSignal.timeout(3000),
+      signal: AbortSignal.timeout(29000),
     });
     if (localRes.ok) {
       const data = await localRes.json();
@@ -1665,7 +1665,7 @@ async function recognizeTextFromImage(imageBase64, srcLang = "en") {
 async function processOcrAndTranslate(imageBase64, target = "ar", srcLang = "auto") {
   const extractedText = await Promise.race([
     recognizeTextFromImage(imageBase64, srcLang),
-    new Promise((_, reject) => setTimeout(() => reject(new Error('OCR timeout')), 15000))
+    new Promise((_, reject) => setTimeout(() => reject(new Error('OCR timeout')), 38000))
   ]);
   if (!extractedText) {
     throw new Error("No readable text detected in the selected area.");
