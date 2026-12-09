@@ -56,6 +56,7 @@ export function MissingWordExercise({
 }) {
   const inputRef = useRef<HTMLInputElement>(null);
   const hintButtonRef = useRef<HTMLButtonElement>(null);
+  const nextClipButtonRef = useRef<HTMLButtonElement>(null);
   const [answer, setAnswer] = useState("");
   const [wrongAttempts, setWrongAttempts] = useState(0);
   const [hintClicks, setHintClicks] = useState(0);
@@ -110,7 +111,7 @@ export function MissingWordExercise({
   };
 
   useEffect(() => {
-    if (state === "correct") return;
+    if (state === "correct" && (!isVideoMode || !hasMoreExamples || !onNextExample)) return;
     let armed = false;
     const allowed = (event: KeyboardEvent) => {
       const target = event.target;
@@ -126,9 +127,11 @@ export function MissingWordExercise({
       if (event.key !== "Control") return;
       const activate = armed;
       armed = false;
-      if (activate && allowed(event) && !event.ctrlKey && !event.altKey && !event.shiftKey && !event.metaKey && hintButtonRef.current) {
+      if (activate && allowed(event) && !event.ctrlKey && !event.altKey && !event.shiftKey && !event.metaKey) {
+        const button = state === "correct" ? nextClipButtonRef.current : hintButtonRef.current;
+        if (!button || button.disabled) return;
         event.preventDefault();
-        hintButtonRef.current.click();
+        button.click();
       }
     };
     const reset = () => { armed = false; };
@@ -140,7 +143,7 @@ export function MissingWordExercise({
       window.removeEventListener("keyup", keyUp);
       window.removeEventListener("blur", reset);
     };
-  }, [state]);
+  }, [state, isVideoMode, hasMoreExamples, onNextExample]);
 
   const closenessTip = useMemo(() => {
     const cleanGuess = answer.trim().toLowerCase();
@@ -511,9 +514,13 @@ export function MissingWordExercise({
               <button
                 type="button"
                 onClick={onNextExample}
+                ref={isVideoMode ? nextClipButtonRef : undefined}
+                aria-keyshortcuts={isVideoMode ? "Control" : undefined}
+                title={isVideoMode ? "Press and release Ctrl for the next clip" : undefined}
                 className="btn min-h-10 px-3.5 text-xs sm:text-sm font-semibold cursor-pointer"
               >
                 {isVideoMode ? "Next clip →" : "Another example →"}
+                {isVideoMode && <kbd className="ml-1 rounded border border-line px-1 text-[10px]">Ctrl</kbd>}
               </button>
             ) : null}
             <button
