@@ -34,6 +34,16 @@ export function inferContextualWordRole(sentence: string, word: string, partOfSp
 }
 
 const examples: Record<string, string[]> = {
+  resiliency: [
+    "Her resiliency helped her overcome the challenges of university life.",
+    "The team showed remarkable resiliency after losing its first match.",
+    "Building resiliency can help students cope with stress and setbacks.",
+  ],
+  resilience: [
+    "Her resilience helped her overcome the challenges of university life.",
+    "The team showed remarkable resilience after losing its first match.",
+    "Building resilience can help students cope with stress and setbacks.",
+  ],
   accumulated: [
     "I accumulated a lot of knowledge over the years.",
     "I want to finish all my accumulated work.",

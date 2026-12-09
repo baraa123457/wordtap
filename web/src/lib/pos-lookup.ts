@@ -10,8 +10,10 @@ const failedUntil = new Map<string, number>();
 type PosWord = Pick<Word, "text" | "part_of_speech" | "src_lang">;
 const posKey = (word: PosWord) => `${word.src_lang || "en"}:${word.text.trim().toLowerCase()}`;
 
+const englishPosFallback: ReadonlyMap<string, string> = new Map([["resiliency", "noun"], ["resilience", "noun"]]);
+
 export function cachedPartOfSpeech(word: PosWord): string {
-  return (word.part_of_speech || "").trim() || posCache.get(posKey(word)) || "";
+  return (word.part_of_speech || "").trim() || posCache.get(posKey(word)) || ((word.src_lang || "en") === "en" ? englishPosFallback.get(word.text.trim().toLowerCase()) : undefined) || "";
 }
 
 export async function preloadPartsOfSpeech(words: PosWord[]): Promise<void> {
@@ -72,7 +74,7 @@ export function usePartOfSpeech(word: Pick<Word, "text" | "part_of_speech" | "sr
 
   useEffect(() => {
     setFetchedPos(null);
-    if (existing || !text) return;
+    if (existing || !text || (srcLang === "en" && englishPosFallback.has(text.trim().toLowerCase()))) return;
     const cached = posCache.get(`${srcLang}:${text.trim().toLowerCase()}`);
     if (cached !== undefined) {
       setFetchedPos({ key, pos: cached });

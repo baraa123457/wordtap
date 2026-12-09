@@ -17,6 +17,16 @@ describe("review part-of-speech preparation", () => {
     expect(fetchMock).toHaveBeenCalledTimes(1);
   });
 
+  it("recognizes resiliency and resilience without a remote dictionary", async () => {
+    const fetchMock = vi.fn();
+    vi.stubGlobal("fetch", fetchMock);
+    const words = ["Resiliency", "resilience"].map(text => ({ text, src_lang: "en", part_of_speech: null }));
+    await preloadPartsOfSpeech(words);
+    expect(words.map(cachedPartOfSpeech)).toEqual(["noun", "noun"]);
+    expect(fetchMock).not.toHaveBeenCalled();
+    expect(cachedPartOfSpeech({ ...words[0], src_lang: "de" })).toBe("");
+  });
+
   it("uses saved labels without fetching", async () => {
     const fetchMock = vi.fn();
     vi.stubGlobal("fetch", fetchMock);
