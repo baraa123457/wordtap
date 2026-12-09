@@ -534,6 +534,13 @@
 
   const isMacPlatform = typeof navigator !== 'undefined' && /Mac|iPhone|iPad|iPod/i.test(navigator.platform || navigator.userAgent || '');
 
+  let equalizerNodes = [];
+  function setEqualizer(values) {
+    ensureAudioNodes(true);
+    if (!equalizerNodes.length) return false;
+    equalizerNodes.forEach((node, i) => node.gain.setTargetAtTime(Math.max(-12, Math.min(12, Number(values[i]) || 0)), audioContext.currentTime, 0.03));
+    return true;
+  }
   function ensureAudioNodes(forceCreate = false) {
     try {
       // On macOS CoreAudio, avoid hijacking <video>/<audio> through Web Audio API
@@ -553,6 +560,8 @@
           outputLimiter.attack.value = 0.003;
           outputLimiter.release.value = 0.15;
           outputLimiter.connect(audioContext.destination);
+          equalizerNodes = [100, 300, 1000, 3000, 10000].map(f => { const n = audioContext.createBiquadFilter(); n.type = "peaking"; n.frequency.value = f; n.Q.value = 1; return n; });
+          equalizerNodes.forEach((n, i) => n.connect(equalizerNodes[i + 1] || outputLimiter));
 
           // CRITICAL FOR 5.1 / 7.1 DIALOGUE REPRODUCTION:
           // Ensure the audio destination is explicitly configured for stereo output with speaker downmixing.
@@ -590,7 +599,7 @@
         videoGainNode.channelInterpretation = 'speakers';
 
         videoSourceNode.connect(videoGainNode);
-        videoGainNode.connect(outputLimiter || audioContext.destination);
+        videoGainNode.connect(equalizerNodes[0] || outputLimiter || audioContext.destination);
       }
 
       if (audioContext && !compatibleAudioSourceNode && compatibleAudio) {
@@ -602,7 +611,7 @@
         compatibleAudioGainNode.channelInterpretation = 'speakers';
 
         compatibleAudioSourceNode.connect(compatibleAudioGainNode);
-        compatibleAudioGainNode.connect(outputLimiter || audioContext.destination);
+        compatibleAudioGainNode.connect(equalizerNodes[0] || outputLimiter || audioContext.destination);
       }
     } catch (e) {
       console.warn('AudioContext / GainNode setup:', e);
@@ -5113,4 +5122,5 @@
 
   setupAuthGate();
   init();
+  window.WordTapPlaybackTools.mount({video, getFileKey: () => currentFilePath, getCue: () => currentCue && ({start: currentCue.start + subtitleDelayMs / 1000, end: currentCue.end + subtitleDelayMs / 1000}), seek: t => { if (isAudioTranscoded && currentFilePath) scheduleLiveAudioResync(t); video.currentTime = t; }, setSpeed: setPlaybackSpeed, setEqualizer, pickFiles: () => window.WordTapAPI.openPlaylist(), playFile: res => playVideoFile(res.fileUrl, res.fileName, res.subContent, res.filePath, res.subtitleDelayMs || 0, res.savedTime || 0, res.subFile), formatTime, toast: showToast, closeMenus: closeAllMenus});
 })();

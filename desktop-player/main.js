@@ -663,6 +663,15 @@ ipcMain.handle('dialog:open-video', async () => {
   return prepareFilePayload(result.filePaths[0]);
 });
 
+ipcMain.handle('dialog:open-playlist', async (event) => {
+  if (!mainWindow || event.sender !== mainWindow.webContents || event.senderFrame !== mainWindow.webContents.mainFrame) return [];
+  const result = await dialog.showOpenDialog(mainWindow, {
+    title: 'Add media to playlist', properties: ['openFile', 'multiSelections'],
+    filters: [{ name: 'Media', extensions: ['mp4','mkv','webm','mov','avi','m4v','ts','flv','wmv','m4a','mp3'] }]
+  });
+  if (result.canceled) return [];
+  return Promise.all(result.filePaths.slice(0, 100).map(prepareFilePayload));
+});
 // IPC: Open Subtitle File Dialog
 ipcMain.handle('dialog:open-subtitle', async () => {
   if (!mainWindow) return null;

@@ -65,6 +65,7 @@
                 <kbd>←</kbd>
               </button>
               <div class="vlc-dropdown-sep"></div>
+              <button class="vlc-dropdown-item" id="menu-item-advanced-playback"><span>Advanced playback tools</span></button>
               <button class="vlc-dropdown-item" id="menu-item-speed">
                 <span>Cycle Speed</span>
               </button>
@@ -1362,6 +1363,26 @@
     </div>
   </div>
 
+  <aside id="advanced-playback" hidden aria-label="Advanced playback tools">
+    <header class="ap-row"><strong>Advanced playback</strong><button id="ap-close" aria-label="Close">Close</button></header>
+    <p id="ap-status" role="status">Choose a playback tool.</p>
+    <section><h3>Jump &amp; playback</h3><div class="ap-row"><input id="ap-time" placeholder="00:01:30" aria-label="Timestamp"><button id="ap-jump">Jump</button></div>
+    <label>Speed <select id="ap-speed"><option>0.25</option><option>0.5</option><option>0.75</option><option selected>1</option><option>1.25</option><option>1.5</option><option>2</option><option>3</option></select></label>
+    <label><input type="checkbox" id="ap-repeat"> Repeat video</label>
+    <div class="ap-row"><button id="ap-frame-back">Previous frame*</button><button id="ap-frame-next">Next frame*</button><select id="ap-fps" aria-label="Approximate frame rate"><option>24</option><option>25</option><option selected>30</option><option>60</option></select></div><small>*Approximate; choose the video frame rate.</small></section>
+    <section><h3>A–B repeat</h3><p id="ap-range"></p><div class="ap-row"><button id="ap-a">Set A</button><button id="ap-b">Set B</button><button id="ap-clear">Clear</button></div><div class="ap-row"><button id="ap-loop">Start A–B repeat</button><button id="ap-line">Loop subtitle line</button></div></section>
+    <section><h3>Playlist</h3><div class="ap-row"><button id="ap-add-files">Add files</button><button id="ap-prev-file">Previous</button><button id="ap-next-file">Next</button><button id="ap-clear-files">Clear</button></div><label><input type="checkbox" id="ap-auto-next" checked> Auto-play next file</label><div id="ap-files"></div></section><section><h3>Bookmarks</h3><div class="ap-row"><input id="ap-name" maxlength="80" placeholder="Bookmark name" aria-label="Bookmark name"><button id="ap-bookmark">Save time</button></div><div id="ap-bookmarks"></div></section>
+    <section><h3>Video effects</h3>
+    <label>Brightness <input id="ap-brightness" type="range" min="50" max="200" value="100"></label>
+    <label>Contrast <input id="ap-contrast" type="range" min="50" max="200" value="100"></label>
+    <label>Saturation <input id="ap-saturation" type="range" min="0" max="200" value="100"></label>
+    <label>Zoom <input id="ap-zoom" type="range" min="50" max="200" value="100"></label>
+    <label>Rotation <select id="ap-rotation"><option>0</option><option>90</option><option>180</option><option>270</option></select></label>
+    <div class="ap-row"><button id="ap-reset">Reset effects</button><button id="ap-snapshot">Save snapshot</button></div></section>
+    <section><h3>Audio equalizer</h3><label>Preset <select id="ap-eq-preset"><option value="flat">Flat</option><option value="speech">Speech clarity</option><option value="bass">Bass boost</option><option value="treble">Treble boost</option></select></label><div id="ap-eq-bands"></div><p>Adjust each frequency up to 12 dB.</p></section><section><h3>Sleep timer</h3><div class="ap-row"><select id="ap-minutes" aria-label="Minutes"><option>15</option><option>30</option><option>60</option><option>120</option></select><button id="ap-sleep">Start</button><button id="ap-cancel-sleep">Cancel</button><span id="ap-timer">Off</span></div></section>
+    <section><h3>Media information</h3><p id="ap-info"></p></section>
+  </aside>
+  <script src="playback-tools.js"></script>
   <script src="renderer.js"></script>
 </body>
 </html>
