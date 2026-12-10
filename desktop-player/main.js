@@ -847,8 +847,10 @@ let activeOAuthServer = null;
 const SUPABASE_AUTH_URL = 'https://vjjilwbhvoxfigrokqch.supabase.co';
     const SUPABASE_ANON_KEY = 'sb_publishable_YzMg6sNWjpwwfP2T-apa-Q_c3EHVBNa';
 
+let oauthInFlight = null;
 secureHandle('auth:sign-in-google', async () => {
-  return new Promise((resolve, reject) => {
+  if (oauthInFlight) return oauthInFlight;
+  oauthInFlight = new Promise((resolve, reject) => {
     if (activeOAuthServer) {
       try { activeOAuthServer.close(); } catch {}
       activeOAuthServer = null;
@@ -1112,12 +1114,16 @@ secureHandle('auth:sign-in-google', async () => {
 
         // Open official Web App Desktop Auth bridge (100% permitted by Supabase redirect whitelist)
         const authUrl = `https://wordtap.vercel.app/auth/desktop?port=${port}&state=${oauthState}`;
-        shell.openExternal(authUrl);
+        shell.openExternal(authUrl).catch(err => {
+          if (resolved) return;
+          resolved = true; cleanup(); reject(new Error('Could not open the sign-in browser: ' + err.message));
+        });
       });
     }
 
     tryPort();
-  });
+  }).finally(() => { oauthInFlight = null; });
+  return oauthInFlight;
 });
 
 secureHandle('auth:import-session-key', async (_event, keyString) => {

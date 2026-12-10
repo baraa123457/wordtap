@@ -2050,7 +2050,7 @@
   let tokenRefreshPromise = null;
 
   async function getValidToken(force = false) {
-    if (!userSession) return null;
+    if (!userSession || navigator.onLine === false) return null;
     if (userSession.owned !== true) {
      // Never refresh a session shared with the website: rotating its refresh token here
      // would silently sign the website out. Require a fresh, desktop-owned sign-in.
@@ -2070,6 +2070,7 @@
 
     if (userSession.refresh_token) {
       if (!tokenRefreshPromise) {
+        const refreshingSession = userSession;
         tokenRefreshPromise = (async () => {
           try {
             const res = await fetch(`${SUPABASE_URL}/auth/v1/token?grant_type=refresh_token`, {
@@ -2078,11 +2079,14 @@
                 apikey: SUPABASE_ANON_KEY,
                 'Content-Type': 'application/json'
               },
-              body: JSON.stringify({ refresh_token: userSession.refresh_token })
+              body: JSON.stringify({ refresh_token: refreshingSession.refresh_token }),
+              signal: AbortSignal.timeout(12000)
             });
 
             if (res.ok) {
               const data = await res.json();
+              if (userSession !== refreshingSession) return null;
+              if (!data.access_token || !data.refresh_token) { connectionIssue = 'auth_expired'; updateAccountUI(); return null; }
               userSession.access_token = data.access_token;
               userSession.refresh_token = data.refresh_token;
               userSession.expires_at = Math.floor(Date.now() / 1000) + (data.expires_in || 3600);
@@ -2093,6 +2097,7 @@
               updateAccountUI();
               return userSession.access_token;
             } else {
+              if (userSession !== refreshingSession) return null;
               console.warn('Refresh token rejected:', res.status);
               if (res.status === 400 || res.status === 401 || res.status === 403) {
                 connectionIssue = 'auth_expired';
@@ -2103,6 +2108,7 @@
               return null;
             }
           } catch (e) {
+            if (userSession !== refreshingSession) return null;
             console.warn('Error refreshing token:', e);
             connectionIssue = 'offline';
             updateAccountUI();
@@ -2115,7 +2121,9 @@
       return await tokenRefreshPromise;
     }
 
-    return userSession.access_token;
+    connectionIssue = 'auth_expired';
+    updateAccountUI();
+    return null;
   }
 
   // Save or Toggle Word Handler
@@ -2368,17 +2376,16 @@
     }
 
     const nowMs = Date.now();
-    if (!force && connectionCheckPromise) return await connectionCheckPromise;
+    if (connectionCheckPromise) return await connectionCheckPromise;
     if (!force && nowMs - lastConnectionCheckAt < 10000) {
       return getConnectionStatus().state;
     }
 
     connectionCheckPromise = (async () => {
-      const controller = new AbortController();
-      const timeoutId = setTimeout(() => controller.abort(), 6000);
+      const checkedSession = userSession;
       try {
         lastConnectionCheckAt = Date.now();
-        let token = await getValidToken();
+        let token = await getValidToken(force);
         if (!token) {
           updateAccountUI();
           return getConnectionStatus().state;
@@ -2390,7 +2397,7 @@
             apikey: SUPABASE_ANON_KEY,
             Authorization: `Bearer ${token}`
           },
-          signal: controller.signal
+          signal: AbortSignal.timeout(6000)
         });
 
         if (res.status === 401 || res.status === 403) {
@@ -2402,11 +2409,12 @@
                 apikey: SUPABASE_ANON_KEY,
                 Authorization: `Bearer ${token}`
               },
-              signal: controller.signal
+              signal: AbortSignal.timeout(6000)
             });
           }
         }
 
+        if (userSession !== checkedSession) return getConnectionStatus().state;
         if (res.ok) {
           connectionIssue = null;
         } else if (res.status === 401 || res.status === 403) {
@@ -2417,9 +2425,8 @@
           connectionIssue = 'offline';
         }
       } catch (_err) {
-        connectionIssue = 'offline';
+        if (userSession === checkedSession) connectionIssue = 'offline';
       } finally {
-        clearTimeout(timeoutId);
         connectionCheckPromise = null;
         updateAccountUI();
       }
@@ -4235,7 +4242,7 @@
         btnAuthReconnect.disabled = true;
         btnAuthReconnect.textContent = 'Reconnecting...';
         try {
-          const state = await checkConnectionHealth(true);
+          const state = connectionIssue === 'auth_expired' ? 'disconnected' : await checkConnectionHealth(true);
           if (state === 'connected') {
             showToast('Reconnected to WordTap Cloud');
             syncSettingsFromCloud(true);
@@ -4243,6 +4250,8 @@
             return;
           }
           if (connectionIssue === 'auth_expired') {
+            btnAuthReconnect.textContent = 'Sign in in browser...';
+            showToast('Complete sign-in in your browser.');
             if (window.WordTapAPI && window.WordTapAPI.signInWithGoogle) {
               try {
                 const session = await window.WordTapAPI.signInWithGoogle();
@@ -4258,8 +4267,8 @@
                   pushPendingOfflineWords();
                   return;
                 }
-              } catch {
-                // Fall back to showing login view
+              } catch (err) {
+                showToast(err?.message || 'Sign-in failed. Please try again.');
               }
             }
             accountLoggedInView.style.display = 'none';
