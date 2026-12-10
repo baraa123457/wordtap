@@ -282,7 +282,14 @@ async function handleTranslateCached(
   }
 
   const res = await handleTranslate(text, src, target, forceExact, provider, corsHeaders, context, apiKey);
-  if (!canCache || res.status !== 200) return res;
+  if (!canCache) return res;
+  if (res.status !== 200) {
+    if (res.status === 429 || res.status >= 500) {
+      const stale = await readCachedTranslation(key, true);
+      if (stale && typeof stale === "object") return respond(stale, "stale-db-hit");
+    }
+    return res;
+  }
 
   let body: unknown;
   try {
@@ -290,7 +297,7 @@ async function handleTranslateCached(
   } catch {
     return res;
   }
-  if (!body || typeof body !== "object") return res;
+  if (!body || typeof body !== "object" || !("translation" in body) || typeof body.translation !== "string" || !body.translation.trim()) return res;
 
   translationCache.set(key, body);
   await writeCachedTranslation(key, body);
@@ -983,12 +990,13 @@ async function handleTranslate(
     const gtxUrl = `https://translate.googleapis.com/translate_a/single?client=gtx&sl=${encodeURIComponent(
       src,
     )}&tl=${encodeURIComponent(target)}&dt=t&q=${encodeURIComponent(text)}`;
-    const gtxRes = await fetch(gtxUrl, { signal: AbortSignal.timeout(4000) });
-    if (gtxRes.ok) {
+    const gtxRes = await fetch(gtxUrl, { signal: AbortSignal.timeout(4000) }).catch(() => null);
+    if (gtxRes?.ok) {
       const gtxData = await gtxRes.json();
       const translation = Array.isArray(gtxData?.[0])
         ? gtxData[0].map((p: [string]) => p[0]).join("")
-        : text;
+        : "";
+      if (!translation.trim()) throw new Error("Empty Google translation");
       // data[2] is the language Google detected; claiming "en" here filed
       // German/French/Spanish words under English.
       const gtxDetected =

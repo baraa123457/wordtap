@@ -724,9 +724,9 @@ secureHandle('fs:read-subtitle', async (_event, filePath) => {
   return null;
 });
 
-secureHandle('offline:status', (_event, target) => offlineTranslator.status(target));
-secureHandle('offline:install', (_event, target) => offlineTranslator.install(target));
-secureHandle('offline:translate', (_event, {text, target} = {}) => offlineTranslator.translate(text, target));
+secureHandle('offline:status', (_event, target, source) => offlineTranslator.status(target, source));
+secureHandle('offline:install', (_event, target, source) => offlineTranslator.install(target, source));
+secureHandle('offline:translate', (_event, {text, target, source} = {}) => offlineTranslator.translate(text, target, source));
 
 // IPC: Saved Words Management
 secureHandle('storage:get-words', async () => {

@@ -208,6 +208,8 @@
   let translateSaveMode = 'subtitles_only'; // 'manual' | 'subtitles_only' | 'auto'
   let pauseOnClick = false; // "dont stop the film when i click on word"
   let targetLang = 'ar';
+  let sourceLang = 'en';
+  const optSourceLang = document.getElementById('opt-source-lang');
   let popoverHideTimer = null;
   const offlinePackButton = document.getElementById('btn-offline-pack');
   const offlinePackStatus = document.getElementById('offline-pack-status');
@@ -215,11 +217,13 @@
   async function updateOfflinePackStatus() {
     if (!offlinePackButton || offlinePackDownloading) return;
     const language = targetLang;
-    const result = await window.WordTapAPI.offlineStatus(language).catch(() => ({ready:false}));
-    if (language !== targetLang || offlinePackDownloading) return;
+    const source = sourceLang;
+    if (source === "auto") { offlinePackButton.disabled = true; offlinePackStatus.textContent = "Select an explicit subtitle language to download a pack."; return; }
+    const result = await window.WordTapAPI.offlineStatus(language, source).catch(() => ({ready:false}));
+    if (language !== targetLang || source !== sourceLang || offlinePackDownloading) return;
     offlinePackButton.disabled = result.ready || !navigator.onLine;
     offlinePackButton.textContent = result.ready ? 'Ready' : 'Download pack';
-    offlinePackStatus.textContent = result.ready ? 'Offline translation ready for English subtitles.' : 'Download once while online (requires Python 3.11+).';
+    offlinePackStatus.textContent = result.ready ? 'Offline translation ready for this language pair.' : 'Download once while online (Python 3.11 recommended).';
   }
   offlinePackButton?.addEventListener('click', async () => {
     if (offlinePackDownloading || !navigator.onLine) return;
@@ -227,7 +231,7 @@
     offlinePackButton.disabled = true; offlinePackButton.textContent = 'Downloading...';
     offlinePackStatus.textContent = 'Installing local translation engine and language model. Keep WordTap open.';
     try {
-      const result = await window.WordTapAPI.installOfflinePack(targetLang);
+      const result = await window.WordTapAPI.installOfflinePack(targetLang, sourceLang);
       offlinePackStatus.textContent = result.ok ? 'Language pack ready.' : result.error;
       if (!result.ok) showToast(result.error);
     } catch { offlinePackStatus.textContent = 'Download failed. Please retry online.'; }
@@ -1122,6 +1126,7 @@
 
     if (optTargetLang) {
       optTargetLang.value = targetLang || 'ar';
+      if (optSourceLang) optSourceLang.value = sourceLang;
       updateOfflinePackStatus();
     }
 
@@ -1212,6 +1217,7 @@
       if (config && typeof config.pauseOnClick === 'boolean') {
         pauseOnClick = config.pauseOnClick;
       }
+      if (config && typeof config.sourceLang === 'string' && Array.from(optSourceLang?.options || []).some(o => o.value === config.sourceLang)) sourceLang = config.sourceLang;
       if (config && config.targetLang) {
         targetLang = config.targetLang;
       }
@@ -1638,14 +1644,14 @@
       return;
     }
 
-    const tokens = cue.text.match(/([a-zA-Z0-9]+(?:'[a-zA-Z0-9]+)?|[^\s\w]+|\s+)/g) || [cue.text];
+    const tokens = cue.text.match(/([\p{L}\p{M}\p{N}]+(?:['’][\p{L}\p{M}\p{N}]+)*|[^\s\p{L}\p{M}\p{N}]+|\s+)/gu) || [cue.text];
     
     let html = '<div class="subtitle-line">';
     let wordIdx = 0;
     for (const tok of tokens) {
-      if (/^[a-zA-Z0-9]+(?:'[a-zA-Z0-9]+)?$/.test(tok)) {
+      if (/^[\p{L}\p{M}\p{N}]+(?:['’][\p{L}\p{M}\p{N}]+)*$/u.test(tok)) {
         const cleanWord = tok.toLowerCase();
-        html += `<span class="wt-word" data-idx="${wordIdx}" data-word="${cleanWord}" data-raw="${tok}">${tok}</span>`;
+        html += `<span class="wt-word" data-idx="${wordIdx}" data-word="${escapeHtml(cleanWord)}" data-raw="${escapeHtml(tok)}">${escapeHtml(tok)}</span>`;
         wordIdx++;
       } else {
         html += `<span class="wt-punct">${tok.replace(/[&<>"']/g, c => ({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"}[c]))}</span>`;
@@ -1737,7 +1743,7 @@
       });
     });
 
-    prefetchCueWords(cue);
+    // Translate on demand to avoid unnecessary provider requests.
   }
 
   // Lookahead Pre-fetching for Active Cue Words (0ms Instant Translation Experience)
@@ -1902,12 +1908,15 @@
     // Pronunciation is available on demand by clicking the speaker icon button.
 
     const langToUse = targetLang || 'ar';
-    const cacheKey = `${langToUse}|${cleanWord.toLowerCase()}`;
+    const sourceToUse = sourceLang;
+    requestWord.src = sourceToUse; requestWord.target = langToUse;
+    const cacheKey = `${sourceToUse}|${langToUse}|${rawWord.trim()}`;
 
     // Tier 1: Check in-memory & persistent translation cache (0ms lookup, 0 API calls)
     if (translationCache.has(cacheKey)) {
       const cached = translationCache.get(cacheKey);
       activeWordData.translation = cached.translation || '';
+      if (cached.src) requestWord.src = cached.src;
       activeWordData.pos = cached.pos || 'word';
       popoverTranslationAr.textContent = cached.translation || '—';
       popoverWordPos.textContent = cached.pos || 'word';
@@ -1920,16 +1929,42 @@
       return;
     }
 
-    // Tier 2: Multi-client rotation with automatic failover
-    const clients = ['dict-chrome-ex', 'gtx', 'webapp'];
+    // Tier 2: Shared translation gateway with direct fallback
+    const clients = ['gtx'];
     let translation = '';
     let pos = 'word';
     let fetchSuccess = false;
 
-    for (const client of (navigator.onLine === false ? [] : clients)) {
+    // Shared WordTap cache and provider fallback first
+    if (!fetchSuccess && navigator.onLine !== false) {
+      try {
+        const fbRes = await fetch(`${WEBSITE_URL}/api/translate`, {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({
+            text: rawWord.trim(),
+            target: langToUse,
+            src: sourceToUse,
+            context: '',
+          }),
+          signal: AbortSignal.timeout(8000),
+        });
+        if (fbRes.ok) {
+          const fbData = await fbRes.json();
+          if (fbData && fbData.translation) {
+            translation = fbData.translation;
+            pos = fbData.primaryPartOfSpeech || 'word';
+            if (sourceToUse === 'auto' && fbData.detectedSrcLang) requestWord.src = fbData.detectedSrcLang;
+            fetchSuccess = true;
+          }
+        }
+      } catch (_) {}
+    }
+
+    for (const client of (navigator.onLine === false || fetchSuccess ? [] : clients)) {
       try {
         const res = await fetch(
-          `https://translate.googleapis.com/translate_a/single?client=${client}&sl=auto&tl=${encodeURIComponent(langToUse)}&dt=t&dt=bd&dt=qca&dt=at&q=${encodeURIComponent(cleanWord)}`,
+          `https://translate.googleapis.com/translate_a/single?client=${client}&sl=${encodeURIComponent(sourceToUse)}&tl=${encodeURIComponent(langToUse)}&dt=t&dt=bd&dt=qca&dt=at&q=${encodeURIComponent(rawWord.trim())}`,
           { signal: AbortSignal.timeout(1800) }
         );
         if (res.ok) {
@@ -1940,6 +1975,7 @@
           if (data && data[1] && data[1][0] && data[1][0][0]) {
             pos = data[1][0][0];
           }
+          if (sourceToUse === 'auto' && typeof data[2] === 'string') requestWord.src = data[2];
           fetchSuccess = Boolean(translation);
           if (fetchSuccess) break;
         }
@@ -1951,35 +1987,10 @@
       }
     }
 
-    // Tier 3: If direct endpoints failed, fall back to WordTap Web API gateway
-    if (!fetchSuccess && navigator.onLine !== false) {
-      try {
-        const fbRes = await fetch(`${WEBSITE_URL}/api/translate`, {
-          method: 'POST',
-          headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify({
-            text: cleanWord,
-            target: langToUse,
-            src: 'auto',
-            context: requestWord.contextSentence || '',
-          }),
-          signal: AbortSignal.timeout(3500),
-        });
-        if (fbRes.ok) {
-          const fbData = await fbRes.json();
-          if (fbData && fbData.translation) {
-            translation = fbData.translation;
-            pos = fbData.primaryPartOfSpeech || 'word';
-            fetchSuccess = true;
-          }
-        }
-      } catch (_) {}
-    }
-
     let offlineResult = false;
     if (!fetchSuccess && activeWordData === requestWord) {
       popoverTranslationAr.textContent = 'Translating on this device...';
-      const local = await window.WordTapAPI.translateOffline(rawWord, langToUse).catch(() => null);
+      const local = await window.WordTapAPI.translateOffline(rawWord, langToUse, sourceToUse).catch(() => null);
       if (local?.ok && local.translation) { translation = local.translation; fetchSuccess = true; offlineResult = true; }
     }
     if (activeWordData !== requestWord) return;
@@ -1988,7 +1999,7 @@
       activeWordData.pos = pos;
       popoverTranslationAr.textContent = translation || '—';
       popoverWordPos.textContent = offlineResult ? 'Offline translation' : pos;
-      persistDesktopTranslation(cacheKey, { translation, pos, offline: offlineResult });
+      persistDesktopTranslation(cacheKey, { translation, pos, src: requestWord.src, offline: offlineResult });
 
       // Auto-save logic: if 'subtitles_only' or 'auto' mode is active, auto-save to WordTap!
       const willAutoSave = (translateSaveMode === 'auto' || translateSaveMode === 'subtitles_only');
@@ -2132,8 +2143,8 @@
       translation: activeWordData.translation || '',
       sentence: activeWordData.contextSentence || '',
       title: currentMediaTitle !== 'No media loaded' ? currentMediaTitle : 'WordTap VLC Video',
-      lang: targetLang || 'ar',
-      src: 'en',
+      lang: activeWordData.target || targetLang || 'ar',
+      src: activeWordData.src || sourceLang,
       createdAt: new Date().toISOString(),
       synced: false,
       syncOwner: userSession?.user_id || userSession?.email || null
@@ -4158,6 +4169,7 @@
     if (btnModeSubs) btnModeSubs.addEventListener('click', () => setSaveMode('subtitles_only'));
     if (btnModeAuto) btnModeAuto.addEventListener('click', () => setSaveMode('auto'));
 
+    optSourceLang?.addEventListener('change', () => { sourceLang = optSourceLang.value; window.WordTapAPI.saveConfig({sourceLang}); updateOfflinePackStatus(); });
     if (optTargetLang) {
       optTargetLang.addEventListener('change', (e) => {
         targetLang = e.target.value;

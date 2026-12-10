@@ -11,7 +11,7 @@ import { createClient, type SupabaseClient } from "@supabase/supabase-js";
  */
 
 const TIMEOUT_MS = 900;
-const TTL_DAYS = 60;
+const TTL_DAYS = 365;
 
 let client: SupabaseClient | null = null;
 // Set when the table itself is missing, so every request stops paying for a failed
@@ -56,7 +56,7 @@ export function isFresh(expiresAt: string | null | undefined, now = Date.now()):
   return Number.isFinite(at) && at > now;
 }
 
-export async function readCachedTranslation(key: string): Promise<unknown | null> {
+export async function readCachedTranslation(key: string, allowStale = false): Promise<unknown | null> {
   const db = getClient();
   if (!db || tableMissing) return null;
   try {
@@ -72,7 +72,7 @@ export async function readCachedTranslation(key: string): Promise<unknown | null
       return null;
     }
     if (!data) return null;
-    if (!isFresh(data.expires_at as string)) return null;
+    if (!allowStale && !isFresh(data.expires_at as string)) return null;
     return data.payload ?? null;
   } catch {
     return null;

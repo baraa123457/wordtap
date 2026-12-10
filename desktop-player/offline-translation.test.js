@@ -13,4 +13,7 @@ test('requires language pack, validates inputs, and passes text via stdin',async
   assert.equal(JSON.parse(calls.at(-1).input).text,'hello');
   assert.equal(calls.at(-1).env.ARGOS_MODEL_PROVIDER,'OPENNMT');
   assert.equal(calls.at(-1).env.ARGOS_CHUNK_TYPE,'NONE');
+  assert.equal((await engine.translate('Guten Morgen','pt','de')).ok,true);
+  assert.deepEqual(calls.at(-1).args.slice(-2),['pt','de']);
+  assert.equal((await engine.translate('hello','ar','auto')).ok,false);
 });
