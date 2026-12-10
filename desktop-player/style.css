@@ -2406,6 +2406,10 @@ body.light-theme .vlsub-window::-webkit-scrollbar-thumb:hover {
    Options & Account Modal — Apple Inset Grouped Design
    ========================================================================== */
 .modal-card-account {
+  max-height: calc(100vh - 32px);
+  box-sizing: border-box;
+  overflow-y: auto;
+  overscroll-behavior: contain;
   width: 480px;
   max-width: 94vw;
   gap: 14px;
@@ -3989,3 +3993,5 @@ body.light-theme .ctx-sep {
 #advanced-playback input[type=range] { accent-color: var(--wt-gold); width: 55%; }
 #advanced-playback p, #advanced-playback small { color: var(--muted); overflow-wrap: anywhere; }
 #advanced-playback #ap-bookmarks button { overflow-wrap: anywhere; max-width: 100%; }
+
+.modal-card-account > * { flex-shrink: 0; }
