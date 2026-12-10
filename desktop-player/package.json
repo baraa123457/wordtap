@@ -1,6 +1,6 @@
 {
   "name": "wordtap-player",
-  "version": "1.0.17",
+  "version": "1.0.18",
   "description": "WordTap Desktop Video Player with Interactive Subtitles and Word Sync",
   "main": "main.js",
   "scripts": {
