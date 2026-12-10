@@ -1,7 +1,7 @@
 {
   "manifest_version": 3,
   "name": "WordTap: Subtitle Click Translator",
-  "version": "2.3.3",
+  "version": "2.3.4",
   "description": "Click any word in video subtitles, select text on any site, or capture screen OCR to translate and save to WordTap.",
   "permissions": ["storage", "activeTab", "scripting", "contextMenus", "identity", "alarms"],
   "icons": {
@@ -18,6 +18,7 @@
     "https://api.dictionaryapi.dev/*",
     "https://dict.youdao.com/*",
     "https://wordtap.app/*",
+    "https://wordtap.tech/*",
     "https://wordtap.vercel.app/*"
   ],
   "background": {
