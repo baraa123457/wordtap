@@ -19,6 +19,11 @@ function DesktopAuthContent() {
   const [copiedKey, setCopiedKey] = useState(false);
 
   useEffect(() => {
+    if (!Number.isInteger(port) || port < 54321 || port > 54325 || !/^[a-f0-9]{64}$/i.test(state)) {
+      setStatus("error");
+      setErrorMessage("Open Google sign-in from WordTap Player to start a fresh connection.");
+      return;
+    }
     if (!isSupabaseConfigured()) {
       setStatus("error");
       setErrorMessage("WordTap Supabase is not configured.");
@@ -90,19 +95,8 @@ function DesktopAuthContent() {
           setAuthKey(encoded);
         } catch {}
 
-        // Navigate top-level browser directly to local loopback server
-        // Browsers permit top-level navigations from HTTPS to HTTP localhost without mixed content restrictions
-        try {
-          window.location.replace(targetLoopback);
-        } catch {
-          // If window.location.replace is restricted, show the interactive button
-        }
-
-        setTimeout(() => {
-          if (active) {
-            setStatus("success");
-          }
-        }, 800);
+        // Keep this page available so a blocked loopback can always use the manual key.
+        setStatus("success");
       } catch (err) {
         if (active) {
           setStatus("error");
@@ -118,9 +112,9 @@ function DesktopAuthContent() {
     };
   }, [port, state]);
 
-  const handleCopyKey = () => {
+  const handleCopyKey = async () => {
     if (!authKey) return;
-    void navigator.clipboard?.writeText(authKey);
+    try { await navigator.clipboard.writeText(authKey); } catch { return; }
     setCopiedKey(true);
     setTimeout(() => setCopiedKey(false), 2500);
   };
@@ -156,10 +150,10 @@ function DesktopAuthContent() {
                 <CheckIcon size={24} />
               </div>
               <div className="grid gap-1.5">
-                <h1 className="text-xl sm:text-2xl font-bold text-ink">Connected to WordTap Player!</h1>
+                <h1 className="text-xl sm:text-2xl font-bold text-ink">Ready to connect WordTap Player</h1>
                 <p className="text-sm text-muted leading-relaxed">
                   Successfully authenticated as <strong className="text-ink font-semibold">{email}</strong>.
-                  Transferring your session to WordTap VLC Desktop Player.
+                  Connect the player using the button below or copy the one-time sign-in key.
                 </p>
               </div>
 
@@ -172,6 +166,7 @@ function DesktopAuthContent() {
                 {loopbackUrl ? (
                   <a
                     href={loopbackUrl}
+                    target="_blank" rel="noopener noreferrer"
                     className="btn btn-primary w-full text-center font-bold flex items-center justify-center gap-2 min-h-11 shadow-sm"
                   >
                     <WindowsIcon size={16} />

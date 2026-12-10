@@ -848,6 +848,7 @@ const SUPABASE_AUTH_URL = 'https://vjjilwbhvoxfigrokqch.supabase.co';
     const SUPABASE_ANON_KEY = 'sb_publishable_YzMg6sNWjpwwfP2T-apa-Q_c3EHVBNa';
 
 let oauthInFlight = null;
+let completeManualOAuth = null;
 secureHandle('auth:sign-in-google', async () => {
   if (oauthInFlight) return oauthInFlight;
   oauthInFlight = new Promise((resolve, reject) => {
@@ -876,6 +877,11 @@ secureHandle('auth:sign-in-google', async () => {
       activeOAuthResolver = null;
       activeOAuthRejecter = null;
       activeOAuthState = null;
+      completeManualOAuth = null;
+    };
+    completeManualOAuth = session => {
+      if (resolved) return;
+      resolved = true; cleanup(); resolve(session);
     };
 
     const handler = async (req, res) => {
@@ -933,6 +939,7 @@ secureHandle('auth:sign-in-google', async () => {
         const payload = { hash, search };
         const res = await fetch('/auth-exchange', {
           method: 'POST',
+ signal: AbortSignal.timeout(15000),
           headers: { 'Content-Type': 'application/json' },
           body: JSON.stringify(payload)
         });
@@ -988,6 +995,7 @@ secureHandle('auth:sign-in-google', async () => {
  if (!accessToken && tokenHash) {
  const verifyRes = await fetch(`${SUPABASE_AUTH_URL}/auth/v1/verify`, {
  method: 'POST',
+ signal: AbortSignal.timeout(15000),
  headers: {
  apikey: SUPABASE_ANON_KEY,
  'Content-Type': 'application/json'
@@ -1006,6 +1014,7 @@ secureHandle('auth:sign-in-google', async () => {
               if (!accessToken && code) {
                 const tokenRes = await fetch(`${SUPABASE_AUTH_URL}/auth/v1/token?grant_type=authorization_code`, {
                   method: 'POST',
+ signal: AbortSignal.timeout(15000),
                   headers: {
                     apikey: SUPABASE_ANON_KEY,
                     Authorization: `Bearer ${SUPABASE_ANON_KEY}`,
@@ -1027,6 +1036,7 @@ secureHandle('auth:sign-in-google', async () => {
               }
 
               const userRes = await fetch(`${SUPABASE_AUTH_URL}/auth/v1/user`, {
+                signal: AbortSignal.timeout(15000),
                 headers: {
                   apikey: SUPABASE_ANON_KEY,
                   Authorization: `Bearer ${accessToken}`
@@ -1137,6 +1147,7 @@ secureHandle('auth:import-session-key', async (_event, keyString) => {
  if (!data.access_token && data.token_hash) {
  const verifyRes = await fetch(`${SUPABASE_AUTH_URL}/auth/v1/verify`, {
  method: 'POST',
+ signal: AbortSignal.timeout(15000),
  headers: {
  apikey: SUPABASE_ANON_KEY,
  'Content-Type': 'application/json'
@@ -1147,7 +1158,8 @@ secureHandle('auth:import-session-key', async (_event, keyString) => {
  if (!verifyRes.ok) {
  throw new Error(verifyData.error_description || verifyData.msg || 'Sign-in key is invalid or expired.');
  }
- return {
+ if (!verifyData.access_token || !verifyData.refresh_token || !verifyData.user?.id) throw new Error("Could not verify the desktop session.");
+ const session = {
  access_token: verifyData.access_token,
  refresh_token: verifyData.refresh_token || '',
  expires_at: verifyData.expires_at || (Math.floor(Date.now() / 1000) + (verifyData.expires_in || 3600)),
@@ -1156,6 +1168,8 @@ secureHandle('auth:import-session-key', async (_event, keyString) => {
  // Minted independently for this device; safe to refresh here.
  owned: true,
  };
+ completeManualOAuth?.(session);
+ return session;
  }
 
  throw new Error('Use a fresh one-time sign-in key from WordTap.');

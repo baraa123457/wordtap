@@ -971,7 +971,17 @@
 
     // Paste Sign-In Key Handlers (Fallback for strict browser sandboxes)
     async function handlePasteKeyPrompt() {
-      const raw = prompt('Paste your WordTap Sign-In Key from the web browser:');
+      const raw = await new Promise(resolve => {
+        const dialog = document.createElement('dialog');
+        dialog.style.cssText = 'width:min(420px,90vw);padding:24px;border:1px solid #555;border-radius:14px;background:#171a2f;color:#fff;z-index:999999';
+        const title = document.createElement('h2'); title.textContent = 'Paste sign-in key';
+        const input = document.createElement('textarea'); input.placeholder = 'Paste your one-time key from WordTap Web'; input.rows = 4; input.style.cssText = 'width:100%;margin:12px 0;padding:10px;color:inherit;background:#242741;border:1px solid #777;border-radius:8px;resize:vertical';
+        const confirm = document.createElement('button'); confirm.textContent = 'Connect'; confirm.type = 'button'; confirm.className = 'btn-google-signin';
+        const cancel = document.createElement('button'); cancel.textContent = 'Cancel'; cancel.type = 'button'; cancel.style.cssText = 'margin-top:12px;color:inherit;background:transparent;border:0;cursor:pointer';
+        let result = null; confirm.onclick = () => { result = input.value; dialog.close(); }; cancel.onclick = () => dialog.close();
+        dialog.addEventListener('close', () => { input.value = ''; dialog.remove(); resolve(result); }, {once:true});
+        dialog.append(title,input,confirm,cancel); document.body.append(dialog); dialog.showModal(); input.focus();
+      });
       if (!raw || !raw.trim()) return;
       try {
         if (!window.WordTapAPI || !window.WordTapAPI.importSessionKey) {
