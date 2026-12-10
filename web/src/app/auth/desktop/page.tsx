@@ -2,6 +2,7 @@
 
 import { Suspense, useEffect, useState } from "react";
 import Link from "next/link";
+import { rememberDesktopAuth, clearDesktopAuth } from "@/lib/desktop-auth-intent";
 import { useSearchParams } from "next/navigation";
 import { Logo } from "@/components/Logo";
 import { CheckIcon, WindowsIcon } from "@/components/Icons";
@@ -32,6 +33,7 @@ function DesktopAuthContent() {
 
     const supabase = getSupabase();
     let active = true;
+    let connectTimer: ReturnType<typeof setTimeout> | undefined;
 
     async function syncToDesktop() {
       try {
@@ -42,7 +44,8 @@ function DesktopAuthContent() {
 
         // If not signed in yet, initiate Google sign-in redirect
         if (!session) {
-          const callbackUrl = getAuthRedirectUrl(`/auth/callback?next=${encodeURIComponent(`/auth/desktop?port=${port}&state=${encodeURIComponent(state)}`)}`);
+          rememberDesktopAuth(port, state);
+          const callbackUrl = getAuthRedirectUrl("/auth/callback");
           const { error: signInErr } = await supabase.auth.signInWithOAuth({
             provider: "google",
             options: {
@@ -58,6 +61,7 @@ function DesktopAuthContent() {
         }
 
         if (!active) return;
+        clearDesktopAuth();
         setStatus("redirecting");
         setEmail(session.user.email || null);
 
@@ -95,8 +99,19 @@ function DesktopAuthContent() {
           setAuthKey(encoded);
         } catch {}
 
-        // Keep this page available so a blocked loopback can always use the manual key.
+        // Top-level navigation works without private-network fetch permissions.
+        // Browser Back returns to this page and leaves the manual fallback available.
         setStatus("success");
+        const attemptKey = `wordtap-desktop-attempt:${state}`;
+        let alreadyAttempted = false;
+        try { alreadyAttempted = sessionStorage.getItem(attemptKey) === "1"; } catch {}
+        if (!alreadyAttempted) {
+          connectTimer = setTimeout(() => {
+            if (!active) return;
+            try { sessionStorage.setItem(attemptKey, "1"); } catch {}
+            window.location.assign(targetLoopback);
+          }, 1000);
+        }
       } catch (err) {
         if (active) {
           setStatus("error");
@@ -109,6 +124,7 @@ function DesktopAuthContent() {
 
     return () => {
       active = false;
+      if (connectTimer) clearTimeout(connectTimer);
     };
   }, [port, state]);
 

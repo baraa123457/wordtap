@@ -1113,14 +1113,14 @@ secureHandle('auth:sign-in-google', async () => {
       server.listen(port, '127.0.0.1', () => {
         activeOAuthServer = server;
 
-        // Auto timeout after 2 minutes
+        // Auto timeout after 5 minutes
         timer = setTimeout(() => {
           cleanup();
           if (!resolved) {
             resolved = true;
-            reject(new Error('Google sign-in timed out. Please try again.'));
+            reject(new Error('Google sign-in timed out. Return to the WordTap browser page, copy a fresh Sign-In Key, then use Paste Sign-In Key in the player.'));
           }
-        }, 120000);
+        }, 300000);
 
         // Open official Web App Desktop Auth bridge (100% permitted by Supabase redirect whitelist)
         const authUrl = `https://wordtap.tech/auth/desktop?port=${port}&state=${oauthState}`;

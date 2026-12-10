@@ -2,6 +2,7 @@
 
 import { useEffect, useState } from "react";
 import Link from "next/link";
+import { pendingDesktopAuth } from "@/lib/desktop-auth-intent";
 import { useRouter } from "next/navigation";
 import { useAuth } from "@/context/AuthContext";
 import { AuthActions } from "@/components/AuthActions";
@@ -19,7 +20,7 @@ export function LandingClient() {
 
   useEffect(() => {
     if (state.status === "signed-in") {
-      router.replace("/dashboard");
+      router.replace(pendingDesktopAuth() || "/dashboard");
     }
   }, [state.status, router]);
 

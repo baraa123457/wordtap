@@ -2,6 +2,7 @@
 
 import { Suspense, useEffect, useState } from "react";
 import Link from "next/link";
+import { pendingDesktopAuth } from "@/lib/desktop-auth-intent";
 import { useRouter, useSearchParams } from "next/navigation";
 import type { EmailOtpType } from "@supabase/supabase-js";
 import { Logo } from "@/components/Logo";
@@ -47,7 +48,7 @@ function CallbackContent() {
 
       const rawType = searchParams.get("type") || hashParams.get("type");
       const defaultNext = rawType === "recovery" ? "/settings#password" : "/dashboard";
-      const nextPath = sanitizeNextPath(searchParams.get("next"), defaultNext);
+      const nextPath = sanitizeNextPath(searchParams.get("next"), rawType === "recovery" ? defaultNext : pendingDesktopAuth() || defaultNext);
 
       const code = searchParams.get("code");
       const tokenHash = searchParams.get("token_hash");

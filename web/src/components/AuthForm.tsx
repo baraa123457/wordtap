@@ -3,6 +3,7 @@
 import { useEffect, useState, type FormEvent } from "react";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
+import { pendingDesktopAuth } from "@/lib/desktop-auth-intent";
 import { useAuth } from "@/context/AuthContext";
 import { trackEvent } from "@/lib/analytics";
 import { clearAuthFailure, describeAuthFailure, readRecentAuthFailure } from "@/lib/auth-diagnostics";
@@ -32,7 +33,7 @@ export function AuthForm({ mode }: { mode: Mode }) {
   }, [mode]);
 
   useEffect(() => {
-    if (state.status === "signed-in") router.replace("/dashboard");
+    if (state.status === "signed-in") router.replace(pendingDesktopAuth() || "/dashboard");
   }, [state.status, router]);
 
   async function onSubmit(e: FormEvent) {

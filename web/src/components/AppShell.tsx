@@ -1,8 +1,9 @@
 "use client";
 
 import Link from "next/link";
-import { usePathname } from "next/navigation";
-import { type ReactNode } from "react";
+import { usePathname, useRouter } from "next/navigation";
+import { pendingDesktopAuth } from "@/lib/desktop-auth-intent";
+import { type ReactNode, useEffect } from "react";
 import { useAuth } from "@/context/AuthContext";
 import { ThemeToggle } from "./ThemeToggle";
 import { Logo } from "./Logo";
@@ -27,8 +28,10 @@ const GUEST_LINKS = [
 
 export function AppShell({ children }: { children: ReactNode }) {
   const pathname = usePathname();
+  const router = useRouter();
   const { state, signOut } = useAuth();
   const isSignedIn = state.status === "signed-in";
+  useEffect(() => { if (isSignedIn && pathname === "/dashboard") { const pending = pendingDesktopAuth(); if (pending) router.replace(pending); } }, [isSignedIn, pathname, router]);
   const email = isSignedIn ? state.user.email ?? "" : "";
   const logoHref = isSignedIn ? "/dashboard" : "/";
   const navLinks = isSignedIn ? AUTH_LINKS : GUEST_LINKS;
