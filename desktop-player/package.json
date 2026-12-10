@@ -58,6 +58,7 @@
     ],
     "files": [
       "main.js",
+      "offline-translation.js",
       "preload.js",
       "renderer.js",
       "playback-tools.js",

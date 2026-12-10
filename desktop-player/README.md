@@ -43,3 +43,7 @@ Start WordTap Player.bat
 | `Up / Down` | Volume up / down (5%) |
 | `F` | Toggle fullscreen |
 | `Esc` | Close word card or dialog |
+
+## Offline translation and saved words
+
+While connected, open Options, choose the translation target, then click **Download pack**. The player creates an isolated Python environment and installs Argos Translate and the English-to-target model. Python 3.11 is recommended; availability depends on platform and model. The pack requires internet for setup only. Once ready, previously unseen English subtitle words and selected phrases can be translated on-device, with no cloud request while offline. Accuracy and language coverage depend on the installed model. Cached translations also work offline. Saved words stay on disk and retry syncing to the signed-in WordTap account automatically when connected. Guest words sync after signing in. Offline pronunciation depends on system voices.

@@ -209,6 +209,30 @@
   let pauseOnClick = false; // "dont stop the film when i click on word"
   let targetLang = 'ar';
   let popoverHideTimer = null;
+  const offlinePackButton = document.getElementById('btn-offline-pack');
+  const offlinePackStatus = document.getElementById('offline-pack-status');
+  let offlinePackDownloading = false;
+  async function updateOfflinePackStatus() {
+    if (!offlinePackButton || offlinePackDownloading) return;
+    const language = targetLang;
+    const result = await window.WordTapAPI.offlineStatus(language).catch(() => ({ready:false}));
+    if (language !== targetLang || offlinePackDownloading) return;
+    offlinePackButton.disabled = result.ready || !navigator.onLine;
+    offlinePackButton.textContent = result.ready ? 'Ready' : 'Download pack';
+    offlinePackStatus.textContent = result.ready ? 'Offline translation ready for English subtitles.' : 'Download once while online (requires Python 3.11+).';
+  }
+  offlinePackButton?.addEventListener('click', async () => {
+    if (offlinePackDownloading || !navigator.onLine) return;
+    offlinePackDownloading = true;
+    offlinePackButton.disabled = true; offlinePackButton.textContent = 'Downloading...';
+    offlinePackStatus.textContent = 'Installing local translation engine and language model. Keep WordTap open.';
+    try {
+      const result = await window.WordTapAPI.installOfflinePack(targetLang);
+      offlinePackStatus.textContent = result.ok ? 'Language pack ready.' : result.error;
+      if (!result.ok) showToast(result.error);
+    } catch { offlinePackStatus.textContent = 'Download failed. Please retry online.'; }
+    finally { offlinePackDownloading = false; updateOfflinePackStatus(); }
+  });
 
   // Persistent client-side translation cache
   const translationCache = new Map();
@@ -1098,6 +1122,7 @@
 
     if (optTargetLang) {
       optTargetLang.value = targetLang || 'ar';
+      updateOfflinePackStatus();
     }
 
     if (chkPauseOnClick) {
@@ -1723,15 +1748,16 @@
       .map(w => w.toLowerCase())
       .filter(w => w.length > 2);
 
-    const langToUse = currentTargetLang || 'ar';
+    if (navigator.onLine === false) return;
+    const langToUse = targetLang || 'ar';
     const uniqueUncached = Array.from(new Set(words)).filter(
-      w => !translationCache.has(`${langToUse}:${w}`) && !prefetchedSet.has(`${langToUse}:${w}`)
+      w => !translationCache.has(`${langToUse}|${w}`) && !prefetchedSet.has(`${langToUse}|${w}`)
     ).slice(0, 4);
 
     if (uniqueUncached.length === 0) return;
 
     for (const word of uniqueUncached) {
-      prefetchedSet.add(`${langToUse}:${word}`);
+      prefetchedSet.add(`${langToUse}|${word}`);
       setTimeout(async () => {
         try {
           const res = await fetch(
@@ -1744,7 +1770,7 @@
               const tr = data[0][0][0];
               const p = (data[1] && data[1][0] && data[1][0][0]) || 'word';
               const alts = (data[1] && data[1][0] && Array.isArray(data[1][0][1])) ? data[1][0][1].slice(0, 4) : [];
-              saveToCache(`${langToUse}:${word}`, {
+              persistDesktopTranslation(`${langToUse}|${word}`, {
                 translation: tr,
                 pos: p,
                 alternatives: alts,
@@ -1813,6 +1839,7 @@
       pos: overridePhrase ? 'phrase' : 'word'
     };
 
+    const requestWord = activeWordData;
     popoverWordText.textContent = rawWord;
     popoverWordPos.textContent = '...';
     popoverTranslationAr.textContent = 'جاري الترجمة...';
@@ -1899,7 +1926,7 @@
     let pos = 'word';
     let fetchSuccess = false;
 
-    for (const client of clients) {
+    for (const client of (navigator.onLine === false ? [] : clients)) {
       try {
         const res = await fetch(
           `https://translate.googleapis.com/translate_a/single?client=${client}&sl=auto&tl=${encodeURIComponent(langToUse)}&dt=t&dt=bd&dt=qca&dt=at&q=${encodeURIComponent(cleanWord)}`,
@@ -1908,13 +1935,13 @@
         if (res.ok) {
           const data = await res.json();
           if (data && data[0] && data[0][0] && data[0][0][0]) {
-            translation = data[0][0][0];
+            translation = data[0].map(segment => segment?.[0] || '').join('');
           }
           if (data && data[1] && data[1][0] && data[1][0][0]) {
             pos = data[1][0][0];
           }
-          fetchSuccess = true;
-          break;
+          fetchSuccess = Boolean(translation);
+          if (fetchSuccess) break;
         }
         if (res.status === 429) {
           console.warn(`Desktop translate client ${client} returned 429, trying next client.`);
@@ -1925,17 +1952,18 @@
     }
 
     // Tier 3: If direct endpoints failed, fall back to WordTap Web API gateway
-    if (!fetchSuccess) {
+    if (!fetchSuccess && navigator.onLine !== false) {
       try {
-        const fbRes = await fetch('https://wordtap.app/api/translate', {
+        const fbRes = await fetch(`${WEBSITE_URL}/api/translate`, {
           method: 'POST',
           headers: { 'Content-Type': 'application/json' },
           body: JSON.stringify({
             text: cleanWord,
             target: langToUse,
             src: 'auto',
-            context: activeWordData.contextSentence || '',
+            context: requestWord.contextSentence || '',
           }),
+          signal: AbortSignal.timeout(3500),
         });
         if (fbRes.ok) {
           const fbData = await fbRes.json();
@@ -1948,12 +1976,19 @@
       } catch (_) {}
     }
 
+    let offlineResult = false;
+    if (!fetchSuccess && activeWordData === requestWord) {
+      popoverTranslationAr.textContent = 'Translating on this device...';
+      const local = await window.WordTapAPI.translateOffline(rawWord, langToUse).catch(() => null);
+      if (local?.ok && local.translation) { translation = local.translation; fetchSuccess = true; offlineResult = true; }
+    }
+    if (activeWordData !== requestWord) return;
     if (fetchSuccess && translation) {
       activeWordData.translation = translation;
       activeWordData.pos = pos;
       popoverTranslationAr.textContent = translation || '—';
-      popoverWordPos.textContent = pos;
-      persistDesktopTranslation(cacheKey, { translation, pos });
+      popoverWordPos.textContent = offlineResult ? 'Offline translation' : pos;
+      persistDesktopTranslation(cacheKey, { translation, pos, offline: offlineResult });
 
       // Auto-save logic: if 'subtitles_only' or 'auto' mode is active, auto-save to WordTap!
       const willAutoSave = (translateSaveMode === 'auto' || translateSaveMode === 'subtitles_only');
@@ -1961,7 +1996,7 @@
         saveActiveWord(true);
       }
     } else {
-      popoverTranslationAr.textContent = 'تعذر الاتصال بالترجمة';
+      popoverTranslationAr.textContent = 'Translation unavailable. Download an offline language pack in Options while online.';
     }
 
     schedulePopoverClose(AUTO_CLOSE_DELAY_MS);
@@ -2091,6 +2126,7 @@
       popoverBtnSave.innerHTML = '<span>Saving...</span>';
     }
 
+    if (!activeWordData.translation) { showToast('Wait for a translation before saving.'); return; }
     const entry = {
       text: targetWord,
       translation: activeWordData.translation || '',
@@ -2099,26 +2135,20 @@
       lang: targetLang || 'ar',
       src: 'en',
       createdAt: new Date().toISOString(),
-      synced: false
+      synced: false,
+      syncOwner: userSession?.user_id || userSession?.email || null
     };
 
-    await window.WordTapAPI.saveWord(entry);
+    const saved = await window.WordTapAPI.saveWord(entry);
+    if (!saved?.ok) { showToast('Could not save word locally.'); return; }
     await refreshSavedWordsCount();
 
-    if (userSession && !systemSuspended && navigator.onLine !== false) {
-      try {
-        const ok = await syncWordToSupabase(entry);
-        if (ok) {
-          entry.synced = true;
-          await window.WordTapAPI.saveWord(entry);
-        }
-      } catch (err) {
-        console.warn('Supabase sync background fail (queued locally):', err);
-      }
-    }
+    if (userSession && !systemSuspended && navigator.onLine !== false) pushPendingOfflineWords();
 
-    popoverBtnSave.classList.add('saved');
-    popoverBtnSave.innerHTML = `${ICON_CHECK_SVG}<span>Saved to WordTap</span>`;
+    if ((activeWordData?.cleanWord || activeWordData?.word || '').trim() === targetWord) {
+      popoverBtnSave.classList.add('saved');
+      popoverBtnSave.innerHTML = `${ICON_CHECK_SVG}<span>${navigator.onLine === false ? 'Saved offline' : 'Saved to WordTap'}</span>`;
+    }
     if (!isAuto) {
       showToast(`Saved: "${entry.text}"`);
     }
@@ -2602,7 +2632,13 @@
     }
   }
 
+  let pendingSync = null;
   async function pushPendingOfflineWords() {
+    if (pendingSync) return pendingSync;
+    pendingSync = flushPendingOfflineWords().catch(err => console.warn('Pending sync will retry:', err)).finally(() => { pendingSync = null; });
+    return pendingSync;
+  }
+  async function flushPendingOfflineWords() {
     if (!userSession || systemSuspended) return;
     syncSettingsFromCloud(false);
     if (typeof navigator !== 'undefined' && navigator.onLine === false) {
@@ -2616,26 +2652,26 @@
     const words = await window.WordTapAPI.getSavedWords();
     if (!words || words.length === 0) return;
 
-    const unsynced = words.filter(w => !w.synced);
+    const owner = userSession?.user_id || userSession?.email;
+    const unsynced = words.filter(w => !w.synced && w.translation && (!w.syncOwner || w.syncOwner === owner));
     if (unsynced.length === 0) return;
 
     showToast(`Syncing ${unsynced.length} words to website...`);
-    let syncedAny = false;
+    let syncedCount = 0;
     for (const w of unsynced) {
+      if (!userSession || (userSession.user_id || userSession.email) !== owner || navigator.onLine === false) break;
       try {
         const ok = await syncWordToSupabase(w);
         if (ok) {
-          w.synced = true;
-          await window.WordTapAPI.saveWord(w);
-          syncedAny = true;
+          const result = await window.WordTapAPI.updateSavedWord(w.text, {synced:true});
+          if (result?.ok) syncedCount++;
         }
       } catch (err) {
         console.warn('Sync word failed:', w.text, err);
       }
     }
-    if (syncedAny) {
-      showToast('All words synced to website');
-    }
+    await refreshSavedWordsCount();
+    if (syncedCount) showToast(`${syncedCount} of ${unsynced.length} pending words synced to website`);
   }
 
   function escapeHtml(str) {
@@ -4125,6 +4161,7 @@
     if (optTargetLang) {
       optTargetLang.addEventListener('change', (e) => {
         targetLang = e.target.value;
+        updateOfflinePackStatus();
         window.WordTapAPI.saveConfig({ targetLang });
         saveCloudSettings({ targetLang });
       });
@@ -4230,10 +4267,12 @@
 
     // Network, Focus & OS Power Suspend/Resume Status Listeners
     window.addEventListener('offline', () => {
+      updateOfflinePackStatus();
       connectionIssue = 'offline';
       updateAccountUI();
     });
     window.addEventListener('online', async () => {
+      updateOfflinePackStatus();
       connectionIssue = null;
       updateAccountUI();
       const state = await checkConnectionHealth(true);
@@ -4262,7 +4301,7 @@
     }
     setInterval(() => {
       if (userSession && !systemSuspended && navigator.onLine !== false) {
-        checkConnectionHealth(false);
+        checkConnectionHealth(false).then(state => { if (state === 'connected') pushPendingOfflineWords(); });
         syncSettingsFromCloud(false);
       }
     }, 30000);

@@ -177,6 +177,7 @@ if (!fs.existsSync(DATA_DIR)) {
 }
 const SAVED_WORDS_FILE = path.join(DATA_DIR, 'saved_words.json');
 const CONFIG_FILE = path.join(DATA_DIR, 'config.json');
+const offlineTranslator = require('./offline-translation').createOfflineTranslator(path.join(DATA_DIR, 'offline-translation'));
 
 function cleanPath(p) {
   if (!p) return '';
@@ -723,6 +724,10 @@ secureHandle('fs:read-subtitle', async (_event, filePath) => {
   return null;
 });
 
+secureHandle('offline:status', (_event, target) => offlineTranslator.status(target));
+secureHandle('offline:install', (_event, target) => offlineTranslator.install(target));
+secureHandle('offline:translate', (_event, {text, target} = {}) => offlineTranslator.translate(text, target));
+
 // IPC: Saved Words Management
 secureHandle('storage:get-words', async () => {
   return readJsonFile(SAVED_WORDS_FILE, []);
@@ -751,8 +756,8 @@ secureHandle('storage:save-word', async (_event, wordEntry) => {
     });
   }
 
-  writeJsonFile(SAVED_WORDS_FILE, words);
-  return { ok: true, total: words.length };
+  const ok = writeJsonFile(SAVED_WORDS_FILE, words);
+  return { ok, total: words.length };
 });
 
 secureHandle('storage:update-word', async (_event, { oldText, updates }) => {
@@ -785,8 +790,8 @@ secureHandle('storage:update-word', async (_event, { oldText, updates }) => {
   const nextLower = nextText.toLowerCase();
   const deduped = words.filter((w, i) => i === idx || (w.text || '').trim().toLowerCase() !== nextLower);
 
-  writeJsonFile(SAVED_WORDS_FILE, deduped);
-  return { ok: true, word: words[idx], total: deduped.length };
+  const ok = writeJsonFile(SAVED_WORDS_FILE, deduped);
+  return { ok, word: words[idx], total: deduped.length };
 });
 
 secureHandle('storage:delete-word', async (_event, wordText) => {
