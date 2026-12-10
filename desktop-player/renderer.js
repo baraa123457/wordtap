@@ -682,7 +682,7 @@
         if (iconVolHigh) iconVolHigh.style.display = 'none';
         if (iconVolMute) iconVolMute.style.display = 'block';
       } else {
-        volumePercentLabel.textContent = pct > 100 ? `${pct}% (+${volumePreampDb(userVolume).toFixed(1)} dB)` : `${pct}%`;
+        volumePercentLabel.textContent = `${pct}%`;
         if (pct > 100) {
           volumePercentLabel.style.color = '#F36F21';
           volumePercentLabel.style.fontWeight = '700';
