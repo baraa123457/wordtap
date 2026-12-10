@@ -1198,6 +1198,7 @@
   }
 
   function hideAll() {
+    ++tipToken; // Invalidate pending translation/OCR callbacks.
     clearTimeout(debounceTimer);
     iconBtn.style.display = "none";
     card.style.display    = "none";
@@ -2227,20 +2228,26 @@
   // ── Screen OCR Snipping & Translation ─────────────────────────────────────
   let activeOcrOverlay = null;
 
-  function executeCropAndOcr(rect) {
+  function executeCropAndOcr(rect, resumeVideos = () => {}) {
+    hideAll();
+    const token = tipToken;
+    const isCurrent = () => isContextValid() && token === tipToken;
+    const capturedPage = selectionSourceUrl();
+    const sourceLang = detectContextLanguage("", "");
+    const targetLang = settings.targetLang;
     const left = rect.left;
     const top = rect.top;
     const width = rect.width;
     const height = rect.height;
 
-    // Show loading card at the snippet location
-    showLoadingCard(rect, "Scanning text…");
-    trEl.innerHTML = `<span class="loading"><span class="dot"></span><span class="dot"></span><span class="dot"></span></span> <span style="font-size:12px;color:#959cc2;margin-left:5px;">Scanning text & translating…</span>`;
-
-    // Wait a microtick so overlay is gone before captureVisibleTab
+    // Capture the page before showing any WordTap UI. Wait for the hidden
+    // popup and removed selection overlay to be painted by the browser.
     setTimeout(() => {
+      if (!isCurrent()) { resumeVideos(); return; }
       safeSendMessage({ type: "ocr:capture-screen" }, (capRes) => {
-        if (!isContextValid()) return;
+        resumeVideos();
+        if (!isCurrent()) return;
+        showLoadingCard(rect, "Scanning text...");
         if (!capRes || !capRes.ok || !capRes.dataUrl) {
           trEl.textContent = capRes?.error || "Screen capture failed";
           saveBtn.hidden = true;
@@ -2250,6 +2257,7 @@
 
         const img = new Image();
         img.onload = () => {
+          if (!isCurrent()) return;
           try {
             const scaleX = img.naturalWidth / window.innerWidth;
             const scaleY = img.naturalHeight / window.innerHeight;
@@ -2265,17 +2273,16 @@
             const ctx = canvas.getContext("2d");
             ctx.drawImage(img, cropX, cropY, cropW, cropH, 0, 0, cropW, cropH);
             const croppedDataUrl = canvas.toDataURL("image/png");
-            const capturedPage = selectionSourceUrl();
 
             safeSendMessage(
               {
                 type: "ocr:process",
                 image: croppedDataUrl,
-                target: settings.targetLang,
-                srcLang: lastSrcLang,
+                target: targetLang,
+                srcLang: sourceLang,
               },
               (ocrRes) => {
-                if (!isContextValid()) return;
+                if (!isCurrent()) return;
                 if (!ocrRes || !ocrRes.ok || !ocrRes.text) {
                   trEl.textContent =
                     ocrRes && ocrRes.error
@@ -2288,7 +2295,7 @@
 
                 const cleanText = ocrRes.text.trim();
                 origEl.textContent =
-                  cleanText.length > 70 ? cleanText.slice(0, 67) + "…" : cleanText;
+                  cleanText.length > 70 ? cleanText.slice(0, 67) + "." : cleanText;
                 lastText = cleanText;
                 lastSrcLang = ocrRes.src || "en";
                 speakBtn.title = `Listen pronunciation (${lastSrcLang.toUpperCase()})`;
@@ -2309,7 +2316,7 @@
                 const entry = {
                   text: cleanText,
                   translation: ocrRes.translation,
-                  lang: settings.targetLang,
+                  lang: targetLang,
                   src: ocrRes.src || "en",
                   page: isViewer ? (pdfSource.url || "") : capturedPage,
                   title: isViewer ? (pdfSource.title || `[OCR] ${document.title}`) : `[OCR] ${document.title}`,
@@ -2320,7 +2327,7 @@
                 finaliseCard(
                   rect,
                   ocrRes.translation,
-                  RTL_LANGS.includes(settings.targetLang),
+                  RTL_LANGS.includes(targetLang),
                   entry,
                   {
                     alternatives: ocrRes.alternatives,
@@ -2337,6 +2344,7 @@
         };
 
         img.onerror = () => {
+          if (!isCurrent()) return;
           trEl.textContent = "Failed to load screenshot image";
           saveBtn.hidden = true;
           positionCard(rect);
@@ -2344,7 +2352,7 @@
 
         img.src = capRes.dataUrl;
       });
-    }, 50);
+    }, 100);
   }
 
   function startOcrSnip() {
@@ -2398,8 +2406,8 @@
         };
         rect.right = rect.left + rect.width;
         rect.bottom = rect.top + rect.height;
-        cleanup();
-        executeCropAndOcr(rect);
+        cleanup(false);
+        executeCropAndOcr(rect, resumeVideos);
       });
     }
 
@@ -2417,7 +2425,13 @@
     let currentX = 0;
     let currentY = 0;
 
-    function cleanup() {
+    function resumeVideos() {
+      playingVideos.forEach((v) => {
+        try { v.play().catch(() => {}); } catch (_) {}
+      });
+    }
+
+    function cleanup(resume = true) {
       window.removeEventListener("keydown", onKeyDown, true);
       window.removeEventListener("mousedown", onMouseDown, true);
       window.removeEventListener("mousemove", onMouseMove, true);
@@ -2427,10 +2441,7 @@
       host.style.width = "0";
       host.style.height = "0";
 
-      // Resume playing videos
-      playingVideos.forEach((v) => {
-        try { v.play().catch(() => {}); } catch (_) {}
-      });
+      if (resume) resumeVideos();
     }
 
     function onKeyDown(e) {
@@ -2492,7 +2503,7 @@
       const width = Math.abs(currentX - startX);
       const height = Math.abs(currentY - startY);
 
-      cleanup();
+      cleanup(width < 10 || height < 10);
 
       if (width < 10 || height < 10) {
         return; // Selection too small or just a stray click
@@ -2507,7 +2518,7 @@
         height,
       };
 
-      executeCropAndOcr(rect);
+      executeCropAndOcr(rect, resumeVideos);
     }
 
     window.addEventListener("mousedown", onMouseDown, true);
