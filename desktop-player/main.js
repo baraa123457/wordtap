@@ -1123,7 +1123,7 @@ secureHandle('auth:sign-in-google', async () => {
         }, 120000);
 
         // Open official Web App Desktop Auth bridge (100% permitted by Supabase redirect whitelist)
-        const authUrl = `https://wordtap.vercel.app/auth/desktop?port=${port}&state=${oauthState}`;
+        const authUrl = `https://wordtap.tech/auth/desktop?port=${port}&state=${oauthState}`;
         shell.openExternal(authUrl).catch(err => {
           if (resolved) return;
           resolved = true; cleanup(); reject(new Error('Could not open the sign-in browser: ' + err.message));
