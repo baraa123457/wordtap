@@ -3,7 +3,7 @@
 import Link from "next/link";
 import { usePathname, useRouter } from "next/navigation";
 import { pendingDesktopAuth } from "@/lib/desktop-auth-intent";
-import { type ReactNode, useEffect } from "react";
+import { type ReactNode, useEffect, useRef, useState } from "react";
 import { useAuth } from "@/context/AuthContext";
 import { ThemeToggle } from "./ThemeToggle";
 import { Logo } from "./Logo";
@@ -30,9 +30,35 @@ export function AppShell({ children }: { children: ReactNode }) {
   const pathname = usePathname();
   const router = useRouter();
   const { state, signOut } = useAuth();
+  const [userMenuOpen, setUserMenuOpen] = useState(false);
+  const userMenuRef = useRef<HTMLDivElement>(null);
   const isSignedIn = state.status === "signed-in";
   useEffect(() => { if (isSignedIn && pathname === "/dashboard") { const pending = pendingDesktopAuth(); if (pending) router.replace(pending); } }, [isSignedIn, pathname, router]);
+
+  useEffect(() => {
+    setUserMenuOpen(false);
+  }, [pathname]);
+
+  useEffect(() => {
+    if (!userMenuOpen) return;
+    function handlePointerDown(e: MouseEvent) {
+      if (userMenuRef.current && !userMenuRef.current.contains(e.target as Node)) {
+        setUserMenuOpen(false);
+      }
+    }
+    function handleKeyDown(e: KeyboardEvent) {
+      if (e.key === "Escape") setUserMenuOpen(false);
+    }
+    document.addEventListener("mousedown", handlePointerDown);
+    document.addEventListener("keydown", handleKeyDown);
+    return () => {
+      document.removeEventListener("mousedown", handlePointerDown);
+      document.removeEventListener("keydown", handleKeyDown);
+    };
+  }, [userMenuOpen]);
+
   const email = isSignedIn ? state.user.email ?? "" : "";
+  const avatarInitial = (email.trim()[0] || "U").toUpperCase();
   const logoHref = isSignedIn ? "/dashboard" : "/";
   const navLinks = isSignedIn ? AUTH_LINKS : GUEST_LINKS;
 
@@ -40,7 +66,7 @@ export function AppShell({ children }: { children: ReactNode }) {
     <div className="flex min-h-dvh w-full flex-col">
       {/* Apple Floating Liquid Glass Header with Safe Area support */}
       <header className="sticky top-0 z-40 w-full apple-glass transition-colors pt-safe">
-        <div className="mx-auto flex w-full max-w-7xl flex-wrap items-center justify-between gap-x-3 gap-y-2 px-3 sm:px-6 lg:flex-nowrap lg:py-2.5">
+        <div className="mx-auto flex w-full max-w-5xl flex-wrap items-center justify-between gap-x-3 gap-y-2 px-3.5 sm:px-6 lg:flex-nowrap lg:py-2.5">
           {/* Logo (Left) */}
           <div className="order-1 flex items-center shrink-0">
             <Logo href={logoHref} />
@@ -50,21 +76,50 @@ export function AppShell({ children }: { children: ReactNode }) {
           <div className="order-2 flex items-center gap-1.5 sm:gap-2 xl:gap-2.5 shrink-0 lg:order-3">
             <ThemeToggle />
             {isSignedIn && email ? (
-              <>
-                <span
-                  className="hidden xl:inline max-w-36 2xl:max-w-44 truncate text-[length:var(--text-label)] font-medium text-muted"
-                  title={email}
-                >
-                  {email}
-                </span>
+              <div ref={userMenuRef} className="relative">
                 <button
                   type="button"
-                  className="btn btn-quiet min-h-11 px-3 text-[length:var(--text-control)] font-medium whitespace-nowrap shrink-0 cursor-pointer text-ink hover:text-red-500 transition-colors"
-                  onClick={() => void signOut()}
+                  onClick={() => setUserMenuOpen((prev) => !prev)}
+                  className="h-10 w-10 rounded-full bg-subtitle text-subtitle-ink font-bold text-sm flex items-center justify-center shrink-0 cursor-pointer shadow-xs hover:brightness-95 transition"
+                  title={email}
+                  aria-label="Account menu"
+                  aria-expanded={userMenuOpen}
+                  aria-haspopup="menu"
                 >
-                  Sign out
+                  {avatarInitial}
                 </button>
-              </>
+                {userMenuOpen ? (
+                  <div
+                    role="menu"
+                    className="absolute right-0 mt-2 w-60 rounded-2xl border border-line bg-surface p-1.5 shadow-lg z-50"
+                  >
+                    <div className="px-3 py-2 border-b border-line/70">
+                      <p className="text-xs font-medium text-muted truncate" title={email}>
+                        {email}
+                      </p>
+                    </div>
+                    <Link
+                      href="/settings"
+                      role="menuitem"
+                      onClick={() => setUserMenuOpen(false)}
+                      className="mt-1 flex w-full items-center rounded-xl px-3 py-2 text-sm font-medium text-ink hover:bg-black/5 dark:hover:bg-white/10 transition-colors"
+                    >
+                      Settings
+                    </Link>
+                    <button
+                      type="button"
+                      role="menuitem"
+                      className="flex w-full items-center rounded-xl px-3 py-2 text-sm font-medium text-ink hover:text-red-500 hover:bg-red-500/10 transition-colors cursor-pointer"
+                      onClick={() => {
+                        setUserMenuOpen(false);
+                        void signOut();
+                      }}
+                    >
+                      Sign out
+                    </button>
+                  </div>
+                ) : null}
+              </div>
             ) : (
               <div className="flex items-center gap-1.5 shrink-0">
                 <Link href="/login" className="btn btn-quiet min-h-11 px-3 text-[length:var(--text-control)] font-medium whitespace-nowrap shrink-0">

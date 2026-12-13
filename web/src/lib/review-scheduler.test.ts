@@ -131,3 +131,35 @@ it("continues Easy practice after Hard without repeating recently reviewed words
   expect(pickEasyPracticeWords([completed, missed, hard, remaining], 5, start).map(w => w.id)).toEqual(["remaining"]);
   expect(pickEasyPracticeWords([completed, missed, hard], 5, start)).toEqual([]);
 });
+
+it("prioritizes due revision words, then other practiced words, before new words in Easy practice", () => {
+  const now = new Date("2026-12-10T12:00:00.000Z");
+  const cycleStart = Date.parse("2026-12-10T12:00:00.000Z");
+
+  const newWord = makeWord({
+    id: "new-word",
+    times_seen: 0,
+    correct_count: 0,
+    is_easy: false,
+    initial_learning_completed: false,
+    last_practiced: null,
+    last_reviewed_at: null,
+  });
+  const futureRevision = makeWord({
+    id: "future-revision",
+    times_seen: 2,
+    correct_count: 2,
+    last_practiced: "2026-12-09T10:00:00.000Z",
+    next_review_at: "2026-12-20T00:00:00.000Z",
+  });
+  const dueRevision = makeWord({
+    id: "due-revision",
+    times_seen: 1,
+    correct_count: 1,
+    last_practiced: "2026-12-08T10:00:00.000Z",
+    next_review_at: "2026-12-09T00:00:00.000Z",
+  });
+
+  const picked = pickEasyPracticeWords([newWord, futureRevision, dueRevision], 5, cycleStart, now);
+  expect(picked.map((w) => w.id)).toEqual(["due-revision", "future-revision", "new-word"]);
+});

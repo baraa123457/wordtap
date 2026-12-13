@@ -13,7 +13,6 @@ import { trackEvent } from "@/lib/analytics";
 import { effectiveStats, localDateString } from "@/lib/dates";
 import { formatDueIn, isDue } from "@/lib/format";
 import { deriveWordLearningStatus } from "@/lib/fsrs";
-import { countDueForReview } from "@/lib/review-scheduler";
 import { isDrillWord } from "@/lib/drill";
 import { fetchRecentReviewHistory, type ReviewHistoryRow } from "@/lib/learn-api";
 import { getStoredSettings, saveStoredSettings } from "@/lib/settings";
@@ -231,7 +230,6 @@ export default function DashboardPage() {
   const dailyReviewsGoal = stats.daily_reviews_goal ?? storedSettings.dailyReviewsGoal ?? 20;
 
   const dueCount = words.filter((w) => isDue(w.next_review, now)).length;
-  const reviewDueCount = countDueForReview(words, now);
   const statusCounts = { new: 0, learning: 0, review: 0, mastered: 0 };
   for (const w of words) {
     const st = deriveWordLearningStatus(w);
@@ -393,21 +391,10 @@ export default function DashboardPage() {
             </p>
           </div>
 
-          <div className="w-full sm:w-auto shrink-0 flex flex-wrap items-center justify-start sm:justify-end gap-2">
-            {words.length > 0 ? (
-              <Link
-                href="/review"
-                className="btn w-full sm:w-auto text-center justify-center min-h-11 px-4 text-sm font-bold border border-emerald-500/35 bg-emerald-500/10 text-emerald-700 dark:text-emerald-400 hover:bg-emerald-500/20 inline-flex items-center gap-2 transition-all"
-              >
-                <span>Review</span>
-                <span className="rounded-full bg-emerald-500/20 px-2 py-0.5 text-[11px] font-extrabold tabular-nums">
-                  {reviewDueCount} due today
-                </span>
-              </Link>
-            ) : null}
+          <div className="w-full sm:w-auto shrink-0 flex flex-col items-center gap-1.5">
             <Link
               href={words.length === 0 ? "/extension" : "/practice"}
-              className="btn btn-primary w-full sm:w-auto text-center justify-center min-h-11 px-6 text-sm sm:text-base font-bold shadow-md sm:hover:scale-[1.02] active:scale-95 transition-all"
+              className="btn btn-primary w-full sm:w-auto text-center justify-center min-h-11 px-7 text-sm sm:text-base font-bold border-b-[3px] border-[var(--subtitle-edge)] shadow-md sm:hover:scale-[1.02] active:scale-95 transition-all"
             >
               {words.length === 0
                 ? "Get extension"
@@ -415,6 +402,14 @@ export default function DashboardPage() {
                 ? "Start practice"
                 : "Practice anyway"}
             </Link>
+            {words.length > 0 ? (
+              <Link
+                href="/decks"
+                className="text-xs font-medium text-muted underline underline-offset-4 hover:text-ink transition-colors"
+              >
+                or review by deck
+              </Link>
+            ) : null}
           </div>
         </div>
 

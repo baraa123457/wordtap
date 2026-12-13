@@ -6,7 +6,8 @@ import { useRouter, useSearchParams } from "next/navigation";
 import { fetchStats, fetchWords } from "@/lib/api";
 import { useLoad } from "@/hooks/useLoad";
 import { useAuth } from "@/context/AuthContext";
-import { getActiveHardPracticeUrl } from "@/lib/learning-session-manager";
+import { buildSpacedRepetitionQueue, getActiveHardPracticeUrl } from "@/lib/learning-session-manager";
+import { isDue } from "@/lib/format";
 import { RequireAuth } from "@/components/RequireAuth";
 import { ErrorState, LoadingState } from "@/components/StateViews";
 import { InteractiveLearningSession } from "@/components/learn/InteractiveLearningSession";
@@ -358,14 +359,23 @@ function PracticeLoaderBody() {
     );
   }
 
+  const userId = authState.status === "signed-in" ? authState.user.id : "demo";
+  const hasDueHardReview =
+    !urlMode &&
+    !urlIds &&
+    buildSpacedRepetitionQueue(filteredWords, { userId, limit: 1 }).some((item) =>
+      isDue(item.word.next_review),
+    );
+  const effectiveMode: "learn" | "review" | "missed" = hasDueHardReview ? "review" : sessionMode;
+
   return (
     <InteractiveLearningSession
-      key={`learn-${sessionMode}-${urlIds || ""}-${selectedLang || "all"}-${dailyNewLimit}-${dailyReviewLimit}`}
+      key={`learn-${effectiveMode}-${urlIds || ""}-${selectedLang || "all"}-${dailyNewLimit}-${dailyReviewLimit}`}
       words={filteredWords}
       newLimit={dailyNewLimit}
       reviewLimit={dailyReviewLimit}
       langFilter={selectedLang || "all"}
-      mode={sessionMode}
+      mode={effectiveMode}
       onReload={reload}
     />
   );
