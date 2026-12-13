@@ -1,5 +1,16 @@
 import { getSupabase } from "@/lib/supabase";
 
+import { saveStoredSettings, type ThemeMode } from "./settings";
+
+let themeWrites = Promise.resolve();
+
+export function chooseTheme(theme: ThemeMode) {
+  const settings = saveStoredSettings({ theme });
+  localStorage.setItem("wordtap_theme", theme);
+  themeWrites = themeWrites.then(() => saveCloudSettings({ theme })).then(() => {});
+  return settings;
+}
+
 export interface CloudUserSettings {
   theme?: "light" | "dark" | "system";
   targetLang?: string;

@@ -1,7 +1,8 @@
 "use client";
 
 import { useEffect, useState } from "react";
-import { getStoredSettings, saveStoredSettings, type ThemeMode } from "@/lib/settings";
+import { getStoredSettings, type ThemeMode } from "@/lib/settings";
+import { chooseTheme } from "@/lib/settings-sync";
 import { MoonIcon, SunIcon } from "./Icons";
 
 export function ThemeToggle() {
@@ -45,7 +46,7 @@ export function ThemeToggle() {
 
   function toggle() {
     const next: ThemeMode = isDark ? "light" : "dark";
-    saveStoredSettings({ theme: next });
+    chooseTheme(next);
     setIsDark(!isDark);
   }
 

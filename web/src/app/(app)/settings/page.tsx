@@ -8,7 +8,7 @@ import { fetchStats, fetchWords, setDailyGoal, deleteAccount } from "@/lib/api";
 import { exportWordsToCsv, downloadCsvFile } from "@/lib/export";
 import { exportWordsToAnki, downloadAnkiFile } from "@/lib/anki";
 import { getStoredSettings, saveStoredSettings, type UserSettings, type PracticeMode } from "@/lib/settings";
-import { fetchCloudSettings, saveCloudSettings, type CloudUserSettings } from "@/lib/settings-sync";
+import { chooseTheme, fetchCloudSettings, saveCloudSettings, type CloudUserSettings } from "@/lib/settings-sync";
 import { canSpeak, detectVoiceGender, speak } from "@/lib/speech";
 import { DownloadIcon, SpeakerIcon } from "@/components/Icons";
 import { SegmentedControl } from "@/components/SegmentedControl";
@@ -157,7 +157,7 @@ export default function SettingsPage() {
     fetchCloudSettings().then((cloud) => {
       if (!cloud) return;
       const localPatch: Partial<UserSettings> = {};
-      if (cloud.theme) localPatch.theme = cloud.theme;
+      if (cloud.theme && getStoredSettings().theme === "system" && !localStorage.getItem("wordtap_theme")) localPatch.theme = cloud.theme;
       if (cloud.targetLang) localPatch.targetLang = cloud.targetLang;
       if (cloud.translateSaveMode) localPatch.translateSaveMode = cloud.translateSaveMode;
       if (Object.keys(localPatch).length > 0) {
@@ -178,7 +178,6 @@ export default function SettingsPage() {
     const updated = saveStoredSettings(partial);
     setSettings(updated);
     const cloudPatch: CloudUserSettings = {};
-    if (partial.theme !== undefined) cloudPatch.theme = partial.theme;
     if (partial.targetLang !== undefined) cloudPatch.targetLang = partial.targetLang;
     if (partial.translateSaveMode !== undefined) cloudPatch.translateSaveMode = partial.translateSaveMode;
     if (Object.keys(cloudPatch).length > 0) {
@@ -349,7 +348,8 @@ export default function SettingsPage() {
               <button
                 key={t.id}
                 type="button"
-                onClick={() => update({ theme: t.id as UserSettings["theme"] })}
+                aria-pressed={isSelected}
+                onClick={() => setSettings(chooseTheme(t.id as UserSettings["theme"]))}
                 className={`flex flex-col items-start gap-2 p-4 rounded-2xl border text-start transition-all cursor-pointer ${
                   isSelected
                     ? "border-subtitle bg-subtitle/10 text-ink ring-2 ring-subtitle shadow-xs"
