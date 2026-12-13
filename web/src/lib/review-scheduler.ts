@@ -138,10 +138,50 @@ export function pickReviewSessionWords(
   return [...due, ...notDue].slice(0, Math.max(1, limit));
 }
 
-/** Easy practice is a pass through the vocabulary, not a due-date retry queue. */
-export function pickEasyPracticeWords(words: Word[], limit: number, cycleStartedAt: number): Word[] {
-  const lastPracticed = (word: Word) => Math.max(0, Date.parse(word.last_practiced || "") || 0, Date.parse(word.last_reviewed_at || "") || 0);
-  return words.filter(word => word.text.trim() && word.translation.trim() && lastPracticed(word) < cycleStartedAt)
-    .sort((a, b) => lastPracticed(a) - lastPracticed(b))
+/**
+ * Easy practice is a pass through the vocabulary that prioritizes revision
+ * words (due for review first, then previously practiced/seen words) before new words.
+ */
+export function pickEasyPracticeWords(
+  words: Word[],
+  limit: number,
+  cycleStartedAt: number,
+  now: Date = new Date(),
+): Word[] {
+  const lastPracticed = (word: Word) =>
+    Math.max(
+      0,
+      Date.parse(word.last_practiced || "") || 0,
+      Date.parse(word.last_reviewed_at || "") || 0,
+    );
+
+  const dueAt = (word: Word) => {
+    const dueStr = word.next_review_at || word.next_review;
+    const ms = dueStr ? Date.parse(dueStr) : 0;
+    return Number.isFinite(ms) ? ms : 0;
+  };
+
+  const priorityTier = (word: Word) => {
+    if (isReviewDue(word, now)) return 0;
+    if (isReviewEligible(word) || lastPracticed(word) > 0) return 1;
+    return 2;
+  };
+
+  return words
+    .filter(
+      (word) =>
+        word.text.trim() &&
+        word.translation.trim() &&
+        lastPracticed(word) < cycleStartedAt,
+    )
+    .sort((a, b) => {
+      const tierDiff = priorityTier(a) - priorityTier(b);
+      if (tierDiff !== 0) return tierDiff;
+      if (priorityTier(a) === 0) {
+        const dueDiff = dueAt(a) - dueAt(b);
+        if (dueDiff !== 0) return dueDiff;
+      }
+      return lastPracticed(a) - lastPracticed(b);
+    })
     .slice(0, limit);
 }
