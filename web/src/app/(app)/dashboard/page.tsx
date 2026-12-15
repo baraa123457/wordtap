@@ -23,6 +23,7 @@ import { MasteryDots } from "@/components/MasteryDots";
 import { ColdFireIcon, FireIcon } from "@/components/Icons";
 import { TranslatorCard } from "@/components/TranslatorCard";
 import { OnboardingChecklist } from "@/components/OnboardingChecklist";
+import { ActivityCalendar } from "@/components/ActivityCalendar";
 
 type DashboardData = {
   words: Word[];
@@ -137,6 +138,7 @@ function GoalDropdown({
 
 export default function DashboardPage() {
   const { state, reload, setData } = useLoad(loadDashboard);
+  const [activityExpanded, setActivityExpanded] = useState(false);
   const [goalError, setGoalError] = useState<string | null>(null);
   // Word sent from the browser extension (/dashboard?q=word): translate it right away.
   const [incomingWord, setIncomingWord] = useState("");
@@ -570,7 +572,7 @@ export default function DashboardPage() {
                 <h2 className="text-sm font-bold text-ink">Weekly Activity</h2>
                 <p className="text-xs text-muted">Reviews &amp; exercises completed over the last 7 days</p>
               </div>
-              <span className="text-xs font-bold text-ink tabular-nums">
+              <span className="text-xs font-bold text-ink tabular-nums shrink-0">
                 {weeklyActivity.reduce((s, d) => s + d.count, 0)} total
               </span>
             </div>
@@ -604,9 +606,15 @@ export default function DashboardPage() {
                 );
               })}
             </div>
+            <button type="button" aria-expanded={activityExpanded} aria-controls={activityExpanded ? "learning-activity-calendar" : undefined} onClick={() => setActivityExpanded((open) => !open)} className="justify-self-end inline-flex items-center gap-1.5 rounded-lg px-2 py-1 text-xs font-semibold text-muted hover:text-ink focus-visible:outline-2 focus-visible:outline-subtitle cursor-pointer">
+              {activityExpanded ? "View less" : "View more"}
+              <span aria-hidden className={`inline-block transition-transform ${activityExpanded ? "rotate-180" : ""}`}>⌄</span>
+            </button>
           </section>
         </div>
       ) : null}
+
+      {words.length > 0 && activityExpanded && <ActivityCalendar today={now} words={words} />}
 
       {/* Mastery Breakdown & Tricky Words */}
       {words.length > 0 ? (

@@ -23,6 +23,7 @@
       --subtitle-hover: #ffe270;
       --subtitle-edge: #d9a714;
       --subtitle-ink: #1a1400;
+      --brand-tap: #facc3b;
 
       --ok: #22c55e;
       --ok-soft: rgba(250, 204, 59, 0.16);
@@ -53,6 +54,7 @@
       --subtitle-hover: #ffe270;
       --subtitle-edge: #d9a714;
       --subtitle-ink: #1a1400;
+      --brand-tap: #926500;
 
       --ok: #16a34a;
       --ok-soft: rgba(250, 204, 59, 0.18);
@@ -79,6 +81,7 @@
         --subtitle-hover: #ffe270;
         --subtitle-edge: #d9a714;
         --subtitle-ink: #1a1400;
+        --brand-tap: #926500;
 
         --ok: #16a34a;
         --ok-soft: rgba(250, 204, 59, 0.18);
@@ -173,8 +176,9 @@
 
     .brand-logo {
       display: block;
-      width: 25px;
-      height: 18px;
+      width: 26px;
+      height: 26px;
+      flex-shrink: 0;
     }
 
     .brand-wordmark {
@@ -184,7 +188,7 @@
       line-height: 1;
     }
     .brand-word { color: var(--ink); }
-    .brand-tap { color: var(--subtitle); }
+    .brand-tap { color: var(--brand-tap); }
 
     .topbar-actions {
       display: flex;
@@ -1160,10 +1164,10 @@
       <!-- Top Bar -->
       <header class="topbar">
         <a href="#" class="brand-group" id="logoLink" title="WordTap Home">
-          <svg class="brand-logo" viewBox="0 0 30 22" aria-hidden="true">
-            <rect x="0.5" y="0.5" width="29" height="21" rx="5" fill="#151833" stroke="#262a52"/>
-            <rect x="6" y="8" width="18" height="3" rx="1.5" fill="#ffffff"/>
-            <rect x="9" y="14" width="12" height="2.5" rx="1.25" fill="#facc3b"/>
+          <svg class="brand-logo" viewBox="0 0 32 32" aria-hidden="true">
+            <circle cx="16" cy="16" r="14.5" fill="#12172A" stroke="#687197" stroke-width="1.25"/>
+            <rect x="6.8" y="12.4" width="18.4" height="3.1" rx="1.55" fill="#ffffff"/>
+            <rect x="9.7" y="17.5" width="12.6" height="3.1" rx="1.55" fill="#facc3b"/>
           </svg>
           <span class="brand-wordmark">
             <span class="brand-word">Word</span><span class="brand-tap">Tap</span>

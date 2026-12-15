@@ -11,12 +11,12 @@ export function Logo({ href = "/" }: { href?: string }) {
           r="14.5"
           fill="#12172A"
           strokeWidth="1.25"
-          className="stroke-transparent dark:stroke-white/25"
+          stroke="#687197"
         />
         <rect x="6.8" y="12.4" width="18.4" height="3.1" rx="1.55" fill="#FFFFFF" />
-        <rect x="9.7" y="17.5" width="12.6" height="3.1" rx="1.55" fill="#E8AE08" />
+        <rect x="9.7" y="17.5" width="12.6" height="3.1" rx="1.55" fill="#facc3b" />
       </svg>
-      <span className="text-lg">WordTap</span>
+      <span className="text-lg text-ink">Word<span className="text-amber-700 dark:text-subtitle">Tap</span></span>
     </Link>
   );
 }
