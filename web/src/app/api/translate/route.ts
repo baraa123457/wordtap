@@ -1,6 +1,6 @@
 import { NextResponse } from "next/server";
 import { getCorsHeaders, guardApiRequestShared, handleCorsPreflight } from "@/lib/api-guard";
-import { getVerbConjugation } from "@/lib/verbs";
+import { resolveEnglishVerbConjugation } from "@/lib/verb-lookup";
 import { levenshtein } from "@/lib/text";
 import {
   TRANSLATION_CACHE_HEADERS,
@@ -505,8 +505,13 @@ async function handleTranslate(
             }
           } catch {}
 
-          const verbInfo = getVerbConjugation(queryWord) ||
-            (sourceDefinitions.some(d => d.partOfSpeech === "verb") ? getVerbConjugation(queryWord, queryWord) : null);
+          const englishSource = src === "auto" || src.toLowerCase().split("-")[0] === "en";
+          const verbInfo = englishSource ? await resolveEnglishVerbConjugation(queryWord, {
+            hasVerbEvidence: sourceDefinitions.some(d => d.partOfSpeech === "verb") ||
+              targetAlternatives.some(d => d.partOfSpeech === "verb"),
+            hasParticipialEvidence: /(?:ed|ing)$/i.test(queryWord) &&
+              sourceDefinitions.some(d => d.partOfSpeech === "adjective"),
+          }) : null;
           const posSet = new Set<string>();
           for (const sd of sourceDefinitions) {
             if (sd.partOfSpeech) posSet.add(sd.partOfSpeech);
@@ -851,8 +856,13 @@ async function handleTranslate(
       const isEnglish = detectedSrcLang.split("-")[0].toLowerCase() === "en";
       const hasVerbEvidence = hasVerbInGoogleDef || definitions.some(d => normalizePartOfSpeech(d.partOfSpeech) === "verb");
       const verbInfo = isEnglish && /^[a-z]{2,30}$/i.test(text.trim())
-        ? getVerbConjugation(text, hasVerbEvidence ? verbBaseHint : undefined) ||
-          (hasVerbEvidence ? getVerbConjugation(text, text) : null)
+        ? await resolveEnglishVerbConjugation(text, {
+            hintBase: verbBaseHint,
+            hasVerbEvidence,
+            hasParticipialEvidence: /(?:ed|ing)$/i.test(text.trim()) &&
+              (sourceDefinitions.some(d => d.partOfSpeech === "adjective") ||
+                definitions.some(d => normalizePartOfSpeech(d.partOfSpeech) === "adjective")),
+          })
         : null;
 
       const posSet = new Set<string>();

@@ -22,8 +22,13 @@ function normalize(value: string): string {
 
 /** Stable key: whitespace/case differences must not cause a second paid lookup. */
 export function cacheKeyOf(parts: CacheKeyParts): string {
+  // Invalidate old verb metadata only for potentially English single words.
+  // Preserve unrelated cached translations and avoid a global cold-cache spike.
+  const source = normalize(parts.src).split("-")[0];
+  const verbMetadataVersion = (source === "en" || source === "auto") &&
+    /^[a-z]{2,30}$/i.test(parts.text.trim()) ? "v4" : "v3";
   return [
-    "v3",
+    verbMetadataVersion,
     normalize(parts.provider),
     normalize(parts.src),
     normalize(parts.target),

@@ -148,6 +148,12 @@ const IRREGULAR_VERBS: [string, string, string][] = [
   ["understand", "understood", "understood"],
   ["undertake", "undertook", "undertaken"],
   ["upset", "upset", "upset"],
+  ["overcome", "overcame", "overcome"],
+  ["overtake", "overtook", "overtaken"],
+  ["undo", "undid", "undone"],
+  ["redo", "redid", "redone"],
+  ["rewrite", "rewrote", "rewritten"],
+  ["withstand", "withstood", "withstood"],
   ["wake", "woke", "woken"],
   ["wear", "wore", "worn"],
   ["win", "won", "won"],
@@ -155,80 +161,135 @@ const IRREGULAR_VERBS: [string, string, string][] = [
   ["write", "wrote", "written"],
 ];
 
-// Build fast lookup maps
-const BASE_TO_IRREGULAR = new Map<string, [string, string]>();
-const INFLECTION_TO_BASE = new Map<string, Array<{ base: string; past: string; pastParticiple: string }>>();
+// English spelling depends on the stress of the final syllable, not word length.
+// The one-vowel rule covers stop/run/plan; these common stressed multi-syllable
+// verbs also double their final consonant (but open, visit and happen do not).
+const STRESSED_FINAL = new Set([
+  "admit", "begin", "commit", "compel", "confer", "control", "defer", "deter",
+  "equip", "excel", "expel", "forget", "incur", "infer", "occur", "omit",
+  "permit", "prefer", "propel", "recur", "refer", "regret", "repel", "submit",
+  "transfer", "transmit", "upset", "quiz",
+]);
 
-for (const [base, past, pp] of IRREGULAR_VERBS) {
-  const presentPart = getPresentParticiple(base);
-  const third = getThirdPersonSingular(base);
-  BASE_TO_IRREGULAR.set(base.toLowerCase(), [past.toLowerCase(), pp.toLowerCase()]);
-
-  const addMapping = (form: string) => {
-    const key = form.toLowerCase();
-    const list = INFLECTION_TO_BASE.get(key) || [];
-    list.push({ base, past, pastParticiple: pp });
-    INFLECTION_TO_BASE.set(key, list);
-  };
-
-  addMapping(base);
-  addMapping(past);
-  addMapping(pp);
-  addMapping(presentPart);
-  addMapping(third);
+function doublesFinalConsonant(base: string): boolean {
+  return STRESSED_FINAL.has(base) || /^(?:[bcdfghjklmnpqrstvwxyz]|qu)+[aeiou][bcdfghjklmnpqrstvz]$/.test(base);
 }
 
-// Generate continuous (-ing) form
+// Generate continuous (-ing) form.
 export function getPresentParticiple(base: string): string {
   const b = base.toLowerCase();
   if (b === "be") return "being";
-  if (b === "see") return "seeing";
-  if (b === "flee") return "fleeing";
-  if (b.endsWith("ie")) return b.slice(0, -2) + "ying"; // die -> dying, lie -> lying
-  if (b.endsWith("ee") || b.endsWith("oe") || b.endsWith("ye")) return b + "ing";
-  // silent e (vowel + consonant + e) e.g. make -> making, write -> writing, leave -> leaving
-  if (b.endsWith("e") && !b.endsWith("le") && b.length > 2) {
-    return b.slice(0, -1) + "ing";
-  }
-  // Short CVC doubling
-  if (/^[a-z]*[bcdfghjklmnpqrstvwxyz][aeiou][bcdfghjklmnpqrstvz]$/.test(b) && b.length <= 5) {
-    if (!b.endsWith("w") && !b.endsWith("x") && !b.endsWith("y")) {
-      return b + b.slice(-1) + "ing";
-    }
-  }
+  if (b.endsWith("ie")) return b.slice(0, -2) + "ying";
+  if (b.endsWith("ee") || b.endsWith("oe") || b.endsWith("ye") || b === "singe") return b + "ing";
+  if (b.endsWith("e") && b.length > 2) return b.slice(0, -1) + "ing";
+  if (b.endsWith("ic")) return b + "king";
+  if (doublesFinalConsonant(b)) return b + b.slice(-1) + "ing";
   return b + "ing";
 }
 
-// Generate 3rd person singular (-s / -es) form
+// Generate 3rd person singular (-s / -es) form.
 export function getThirdPersonSingular(base: string): string {
   const b = base.toLowerCase();
   if (b === "be") return "is";
   if (b === "have") return "has";
   if (b === "do") return "does";
   if (b === "go") return "goes";
-  if (b.endsWith("s") || b.endsWith("sh") || b.endsWith("ch") || b.endsWith("x") || b.endsWith("z") || b.endsWith("o")) {
-    return b + "es";
-  }
-  if (b.endsWith("y") && b.length > 1 && !/[aeiou]y$/.test(b)) {
-    return b.slice(0, -1) + "ies"; // study -> studies
-  }
+  if (b === "quiz") return "quizzes";
+  if (/(?:s|sh|ch|x|z|o)$/.test(b)) return b + "es";
+  if (b.endsWith("y") && b.length > 1 && !/[aeiou]y$/.test(b)) return b.slice(0, -1) + "ies";
   return b + "s";
 }
 
-// Generate regular past / past participle (-ed) form
+// Generate regular past / past participle (-ed) form.
 export function getRegularPast(base: string): string {
   const b = base.toLowerCase();
   if (b.endsWith("e")) return b + "d";
-  if (b.endsWith("y") && b.length > 1 && !/[aeiou]y$/.test(b)) {
-    return b.slice(0, -1) + "ied"; // study -> studied
-  }
-  // Short CVC doubling: stop -> stopped
-  if (/^[a-z]*[bcdfghjklmnpqrstvwxyz][aeiou][bcdfghjklmnpqrstvz]$/.test(b) && b.length <= 5) {
-    if (!b.endsWith("w") && !b.endsWith("x") && !b.endsWith("y")) {
-      return b + b.slice(-1) + "ed";
-    }
-  }
+  if (b.endsWith("y") && b.length > 1 && !/[aeiou]y$/.test(b)) return b.slice(0, -1) + "ied";
+  if (b.endsWith("ic")) return b + "ked";
+  if (doublesFinalConsonant(b)) return b + b.slice(-1) + "ed";
   return b + "ed";
+}
+
+// A local vocabulary of common regular verb lemmas. Index by FORWARD
+// conjugation instead of trying to choose between ambiguous reverse stems:
+// convinced -> convince, not convinc; opened -> open, not openn.
+// Unknown words require a dictionary-confirmed lemma, never a fabricated one.
+const REGULAR_BASES = new Set(`
+  abandon abolish absorb abuse accelerate accept accompany accomplish account accumulate
+  accuse achieve acknowledge acquire act activate adapt add address adjust admire admit adopt
+  advance advertise advise affect afford agree aid alert allow alter amaze amuse analyse analyze
+  announce annoy answer anticipate apologize appeal appear apply appoint appreciate approach
+  approve argue arrange arrest arrive ask assemble assess assist assume assure attach attack
+  attempt attend attract avoid await bake balance ban bang bargain base bathe behave believe belong bless
+  block boil book borrow bounce brake branch breathe brush bother calculate call calm cancel
+  capture care carry carve cause celebrate challenge change charge chase chat check claim clarify
+  clean clear climb clip close coach collect combine comfort command comment commit communicate
+  compare compete complain complete complicate compose concentrate concern conclude confirm
+  confuse connect consider consist construct consult contact contain continue contribute control
+  convert convey convince cook copy correct cough count cover crash create criticize cross cure
+  cycle damage dance dare date debate decide declare decline decorate decrease delay deliver
+  demand demonstrate deny depend deposit describe deserve design destroy detect determine develop
+  devote dictate die differ direct disagree disappear disappoint discover discuss dislike dismiss
+  display disturb divide doubt drag dress drop dry earn educate eliminate embarrass embrace employ
+  enable encourage end enforce engage enhance enjoy ensure enter entertain escape estimate
+  evaluate examine exceed exchange excite excuse exercise exist expand expect explain explore
+  expose express extend face fail fancy fasten favor fear file fill film finish fire fix flash
+  float flow focus fold follow force form found frame frighten fry function gain gather generate
+  govern grab graduate grant greet guess guide handle happen harm hate heal heat help hesitate
+  hire hope hug hunt identify ignore illustrate imagine imitate imagine implement imply improve
+  include increase influence inform inject injure insert inspect inspire install instruct insure
+  integrate intend introduce invent invest invite involve isolate issue join joke judge jump
+  justify kick kiss knock label land last laugh launch limit like link list listen live load
+  locate lock long look love lower maintain manage mark marry measure mention merge mind miss
+  mix model modify monitor motivate move multiply murder name need notice notify number obey
+  object observe obtain occupy occur offer omit open operate order organize overcome owe own
+  pack paint panic park participate pass paste pause perform permit persuade phone photograph
+  pick plan plant play please plug point polish possess post pour practice practise praise pray
+  prefer prepare present preserve press prevent print proceed process produce promise promote
+  pronounce propose protect prove provide publish pull punish purchase push qualify question
+  quiz quit race rain raise reach realize receive recommend record recover recruit reduce refer
+  recognize recognise realise relate reflect refuse register regret reject relax release rely remain remember remind remove
+  rent repair repeat replace reply report represent request require rescue research resemble
+  reserve resign resist resolve respond rest restore result return review revise risk roll
+  rub ruin rush save scare search secure select separate serve settle shape share shift ship
+  shock shop shout sign signal simplify skip slow smile smoke solve sort sound specialize
+  specify spread squeeze start stay step stimulate stop store strengthen study submit succeed
+  suffer suggest suit summarize supply support suppose surprise surround suspect switch talk
+  target taste thank threaten tie touch train transfer transform translate transport travel
+  treat trick trim trust try turn type unlock unpack update upgrade use validate value vanish
+  vary verify visit vote wait walk want warn wash waste watch water wave weigh welcome whisper
+  wish witness wonder work worry wrap yell yield zoom
+  accuse alleviate amend amplify arrange ascertain assign associate authorize automate
+  characterize classify collaborate compensate compile comprehend conceal confess conform
+  confront conserve consolidate constrain contemplate contradict coordinate cultivate deceive
+  deduct dedicate delegate derive designate deteriorate diagnose differentiate dilute diminish
+  disclose disprove distinguish distribute document dominate donate elaborate enforce escalate
+  establish exaggerate exclude facilitate familiarize formulate frustrate fulfill guarantee
+  highlight humiliate illuminate immerse incorporate indicate illustrate initiate innovate
+  interfere interpret intervene investigate invigorate liberate manipulate mediate negotiate
+  nominate normalize originate outline overlook penetrate perceive persist populate postpone
+  predict prescribe prioritize prohibit prosecute provoke pursue reassure reconcile refine
+  reinforce reimburse reiterate rejuvenate relocate renounce renovate reproduce restore
+  restrict retrieve reveal revoke rotate sacrifice satisfy simulate specify stabilize
+  substitute supervise sustain tackle tolerate trace underestimate underline undertake
+  unify utilize withdraw apologise organise specialise summarise familiarise prioritise utilise
+`.trim().split(/\s+/));
+
+const BASE_TO_IRREGULAR = new Map<string, [string, string]>();
+const IRREGULAR_INFLECTIONS = new Map<string, string>();
+const REGULAR_INFLECTIONS = new Map<string, string>();
+
+for (const [base, past, pp] of IRREGULAR_VERBS) {
+  BASE_TO_IRREGULAR.set(base, [past, pp]);
+  for (const form of [base, past, pp, getPresentParticiple(base), getThirdPersonSingular(base)]) {
+    if (!IRREGULAR_INFLECTIONS.has(form)) IRREGULAR_INFLECTIONS.set(form, base);
+  }
+}
+for (const base of REGULAR_BASES) {
+  if (BASE_TO_IRREGULAR.has(base)) continue;
+  for (const form of [base, getRegularPast(base), getPresentParticiple(base), getThirdPersonSingular(base)]) {
+    if (!REGULAR_INFLECTIONS.has(form)) REGULAR_INFLECTIONS.set(form, base);
+  }
 }
 
 function getTenseLabels(tenses: VerbTenseType[]): { en: string; ar: string } {
@@ -250,145 +311,80 @@ function getTenseLabels(tenses: VerbTenseType[]): { en: string; ar: string } {
   return { en: "Present / Base Form (V1)", ar: "المصدر / المضارع البسيط" };
 }
 
+function cleanVerbWord(value: string): string {
+  const word = value.trim().toLowerCase();
+  return /^[a-z]{2,30}$/.test(word) ? word : "";
+}
+
+function conjugationForBase(word: string, base: string): VerbConjugation | null {
+  const irregular = BASE_TO_IRREGULAR.get(base);
+  const past = irregular?.[0] ?? getRegularPast(base);
+  const pastParticiple = irregular?.[1] ?? past;
+  const presentParticiple = getPresentParticiple(base);
+  const thirdPerson = getThirdPersonSingular(base);
+  const currentTenses: VerbTenseType[] = [];
+  if (word === base) currentTenses.push("base");
+  if (word === past) currentTenses.push("past");
+  if (word === pastParticiple) currentTenses.push("past_participle");
+  if (word === presentParticiple) currentTenses.push("present_participle");
+  if (word === thirdPerson) currentTenses.push("third_person");
+  if (currentTenses.length === 0) return null;
+  const { en, ar } = getTenseLabels(currentTenses);
+  return {
+    base, past, pastParticiple, presentParticiple, thirdPerson, currentTenses,
+    tenseLabelEn: en, tenseLabelAr: ar, isIrregular: Boolean(irregular),
+  };
+}
+
 /**
- * Detects English verb conjugations for irregular or regular verbs.
- * Returns null if word does not look like a verb or is non-English.
+ * Only display known or dictionary-confirmed verb forms. A provider's hint
+ * must actually conjugate back to the input, and a known lemma beats an
+ * unknown/truncated hint (e.g. "convinc").
  */
 export function getVerbConjugation(rawWord: string, hintBase?: string): VerbConjugation | null {
-  const word = (rawWord || "").trim().toLowerCase().replace(/[^a-z]/g, "");
-  if (!word || word.length < 2) return null;
-
-  // 1. If explicit hintBase is supplied (e.g. from Google Translate dictionary)
-  const effectiveBase = (hintBase || "").trim().toLowerCase().replace(/[^a-z]/g, "");
-
-  // 2. Check Irregular Verbs table
-  let candidateBase: string | null = null;
-  let pastForm = "";
-  let ppForm = "";
-
-  if (effectiveBase && BASE_TO_IRREGULAR.has(effectiveBase)) {
-    candidateBase = effectiveBase;
-    const forms = BASE_TO_IRREGULAR.get(effectiveBase)!;
-    pastForm = forms[0];
-    ppForm = forms[1];
-  } else if (BASE_TO_IRREGULAR.has(word)) {
-    candidateBase = word;
-    const forms = BASE_TO_IRREGULAR.get(word)!;
-    pastForm = forms[0];
-    ppForm = forms[1];
-  } else if (INFLECTION_TO_BASE.has(word)) {
-    const list = INFLECTION_TO_BASE.get(word)!;
-    const item = list[0];
-    if (item) {
-      candidateBase = item.base;
-      pastForm = item.past;
-      ppForm = item.pastParticiple;
-    }
+  const word = cleanVerbWord(rawWord || "");
+  if (!word) return null;
+  const hint = cleanVerbWord(hintBase || "");
+  if (hint && hint !== word && (BASE_TO_IRREGULAR.has(hint) || REGULAR_BASES.has(hint))) {
+    const confirmed = conjugationForBase(word, hint);
+    if (confirmed) return confirmed;
   }
 
-  if (candidateBase && pastForm && ppForm) {
-    const presentPart = getPresentParticiple(candidateBase);
-    const third = getThirdPersonSingular(candidateBase);
-
-    const currentTenses: VerbTenseType[] = [];
-    if (word === candidateBase) currentTenses.push("base");
-    if (word === pastForm) currentTenses.push("past");
-    if (word === ppForm && !currentTenses.includes("past_participle")) currentTenses.push("past_participle");
-    if (word === presentPart) currentTenses.push("present_participle");
-    if (word === third) currentTenses.push("third_person");
-
-    if (currentTenses.length === 0) {
-      currentTenses.push("base");
-    }
-
-    const { en, ar } = getTenseLabels(currentTenses);
-
-    return {
-      base: candidateBase,
-      past: pastForm,
-      pastParticiple: ppForm,
-      presentParticiple: presentPart,
-      thirdPerson: third,
-      currentTenses,
-      tenseLabelEn: en,
-      tenseLabelAr: ar,
-      isIrregular: true,
-    };
+  const base = BASE_TO_IRREGULAR.has(word) ? word
+    : IRREGULAR_INFLECTIONS.get(word)
+      ?? (REGULAR_BASES.has(word) ? word : REGULAR_INFLECTIONS.get(word));
+  if (base) {
+    const known = conjugationForBase(word, base);
+    if (known) return known;
   }
 
-  // 3. Regular verb detection (if hintBase provided or regular verb endings)
-  let regBase: string | null = null;
-  const currentTenses: VerbTenseType[] = [];
+  return hint ? conjugationForBase(word, hint) : null;
+}
 
-  if (effectiveBase && effectiveBase === word) {
-    regBase = effectiveBase;
-    currentTenses.push("base");
-  } else if (effectiveBase && effectiveBase !== word) {
-    regBase = effectiveBase;
-    if (word.endsWith("ing")) currentTenses.push("present_participle");
-    else if (word.endsWith("ed")) {
-      currentTenses.push("past");
-      currentTenses.push("past_participle");
-    } else if (word.endsWith("s")) currentTenses.push("third_person");
-    else currentTenses.push("base");
-  } else if (word.endsWith("ing") && word.length >= 4) {
-    // e.g. walking -> walk, making -> make
-    currentTenses.push("present_participle");
-    const stem = word.slice(0, -3);
-    if (stem.endsWith("yy")) regBase = stem.slice(0, -1);
-    else if (/[bcdfghjklmnpqrstvz]{2}$/.test(stem) && stem[stem.length - 1] === stem[stem.length - 2]) {
-      regBase = stem.slice(0, -1); // stopping -> stop
-    } else if (stem.endsWith("y")) {
-      regBase = stem; // playing -> play
-    } else {
-      regBase = stem.endsWith("e") ? stem : stem + "e"; // might be like -> liking or walk -> walking
-      // Prefer stem without e if common
-      regBase = stem;
-    }
-  } else if (word.endsWith("ed") && word.length >= 4) {
-    currentTenses.push("past");
-    currentTenses.push("past_participle");
+/** Possible reverse stems, never returned as a conjugation until confirmed by a dictionary. */
+export function possibleRegularVerbBases(rawWord: string): string[] {
+  const word = cleanVerbWord(rawWord);
+  if (!word) return [];
+  const candidates = new Set<string>();
+  const addStem = (stem: string) => {
+    candidates.add(stem);
+    candidates.add(stem + "e");
+    if (/([bcdfghjklmnpqrstvz])\1$/.test(stem)) candidates.add(stem.slice(0, -1));
+    if (stem.endsWith("ck")) candidates.add(stem.slice(0, -1));
+  };
+  if (word.endsWith("ed") && word.length >= 4) {
     const stem = word.slice(0, -2);
-    if (stem.endsWith("i")) regBase = stem.slice(0, -1) + "y"; // studied -> study
-    else if (/[bcdfghjklmnpqrstvz]{2}$/.test(stem) && stem[stem.length - 1] === stem[stem.length - 2]) {
-      regBase = stem.slice(0, -1); // stopped -> stop
-    } else if (word.endsWith("eed")) {
-      regBase = word.slice(0, -1); // agreed -> agree
-    } else {
-      regBase = stem;
-    }
-  } else if (word.endsWith("ies") && word.length >= 4) {
-    currentTenses.push("third_person");
-    regBase = word.slice(0, -3) + "y"; // studies -> study
-  } else if (word.endsWith("es") && word.length >= 4) {
-    currentTenses.push("third_person");
-    regBase = word.slice(0, -2); // watches -> watch
-  } else if (word.endsWith("s") && word.length >= 3 && !word.endsWith("ss")) {
-    currentTenses.push("third_person");
-    regBase = word.slice(0, -1); // plays -> play
+    addStem(stem);
+    if (stem.endsWith("i")) candidates.add(stem.slice(0, -1) + "y");
+    candidates.add(word.slice(0, -1));
+  } else if (word.endsWith("ing") && word.length >= 5) {
+    const stem = word.slice(0, -3);
+    addStem(stem);
+    if (stem.endsWith("y")) candidates.add(stem.slice(0, -1) + "ie");
+  } else if (word.endsWith("s") && word.length >= 3) {
+    candidates.add(word.slice(0, -1));
+    if (word.endsWith("es")) candidates.add(word.slice(0, -2));
+    if (word.endsWith("ies")) candidates.add(word.slice(0, -3) + "y");
   }
-
-  if (regBase && regBase.length >= 2) {
-    const past = getRegularPast(regBase);
-    const pp = past;
-    const presentPart = getPresentParticiple(regBase);
-    const third = getThirdPersonSingular(regBase);
-
-    if (currentTenses.length === 0) currentTenses.push("base");
-    const { en, ar } = getTenseLabels(currentTenses);
-
-    return {
-      base: regBase,
-      past,
-      pastParticiple: pp,
-      presentParticiple: presentPart,
-      thirdPerson: third,
-      currentTenses,
-      tenseLabelEn: en,
-      tenseLabelAr: ar,
-      isIrregular: false,
-    };
-  }
-
-  return null;
+  return [...candidates].filter(base => cleanVerbWord(base) && Boolean(conjugationForBase(word, base)));
 }

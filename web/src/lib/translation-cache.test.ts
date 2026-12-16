@@ -12,6 +12,13 @@ const base = {
 };
 
 describe("cacheKeyOf", () => {
+  it("invalidates old English verb metadata without discarding unrelated cached translations", () => {
+    expect(cacheKeyOf({ ...base, text: "convinced", src: "auto" }).split("\u0001")[0]).toBe("v4");
+    expect(cacheKeyOf({ ...base, text: "convinced", src: "en-US" }).split("\u0001")[0]).toBe("v4");
+    expect(cacheKeyOf({ ...base, text: "hello world", src: "en" }).split("\u0001")[0]).toBe("v3");
+    expect(cacheKeyOf({ ...base, text: "hallo", src: "de" }).split("\u0001")[0]).toBe("v3");
+  });
+
   it("ignores case and whitespace differences", () => {
     const a = cacheKeyOf(base);
     const b = cacheKeyOf({ ...base, text: "errand", src: "en" });

@@ -9,7 +9,7 @@ import { getStoredSettings, type UserSettings, type TranslationProvider } from "
 import type { Word } from "@/lib/schemas";
 import { SpeakerIcon, CloseIcon, TrashIcon, ImageIcon, MicIcon, BookOpenIcon, SparklesIcon, LightbulbIcon, GlobeIcon } from "@/components/Icons";
 import { addHistoryItem, markHistoryItemSaved } from "@/lib/history";
-import { getVerbConjugation, type VerbConjugation } from "@/lib/verbs";
+import { getVerbConjugation, possibleRegularVerbBases, type VerbConjugation } from "@/lib/verbs";
 import { findSavedWord, normalizeWordKey, sameTranslation } from "@/lib/word-identity";
 
 const POPULAR_LANGS = [
@@ -452,14 +452,16 @@ export function TranslatorCard({
 
   const activeVerbConjugation = useMemo(() => {
     if (!result || (srcLang === "auto" ? result.detectedSrcLang : srcLang).split("-")[0] !== "en") return null;
-    if (result.verbInfo) return result.verbInfo;
     const clean = result.text.trim().toLowerCase();
     if (!/^[a-z]{2,30}$/.test(clean)) return null;
     const hasVerb = result.primaryPartOfSpeech === "verb" ||
       result.partsOfSpeech?.includes("verb") ||
       result.sourceDefinitions?.some(definition => definition.partOfSpeech === "verb") ||
       result.definitions?.some(definition => definition.partOfSpeech === "verb");
-    return getVerbConjugation(clean) || (hasVerb ? getVerbConjugation(clean, clean) : null);
+    // Re-resolve even a cached server response against the verified lexicon.
+    // A stale "convinc" hint must not override the real lemma "convince".
+    return getVerbConjugation(clean, result.verbInfo?.base) ||
+      (hasVerb && possibleRegularVerbBases(clean).length === 0 ? getVerbConjugation(clean, clean) : null);
   }, [result, srcLang]);
 
   const [showAllDefinitions, setShowAllDefinitions] = useState(false);
@@ -686,7 +688,7 @@ export function TranslatorCard({
           src,
         )}&target=${encodeURIComponent(target)}${
           forceExact ? "&forceExact=true" : ""
-        }&provider=${encodeURIComponent(activeProv)}`;
+        }&provider=${encodeURIComponent(activeProv)}&verbVersion=4`;
         const res = await fetch(url, { signal: controller.signal });
         if (!res.ok) throw new Error("Translation failed");
         const data: TranslationResult = await res.json();

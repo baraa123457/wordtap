@@ -66,3 +66,49 @@ describe("getVerbConjugation", () => {
     expect(res?.currentTenses).toContain("present_participle");
   });
 });
+
+describe("verified regular verb forms", () => {
+  it.each(["convince", "convinced", "convincing", "convinces"])(
+    "finds the real lemma and all forms of %s",
+    (word) => {
+      expect(getVerbConjugation(word)).toMatchObject({
+        base: "convince", past: "convinced", pastParticiple: "convinced",
+        presentParticiple: "convincing", thirdPerson: "convinces",
+      });
+    },
+  );
+
+  it("repairs stale or invalid provider headword hints", () => {
+    expect(getVerbConjugation("convinced", "convinc")?.base).toBe("convince");
+    expect(getVerbConjugation("convinced", "convinced")?.currentTenses).toEqual(["past", "past_participle"]);
+    expect(getVerbConjugation("computer", "walk")).toBeNull();
+  });
+
+  it.each([
+    ["accumulated", "accumulate", "accumulated", "accumulating", "accumulates"],
+    ["smiling", "smile", "smiled", "smiling", "smiles"],
+    ["opened", "open", "opened", "opening", "opens"],
+    ["visiting", "visit", "visited", "visiting", "visits"],
+    ["stopped", "stop", "stopped", "stopping", "stops"],
+    ["admitted", "admit", "admitted", "admitting", "admits"],
+    ["panicked", "panic", "panicked", "panicking", "panics"],
+    ["quizzes", "quiz", "quizzed", "quizzing", "quizzes"],
+    ["studied", "study", "studied", "studying", "studies"],
+    ["convinces", "convince", "convinced", "convincing", "convinces"],
+    ["believed", "believe", "believed", "believing", "believes"],
+    ["negotiating", "negotiate", "negotiated", "negotiating", "negotiates"],
+  ])("correctly conjugates %s", (word, base, past, presentParticiple, thirdPerson) => {
+    expect(getVerbConjugation(word)).toMatchObject({ base, past, pastParticiple: past, presentParticiple, thirdPerson });
+  });
+
+  it("does not fabricate verb stems from unrelated nouns or unknown words", () => {
+    for (const word of ["headphones", "computer", "beautiful", "recontextualized", "hi there"]) {
+      expect(getVerbConjugation(word)).toBeNull();
+    }
+  });
+
+  it("allows a dictionary-confirmed unknown lemma only when it matches the input", () => {
+    expect(getVerbConjugation("recontextualized", "recontextualize")?.base).toBe("recontextualize");
+    expect(getVerbConjugation("recontextualized", "walk")).toBeNull();
+  });
+});
