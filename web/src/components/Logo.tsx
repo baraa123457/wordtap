@@ -16,7 +16,7 @@ export function Logo({ href = "/" }: { href?: string }) {
         <rect x="6.8" y="12.4" width="18.4" height="3.1" rx="1.55" fill="#FFFFFF" />
         <rect x="9.7" y="17.5" width="12.6" height="3.1" rx="1.55" fill="#facc3b" />
       </svg>
-      <span className="text-lg text-ink">Word<span className="text-amber-700 dark:text-subtitle">Tap</span></span>
+      <span className="text-lg text-ink">Word<span className="text-subtitle">Tap</span></span>
     </Link>
   );
 }
