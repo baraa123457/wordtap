@@ -13,6 +13,13 @@ from transformers import MarianTokenizer
 
 from engine import PAIRS
 
+# Signed SafeTensors conversions published in the original Helsinki-NLP repositories.
+# Pin exact revisions and download no pickle-based weights.
+REVISIONS = {
+    "en-ar": "be6759628ad2192438f2a32c814c35274045d02d",
+    "ar-en": "6e2ed5028f700114811bdd233f748e751bfae59a",
+}
+
 
 def prepare(root: Path, force: bool):
     root.mkdir(parents=True, exist_ok=True)
@@ -25,9 +32,11 @@ def prepare(root: Path, force: bool):
         # The resolved commit is recorded with each artifact. No remote model code is trusted.
         snapshot = Path(snapshot_download(
             repository,
-            allow_patterns=["*.json", "*.spm", "*.bin", "*.safetensors", "README.md", "LICENSE*"],
-            ignore_patterns=["rust_model.ot", "tf_model.h5"],
+            revision=REVISIONS[name],
+            allow_patterns=["*.json", "*.spm", "model.safetensors", "README.md", "LICENSE*"],
         ))
+        if snapshot.name != REVISIONS[name] or not (snapshot / "model.safetensors").is_file():
+            raise RuntimeError(f"Missing pinned SafeTensors weights for {name}")
         with tempfile.TemporaryDirectory(prefix=f".{name}-", dir=root) as tmp:
             stage = Path(tmp) / name
             stage.mkdir()
