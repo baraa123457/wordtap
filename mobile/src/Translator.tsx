@@ -30,7 +30,7 @@ export default function Translator({ colors, settings, initialText = '', onSave,
     const controller = new AbortController();
     active.current = controller;
     setLoading(true); setError(''); setStatus(''); setResult(null); setMore(false);
-    const timeout = setTimeout(() => controller.abort(), 20000);
+    const timeout = setTimeout(() => controller.abort(), settings.translationProvider === "wordtap" ? 40000 : 20000);
     try {
       const actualTarget = (from === 'ar' || (from === 'auto' && /^[\s\u0600-\u06FF]+$/.test(value))) && to === 'ar' ? 'en' : to;
       const translated = await translate(value, from, actualTarget, settings.translationProvider, controller.signal, selectedContext);
@@ -102,7 +102,7 @@ export default function Translator({ colors, settings, initialText = '', onSave,
         <Pressable onPress={()=>speak(result.text,result.detectedSrcLang)} accessibilityRole="button"><Txt color={colors.text} weight="700">Listen</Txt></Pressable>
       </View>
       <View style={{backgroundColor:colors.soft,borderRadius:15,padding:14,gap:8}}>
-        <Txt color={colors.muted} size={12} weight="600">{languageName(result.target)}</Txt>
+        <Txt color={colors.muted} size={12} weight="600">{languageName(result.target)}{result.provider ? ` · via ${result.provider === "wordtap" ? "WordTap" : result.provider === "udictionary" ? "U-Dictionary" : result.provider === "google" ? "Google" : result.provider}` : ""}</Txt>
         <TextInput allowFontScaling={false} style={{color:colors.text,fontSize:23,fontWeight:'700',textAlign:result.target==='ar'?'right':'left'}} multiline value={meaning}
           onChangeText={value=>{setMeaning(value);setStatus('');}} editable={!saving} accessibilityLabel="Translation to save"/>
         <Pressable onPress={()=>speak(meaning,result.target)} accessibilityRole="button"><Txt color={colors.muted} weight="600" size={13}>Listen to translation</Txt></Pressable>

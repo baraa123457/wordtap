@@ -209,6 +209,9 @@
   let pauseOnClick = false; // "dont stop the film when i click on word"
   let targetLang = 'ar';
   let sourceLang = 'en';
+  let translationProvider = 'google';
+  const optTranslationProvider = document.getElementById('opt-translation-provider');
+  const validTranslationProviders = ['wordtap', 'google', 'udictionary'];
   const optSourceLang = document.getElementById('opt-source-lang');
   let popoverHideTimer = null;
   const offlinePackButton = document.getElementById('btn-offline-pack');
@@ -1163,6 +1166,7 @@
     if (optTargetLang) {
       optTargetLang.value = targetLang || 'ar';
       if (optSourceLang) optSourceLang.value = sourceLang;
+      if (optTranslationProvider) optTranslationProvider.value = translationProvider;
       updateOfflinePackStatus();
     }
 
@@ -1253,6 +1257,7 @@
       if (config && typeof config.pauseOnClick === 'boolean') {
         pauseOnClick = config.pauseOnClick;
       }
+      if (config && validTranslationProviders.includes(config.translationProvider)) translationProvider = config.translationProvider;
       if (config && typeof config.sourceLang === 'string' && Array.from(optSourceLang?.options || []).some(o => o.value === config.sourceLang)) sourceLang = config.sourceLang;
       if (config && config.targetLang) {
         targetLang = config.targetLang;
@@ -1790,7 +1795,7 @@
       .map(w => w.toLowerCase())
       .filter(w => w.length > 2);
 
-    if (navigator.onLine === false) return;
+    if (navigator.onLine === false || translationProvider !== 'google') return;
     const langToUse = targetLang || 'ar';
     const uniqueUncached = Array.from(new Set(words)).filter(
       w => !translationCache.has(`${langToUse}|${w}`) && !prefetchedSet.has(`${langToUse}|${w}`)
@@ -1946,7 +1951,8 @@
     const langToUse = targetLang || 'ar';
     const sourceToUse = sourceLang;
     requestWord.src = sourceToUse; requestWord.target = langToUse;
-    const cacheKey = `${sourceToUse}|${langToUse}|${rawWord.trim()}`;
+    const providerToUse = translationProvider;
+    const cacheKey = `${providerToUse === 'google' ? '' : providerToUse + '|'}${sourceToUse}|${langToUse}|${rawWord.trim()}`;
 
     // Tier 1: Check in-memory & persistent translation cache (0ms lookup, 0 API calls)
     if (translationCache.has(cacheKey)) {
@@ -1970,6 +1976,7 @@
     let translation = '';
     let pos = 'word';
     let fetchSuccess = false;
+    let actualProvider = 'google';
 
     // Shared WordTap cache and provider fallback first
     if (!fetchSuccess && navigator.onLine !== false) {
@@ -1981,14 +1988,15 @@
             text: rawWord.trim(),
             target: langToUse,
             src: sourceToUse,
-            context: '',
+            context: '', provider: providerToUse,
           }),
-          signal: AbortSignal.timeout(8000),
+          signal: AbortSignal.timeout(providerToUse === 'wordtap' ? 35000 : 8000),
         });
         if (fbRes.ok) {
           const fbData = await fbRes.json();
           if (fbData && fbData.translation) {
             translation = fbData.translation;
+            actualProvider = fbData.provider || 'google';
             pos = fbData.primaryPartOfSpeech || 'word';
             if (sourceToUse === 'auto' && fbData.detectedSrcLang) requestWord.src = fbData.detectedSrcLang;
             fetchSuccess = true;
@@ -2037,7 +2045,8 @@
       activeWordData.pos = pos;
       popoverTranslationAr.textContent = translation || '—';
       popoverWordPos.textContent = offlineResult ? 'Offline translation' : pos;
-      persistDesktopTranslation(cacheKey, { translation, pos, src: requestWord.src, offline: offlineResult });
+      if (providerToUse !== 'wordtap' || actualProvider === 'wordtap' || offlineResult)
+        persistDesktopTranslation(cacheKey, { translation, pos, src: requestWord.src, offline: offlineResult, provider: actualProvider });
 
       // Auto-save logic: if 'subtitles_only' or 'auto' mode is active, auto-save to WordTap!
       const willAutoSave = (translateSaveMode === 'auto' || translateSaveMode === 'subtitles_only');
@@ -2656,6 +2665,11 @@
       if (typeof cloud.translateSaveMode === 'string' && ['manual', 'subtitles_only', 'auto'].includes(cloud.translateSaveMode) && cloud.translateSaveMode !== translateSaveMode) {
         translateSaveMode = cloud.translateSaveMode;
         localPatch.translateSaveMode = translateSaveMode;
+        optsChanged = true;
+      }
+      if (validTranslationProviders.includes(cloud.translationProvider) && cloud.translationProvider !== translationProvider) {
+        translationProvider = cloud.translationProvider;
+        localPatch.translationProvider = translationProvider;
         optsChanged = true;
       }
       if (typeof cloud.targetLang === 'string' && cloud.targetLang && cloud.targetLang !== targetLang) {
@@ -4210,6 +4224,12 @@
     if (btnModeSubs) btnModeSubs.addEventListener('click', () => setSaveMode('subtitles_only'));
     if (btnModeAuto) btnModeAuto.addEventListener('click', () => setSaveMode('auto'));
 
+    optTranslationProvider?.addEventListener('change', () => {
+      if (!validTranslationProviders.includes(optTranslationProvider.value)) return;
+      translationProvider = optTranslationProvider.value;
+      window.WordTapAPI.saveConfig({ translationProvider });
+      saveCloudSettings({ translationProvider });
+    });
     optSourceLang?.addEventListener('change', () => { sourceLang = optSourceLang.value; offlineInstallError = ''; window.WordTapAPI.saveConfig({sourceLang}); updateOfflinePackStatus(); });
     if (optTargetLang) {
       optTargetLang.addEventListener('change', (e) => {

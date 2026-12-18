@@ -50,6 +50,9 @@
             if (parsed.selectionMode) {
               updates.selectionMode = parsed.selectionMode;
             }
+            if (["wordtap", "google", "udictionary"].includes(parsed.translationProvider)) {
+              updates.translationProvider = parsed.translationProvider;
+            }
             if (parsed.targetLang) {
               updates.targetLang = parsed.targetLang;
             }

@@ -54,8 +54,8 @@ replace the richer existing dictionary until a human quality review.
    contains the actual outputs, character-overlap (chrF) and local latency.
    Review the examples manually; chrF is not a semantic accuracy percentage.
    For another direct WordTap web-API test, call the local Next.js
-   `/api/translate?provider=wordtap&src=en&target=ar&text=Hello`.
-   Explicit `provider=wordtap` never silently falls back, so tests measure the
+   `/api/translate?provider=wordtap&strictProvider=true&src=en&target=ar&text=Hello`.
+   Explicit `strictProvider=true` never falls back, so tests measure the
    new engine honestly.
 
 ## Private HTTP contract
@@ -95,14 +95,14 @@ server-side environment variables to Vercel (and redeploy):
 - `WORDTAP_TRANSLATION_MODE=prefer-phrases` (optional; omit during evaluation)
 - `WORDTAP_TRANSLATION_CACHE_VERSION=opus-int8-v1` (bump when changing weights)
 
-When URL and token are absent, all existing behavior stays unchanged.
+On Vercel the two native Python functions use bundled, checksum-verified models. They require a server-only `WORDTAP_TRANSLATION_NATIVE_TOKEN` or the existing `CRON_SECRET`; an explicitly configured external service takes precedence. The WordTap provider selection uses Google, then U-Dictionary if inference is unavailable or the language pair is unsupported. Auto source detection uses the detected language from Google when the text is ambiguous; strict native requests require a supported pair.
 The optional prefer-phrases mode routes only supported, explicitly selected
 English/Arabic phrases to the independent engine. Arabic-only script can be
 detected safely for Arabic-to-English requests; unknown Latin-script languages
 are never blindly treated as English. Context-dependent selected words,
 single-word metadata, other languages and legacy personal keys remain on
 their existing provider. Timeouts/overload/malformed model responses fall back
-to the existing provider. Explicit pilot requests return an error instead.
+to the existing provider. Explicit strict requests return an error instead.
 Independent-engine results use a separate case-sensitive cache namespace so
 fallbacks never poison the model cache.
 

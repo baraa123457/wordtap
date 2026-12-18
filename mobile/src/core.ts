@@ -5,6 +5,7 @@ export const LANGUAGES = [
 ] as const;
 export type Translation = {
   text: string; translation: string; detectedSrcLang: string; target: string;
+  provider?: string;
   sourcePronunciation?: string; targetPronunciation?: string;
   definitions?: { partOfSpeech: string; meanings: string[] }[];
   sourceDefinitions?: { partOfSpeech: string; text: string }[];
