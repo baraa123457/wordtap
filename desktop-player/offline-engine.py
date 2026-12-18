@@ -58,6 +58,26 @@ def candidates(root, source, target):
             yield folder, info
 
 
+def native_path(path):
+    """Prefer a Windows ASCII short path for native libraries when available."""
+    value = str(path)
+    if os.name != "nt" or value.isascii():
+        return value
+    import ctypes
+    from ctypes import wintypes
+
+    get_short = ctypes.windll.kernel32.GetShortPathNameW
+    get_short.argtypes = [wintypes.LPCWSTR, wintypes.LPWSTR, wintypes.DWORD]
+    get_short.restype = wintypes.DWORD
+    size = get_short(value, None, 0)
+    if size:
+        buffer = ctypes.create_unicode_buffer(size)
+        written = get_short(value, buffer, size)
+        if 0 < written < size and buffer.value.isascii():
+            return buffer.value
+    return value
+
+
 def translate_model(folder, info, text):
     # Argos 1.11's ChunkType.NONE raises NotImplementedError. Subtitle words
     # and short phrases need no external sentence-boundary model. Use the
@@ -68,12 +88,12 @@ def translate_model(folder, info, text):
     sp = folder / "sentencepiece.model"
     bpe = folder / "bpe.model"
     if sp.is_file():
-        tokenizer = SentencePieceTokenizer(sp)
+        tokenizer = SentencePieceTokenizer(Path(native_path(sp)))
     elif bpe.is_file():
-        tokenizer = BPETokenizer(bpe, info["from_code"], info["to_code"])
+        tokenizer = BPETokenizer(Path(native_path(bpe)), info["from_code"], info["to_code"])
     else:
         raise ValueError("Missing model tokenizer")
-    engine = ctranslate2.Translator(str(folder / "model"), device="cpu",
+    engine = ctranslate2.Translator(native_path(folder / "model"), device="cpu",
                                     compute_type="auto", inter_threads=1, intra_threads=2)
     prefix = info.get("target_prefix") or ""
     # Treat individual lines as short segments, never invoke Stanza/Spacy.
@@ -235,6 +255,7 @@ def run(mode, target, source, root, text):
 def main():
     sys.stdin.reconfigure(encoding="utf-8")
     sys.stdout.reconfigure(encoding="utf-8")
+    sys.stderr.reconfigure(encoding="utf-8", errors="backslashreplace")
     try:
         mode, target, source = sys.argv[1:4]
         root = Path(os.environ["WORDTAP_OFFLINE_MODELS"])

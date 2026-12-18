@@ -11,6 +11,8 @@ module.exports = async function verifyOfflineRuntime(context) {
   }
   if (Arch[context.arch] !== process.arch ||
       context.electronPlatformName !== process.platform) {
-    throw new Error('WordTap offline translation must be packaged on the target OS and architecture.');
+    throw new Error(
+      `Offline runtime architecture mismatch: runtime ${process.platform}/${process.arch}, target ${context.electronPlatformName}/${Arch[context.arch]}. Build each architecture on its native runner.`
+    );
   }
 };

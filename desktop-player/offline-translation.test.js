@@ -92,3 +92,8 @@ test('deduplicates parallel health checks and distinguishes download in progress
   assert.equal((await engine.install('fr')).code,'installing');
   assert.equal((await installation).ok,true);
 });
+
+test('mac releases select exactly the native CLI architecture rather than both arches', () => {
+  const { build } = require('./package.json');
+  assert.deepEqual(build.mac.target, ['dmg', 'zip']);
+});

@@ -30,11 +30,15 @@ with tempfile.TemporaryDirectory(prefix="WordTap clean install – ") as home:
     def call(mode, target, source, text="", expected=True):
         process = subprocess.run(
             [str(exe), mode, target, source],
-            env=env, input=json.dumps({"text": text}), encoding="utf-8",
+            env=env, input=json.dumps({"text": text}).encode("utf-8"),
             stdout=subprocess.PIPE, stderr=subprocess.PIPE, timeout=900, check=True,
         )
-        result = json.loads(process.stdout.strip().splitlines()[-1])
-        assert result["ok"] is expected, f"{mode}: {result}; {process.stderr}"
+        # Windows native libraries can emit diagnostics in the system code
+        # page before Python starts. Decode stdout strictly, but never lose
+        # the underlying failure because stderr was not UTF-8.
+        stderr = process.stderr.decode("utf-8", errors="backslashreplace")
+        result = json.loads(process.stdout.decode("utf-8").strip().splitlines()[-1])
+        assert result["ok"] is expected, f"{mode}: {result}; {stderr}"
         return result
 
     assert call("status", "ar", "en", expected=False)["code"] == "pack_missing"
