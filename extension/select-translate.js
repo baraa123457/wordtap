@@ -937,7 +937,7 @@
       border-radius: 999px;
     }
     .ocr-box {
-      position: fixed;
+      position: absolute;
       display: none;
       border: 2px solid #facc3b;
       background: rgba(250, 204, 59, 0.12);
@@ -2509,8 +2509,17 @@
     let isSelecting = false;
     let startX = 0;
     let startY = 0;
-    let currentX = 0;
-    let currentY = 0;
+    // Pointer and Range coordinates are viewport pixels. CSS zoom and
+    // transformed ancestors can give the overlay a different origin and scale.
+    function drawSelection(x, y) {
+      const bounds = overlay.getBoundingClientRect();
+      const scaleX = bounds.width / overlay.offsetWidth || 1;
+      const scaleY = bounds.height / overlay.offsetHeight || 1;
+      box.style.left = (Math.min(startX, x) - bounds.left) / scaleX + "px";
+      box.style.top = (Math.min(startY, y) - bounds.top) / scaleY + "px";
+      box.style.width = Math.abs(x - startX) / scaleX + "px";
+      box.style.height = Math.abs(y - startY) / scaleY + "px";
+    }
 
     function resumeVideos() {
       playingVideos.forEach((v) => {
@@ -2551,31 +2560,14 @@
       isSelecting = true;
       startX = e.clientX;
       startY = e.clientY;
-      currentX = e.clientX;
-      currentY = e.clientY;
       box.style.display = "block";
-      box.style.left = startX + "px";
-      box.style.top = startY + "px";
-      box.style.width = "0px";
-      box.style.height = "0px";
+      drawSelection(startX, startY);
       e.preventDefault();
       e.stopPropagation();
     }
 
     function onMouseMove(e) {
-      if (!isSelecting) return;
-      currentX = e.clientX;
-      currentY = e.clientY;
-
-      const left = Math.min(startX, currentX);
-      const top = Math.min(startY, currentY);
-      const width = Math.abs(currentX - startX);
-      const height = Math.abs(currentY - startY);
-
-      box.style.left = left + "px";
-      box.style.top = top + "px";
-      box.style.width = width + "px";
-      box.style.height = height + "px";
+      if (isSelecting) drawSelection(e.clientX, e.clientY);
     }
 
     function onMouseUp(e) {
@@ -2585,29 +2577,13 @@
         return;
       }
       isSelecting = false;
-      currentX = e.clientX;
-      currentY = e.clientY;
-
-      const left = Math.min(startX, currentX);
-      const top = Math.min(startY, currentY);
-      const width = Math.abs(currentX - startX);
-      const height = Math.abs(currentY - startY);
-
-      cleanup(width < 10 || height < 10);
-
-      if (width < 10 || height < 10) {
-        return; // Selection too small or just a stray click
-      }
-
-      const rect = {
-        left,
-        top,
-        right: left + width,
-        bottom: top + height,
-        width,
-        height,
-      };
-
+      drawSelection(e.clientX, e.clientY);
+      // Read the painted rectangle before removing the overlay. Both the
+      // DOM text path and the screenshot fallback use these exact edges.
+      const rect = box.getBoundingClientRect();
+      const tooSmall = rect.width < 10 || rect.height < 10;
+      cleanup(tooSmall);
+      if (tooSmall) return;
       executeCropAndOcr(rect, resumeVideos);
     }
 
