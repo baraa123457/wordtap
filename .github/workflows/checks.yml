@@ -31,6 +31,7 @@ jobs:
 
   clients:
     strategy:
+      fail-fast: false
       matrix:
         os: [windows-latest, macos-latest, ubuntu-latest]
     runs-on: ${{ matrix.os }}
@@ -46,5 +47,20 @@ jobs:
         with:
           python-version: '3.12'
       - run: node --test desktop-player/*.test.js tests/*.test.mjs
-      - run: python -m unittest discover -s desktop-player -p '*test*.py'
+      - name: Desktop Python tests (when present)
+        if: hashFiles('desktop-player/**/*test*.py') != ''
+        run: python -m unittest discover -s desktop-player -p '*test*.py'
       - run: python -m compileall -q desktop-player translation-service vlc-companion
+
+  translation-api:
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: translation-service
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - run: python -m pip install 'fastapi>=0.115,<1' -r requirements-test.txt
+      - run: python -m unittest discover -s tests -v
