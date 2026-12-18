@@ -1,6 +1,6 @@
 import { createHmac } from "node:crypto";
 import { describe, expect, it, vi } from "vitest";
-import { preferWordTap, translateWithWordTap, wordTapCacheKey, wordTapPair } from "./wordtap-translator";
+import { needsDictionary, preferWordTap, translateWithWordTap, usableWordTapOutput, wordTapCacheKey, wordTapPair } from "./wordtap-translator";
 
 const env = {
   WORDTAP_TRANSLATION_URL: "https://translate.example.test",
@@ -21,12 +21,41 @@ describe("WordTap translation pilot", () => {
   });
 
   it("prefers only configured, explicitly supported phrases", () => {
-    expect(preferWordTap("I am ready", "en", "ar", "google", "", "", env)).toBe(true);
+    expect(preferWordTap("I am ready to go", "en", "ar", "google", "", "", env)).toBe(true);
     expect(preferWordTap("ready", "en", "ar", "google", "", "", env)).toBe(false);
-    expect(preferWordTap("I am ready", "en", "ar", "google", "", "", {})).toBe(false);
-    expect(preferWordTap("I am ready", "en", "ar", "google", "A longer context", "", env)).toBe(false);
-    expect(preferWordTap("I am ready", "en", "ar", "google", "", "personal", env)).toBe(false);
-    expect(preferWordTap("I am ready", "en", "ar", "udictionary", "", "", env)).toBe(false);
+    expect(preferWordTap("I am ready to go", "en", "ar", "google", "", "", {})).toBe(false);
+    expect(preferWordTap("I am ready to go", "en", "ar", "google", "A longer context", "", env)).toBe(false);
+    expect(preferWordTap("I am ready to go", "en", "ar", "google", "", "personal", env)).toBe(false);
+    expect(preferWordTap("I am ready to go", "en", "ar", "udictionary", "", "", env)).toBe(false);
+  });
+
+  it("routes words, short fragments and context-sensitive selections to the dictionary", () => {
+    expect(needsDictionary("hello")).toBe(true);
+    expect(needsDictionary("look up")).toBe(true);
+    expect(needsDictionary("a little bit")).toBe(true);
+    expect(needsDictionary("I am ready.")).toBe(false);
+    expect(needsDictionary("I am ready to go")).toBe(false);
+    expect(needsDictionary("I am ready to go", "He said I am ready to go.")).toBe(true);
+  });
+
+  it("rejects numeric garbage, wrong scripts and untranslated output", () => {
+    expect(usableWordTapOutput("hello", pair, "1 - ف 1")).toBe(false);
+    expect(usableWordTapOutput("hello", pair, "hello")).toBe(false);
+    expect(usableWordTapOutput("hello", pair, "bonjour")).toBe(false);
+    expect(usableWordTapOutput("hello", pair, "مرحباً <unk>")).toBe(false);
+    expect(usableWordTapOutput("hello", pair, "مرحباً")).toBe(true);
+    expect(usableWordTapOutput("and", pair, "و")).toBe(true);
+    expect(usableWordTapOutput("I have 3 books", pair, "لدي ٣ كتب")).toBe(true);
+    expect(usableWordTapOutput("123", pair, "١٢٣")).toBe(true);
+    expect(usableWordTapOutput("أتعلم الإنجليزية", { source: "ar", target: "en" }, "I am learning English.")).toBe(true);
+    expect(usableWordTapOutput("أتعلم الإنجليزية", { source: "ar", target: "en" }, "١ - x ١")).toBe(false);
+  });
+
+  it("rejects the exact corrupted native result before returning it", async () => {
+    const fetcher = vi.fn(async () => Response.json({
+      translation: "1 - ف 1", source: "en", target: "ar", engine: "opus-mt-int8",
+    }));
+    expect(await translateWithWordTap("hello", pair, env, fetcher)).toBeNull();
   });
 
   it("calls the private service with a server-only token", async () => {
@@ -73,6 +102,8 @@ describe("WordTap translation pilot", () => {
   });
 
   it("does not mix cache keys across case, direction or model version", () => {
+    expect(wordTapCacheKey("hello", pair, { ...env, WORDTAP_TRANSLATION_CACHE_VERSION: "opus-int8-v1" }))
+      .not.toBe(JSON.stringify(["wordtap", "opus-int8-v1", "en", "ar", "hello"]));
     expect(wordTapCacheKey("US", pair, env)).not.toBe(wordTapCacheKey("us", pair, env));
     expect(wordTapCacheKey("Hello", pair, env)).not.toBe(wordTapCacheKey("Hello", pair, {
       ...env, WORDTAP_TRANSLATION_CACHE_VERSION: "v2",

@@ -8,7 +8,7 @@ import {
   translationCache,
 } from "@/lib/translation-cache";
 import { readCachedTranslation, writeCachedTranslation } from "@/lib/translation-store";
-import { preferWordTap, translateWithWordTap, wordTapCacheKey, wordTapPair, type WordTapPair } from "@/lib/wordtap-translator";
+import { preferWordTap, translateWithWordTap, wordTapCacheKey, wordTapPair, usableWordTapOutput, type WordTapPair } from "@/lib/wordtap-translator";
 import { resolveWordTapSelection } from "@/lib/wordtap-fallback";
 
 export async function OPTIONS(req: Request) {
@@ -272,7 +272,7 @@ async function handleTranslateCached(
       if (!strictProvider && !apiKey) {
         const hit = translationCache.get(key) || await readCachedTranslation(key);
         if (hit && typeof hit === "object" && "provider" in hit && hit.provider === "wordtap" &&
-          "translation" in hit && typeof hit.translation === "string" && hit.translation.trim()) {
+          "translation" in hit && typeof hit.translation === "string" && usableWordTapOutput(text, direction, hit.translation)) {
           translationCache.set(key, hit);
           return { ...hit, translation: hit.translation, provider: "wordtap" };
         }
@@ -292,7 +292,7 @@ async function handleTranslateCached(
         const body = await response.json().catch(() => null);
         if (!body || typeof body.translation !== "string" || !body.translation.trim()) return null;
         return { ...body, provider: typeof body.provider === "string" ? body.provider : "google" };
-      });
+      }, context);
       if (result) return NextResponse.json({ ...result, requestedProvider: "wordtap" }, { headers: localHeaders });
       return NextResponse.json({ error: "All translation providers are unavailable" }, { status: 503, headers: localHeaders });
     }

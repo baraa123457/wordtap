@@ -4,7 +4,7 @@ import { CONFIG, getWebsiteUrl, normalizePdfUrl } from "./config.js";
 // ---------------------------------------------------------------------------
 // Translation & TTS
 // ---------------------------------------------------------------------------
-const CACHE_VERSION = "v5|";
+const CACHE_VERSION = "v6|";
 const cache = new Map();
 const ttsCache = new Map();
 

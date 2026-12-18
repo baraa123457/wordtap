@@ -95,16 +95,15 @@ server-side environment variables to Vercel (and redeploy):
 - `WORDTAP_TRANSLATION_MODE=prefer-phrases` (optional; omit during evaluation)
 - `WORDTAP_TRANSLATION_CACHE_VERSION=opus-int8-v1` (bump when changing weights)
 
-On Vercel the two native Python functions use bundled, checksum-verified models. They require a server-only `WORDTAP_TRANSLATION_NATIVE_TOKEN` or the existing `CRON_SECRET`; an explicitly configured external service takes precedence. The WordTap provider selection uses Google, then U-Dictionary if inference is unavailable or the language pair is unsupported. Auto source detection uses the detected language from Google when the text is ambiguous; strict native requests require a supported pair.
+On Vercel the two native Python functions use bundled, checksum-verified models. They require a server-only `WORDTAP_TRANSLATION_NATIVE_TOKEN` or the existing `CRON_SECRET`; an explicitly configured external service takes precedence. WordTap is a hybrid provider selection: individual words, short unpunctuated fragments (up to three whitespace-separated tokens), and contextual dictionary lookups go directly to Google, then U-Dictionary. Longer supported sentences use native inference first, with the same fallback on failure or unsupported pairs. The response always identifies the actual provider. Auto source detection uses the detected language from Google when the text is ambiguous; strict native requests require a supported pair.
 The optional prefer-phrases mode routes only supported, explicitly selected
 English/Arabic phrases to the independent engine. Arabic-only script can be
 detected safely for Arabic-to-English requests; unknown Latin-script languages
 are never blindly treated as English. Context-dependent selected words,
 single-word metadata, other languages and legacy personal keys remain on
 their existing provider. Timeouts/overload/malformed model responses fall back
-to the existing provider. Explicit strict requests return an error instead.
-Independent-engine results use a separate case-sensitive cache namespace so
-fallbacks never poison the model cache.
+to the existing provider. Native output is also rejected when it contains unexpected numbers, unknown-token markers, no target-script letters, mostly wrong-script letters, or simply copies the source. These are structural checks, not guarantees of translation meaning. Explicit strict requests remain native-only and return an error for rejected outputs.
+Independent-engine results use a separate case-sensitive, quality-revisioned cache namespace so fallbacks and previously cached malformed translations cannot poison the model cache.
 
 ## Quality gate before broader rollout
 
