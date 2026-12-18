@@ -31,12 +31,14 @@ with tempfile.TemporaryDirectory(prefix="WordTap clean install – ") as home:
         process = subprocess.run(
             [str(exe), mode, target, source],
             env=env, input=json.dumps({"text": text}).encode("utf-8"),
-            stdout=subprocess.PIPE, stderr=subprocess.PIPE, timeout=900, check=True,
+            stdout=subprocess.PIPE, stderr=subprocess.PIPE, timeout=900, check=False,
         )
         # Windows native libraries can emit diagnostics in the system code
         # page before Python starts. Decode stdout strictly, but never lose
         # the underlying failure because stderr was not UTF-8.
         stderr = process.stderr.decode("utf-8", errors="backslashreplace")
+        if process.returncode:
+            raise RuntimeError(f"{mode}: exit {process.returncode}; {stderr}")
         result = json.loads(process.stdout.decode("utf-8").strip().splitlines()[-1])
         assert result["ok"] is expected, f"{mode}: {result}; {stderr}"
         return result
@@ -57,4 +59,4 @@ with tempfile.TemporaryDirectory(prefix="WordTap clean install – ") as home:
     assert re.search(r"[A-Za-z]", english)
     # Test/repair of healthy models must not try to download anything.
     assert call("install", "ar", "en")["ready"]
-print("Packaged offline runtime passed English ↔ Arabic inference and offline health checks.")
+print("Packaged offline runtime passed English/Arabic inference and offline health checks.")
