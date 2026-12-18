@@ -7,7 +7,7 @@
     selectionMode: "immediate",
     translateSaveMode: "manual",
     translationProvider: "google",
-    websiteUrl: "http://localhost:3000",
+    websiteUrl: "https://wordtap.tech",
   };
 
   const form = document.getElementById("optionsForm");

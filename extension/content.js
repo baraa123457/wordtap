@@ -336,10 +336,27 @@
   // pointerdown makes closing reliable even when the player consumes the click.
   closeTipBtn.addEventListener("pointerdown", closeTip);
   closeTipBtn.addEventListener("click", closeTip);
-  wtOpenBtn.addEventListener("click", (e) => {
+  function openSubtitleDashboard(e) {
+    if (e.button !== 0 || !e.composedPath().includes(wtOpenBtn)) return;
+    e.preventDefault();
     e.stopPropagation();
-    safeSendMessage({ type: "open:dashboard", word: currentOrigText || "" });
-  });
+    // Handle the press before the player can consume the click or the
+    // translation can resize the card. Keyboard activation has no pointerdown.
+    if (e.type === "click" && e.detail > 0) return;
+    const word = currentOrigText.trim();
+    const token = tipToken;
+    if (!isContextValid()) {
+      setNote("Reload this page to reconnect WordTap.", true);
+      return;
+    }
+    safeSendMessage({ type: "open:dashboard", word }, response => {
+      if (token === tipToken && !response?.ok) {
+        setNote("Could not open WordTap. Reload the page and try again.", true);
+      }
+    });
+  }
+  window.addEventListener("pointerdown", openSubtitleDashboard, true);
+  window.addEventListener("click", openSubtitleDashboard, true);
 
   const LANG_VOICES = {
     de: "de-DE",

@@ -2119,12 +2119,12 @@ chrome.runtime.onMessage.addListener((msg, sender, sendResponse) => {
       return reply(getWebsiteUrl().then((url) => ({ ok: true, url })));
     case "open:dashboard":
       return reply(
-        getWebsiteUrl().then((url) => {
+        getWebsiteUrl().then(async url => {
           const q = (msg.word || "").trim();
-          // Open the dashboard; with a word, the dashboard translator translates it automatically.
-          const targetUrl = q ? `${url}/dashboard?q=${encodeURIComponent(q)}` : `${url}/dashboard`;
-          chrome.tabs.create({ url: targetUrl });
-          return { ok: true, url: targetUrl };
+          const target = new URL(url + "/dashboard");
+          if (q) target.searchParams.set("q", q);
+          await chrome.tabs.create({ url: target.href, active: true });
+          return { ok: true, url: target.href };
         }),
       );
     case "save":

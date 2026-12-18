@@ -28,13 +28,14 @@ async function harness(fetcher = async () => { throw new Error('offline'); }, in
     async remove(key) { delete values[key]; },
   };
   const event = { addListener() {} };
+  let handleMessage;
   const context = vm.createContext({
     CONFIG: { SUPABASE_URL: 'https://example.test', SUPABASE_ANON_KEY: 'public' },
     getWebsiteUrl: async () => 'https://wordtap.test', normalizePdfUrl: v => v,
     chrome: {
       storage: { local, sync: { get: async defaults => ({ ...defaults, ...syncValues }), set: async patch => Object.assign(syncValues, patch) }, onChanged: event },
       alarms: { onAlarm: event, get: async () => ({}), create: async () => {} },
-      runtime: { onInstalled: event, onStartup: event, onMessage: event },
+      runtime: { onInstalled: event, onStartup: event, onMessage: { addListener(fn) { handleMessage = fn; } } },
       tabs: { onUpdated: event }, commands: { onCommand: event },
     },
     fetch: fetcher, URL, URLSearchParams, AbortSignal, Response, console,
@@ -43,7 +44,7 @@ async function harness(fetcher = async () => { throw new Error('offline'); }, in
   vm.runInContext(source + '\n;globalThis.testApi = {saveLocal, saveWord, doFlush, getToken, finalizeSignIn, signOut, pullCloudWords, pushEntry, deleteCloudWord, translate, sharedTranslation};', context);
   // Let the service worker's initial reconnect finish while signed out.
   await new Promise(resolve => setImmediate(resolve));
-  return { api: context.testApi, values, local, syncValues };
+  return { api: context.testApi, values, local, syncValues, tabs: context.chrome.tabs, handleMessage };
 }
 
 test('re-saving a deleted word removes the tombstone and preserves subtitle context', async () => {
@@ -262,4 +263,20 @@ test('clicking a slow WordTap preload promotes it without starting a second gate
   assert.equal((await task).text, 'غير متناسب');
   assert.equal(gatewayCalls, 1);
   release(response({ translation: 'غير متناسب', provider: 'google', partsOfSpeech: ['adjective'] }));
+});
+
+test('dashboard opens the selected word once and reports tab creation failures', async () => {
+  const { handleMessage, tabs } = await harness();
+  const open = word => new Promise(resolve => handleMessage({ type: 'open:dashboard', word }, {}, resolve));
+  const calls = [];
+  tabs.create = async opts => { calls.push(opts); };
+  const result = await open('without & بدون');
+  assert.equal(result.ok, true);
+  assert.equal(calls.length, 1);
+  assert.equal(calls[0].active, true);
+  const target = new URL(calls[0].url);
+  assert.equal(target.pathname, '/dashboard');
+  assert.equal(target.searchParams.get('q'), 'without & بدون');
+  tabs.create = async () => { throw new Error('Tab unavailable'); };
+  assert.equal((await open('without')).ok, false);
 });
