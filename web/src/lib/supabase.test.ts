@@ -42,6 +42,9 @@ describe("supabase URL helpers", () => {
     expect(sanitizeNextPath("https://evil.com")).toBe("/dashboard");
     expect(sanitizeNextPath("//evil.com")).toBe("/dashboard");
     expect(sanitizeNextPath("/\\evil.com")).toBe("/dashboard");
+    expect(sanitizeNextPath("/\n/evil.com")).toBe("/dashboard");
+    expect(sanitizeNextPath("/\n/wordtap.invalid")).toBe("/dashboard");
+    expect(sanitizeNextPath("/\t\\evil.com")).toBe("/dashboard");
     expect(sanitizeNextPath(null, "/words")).toBe("/words");
   });
 });

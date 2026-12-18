@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, type ReactNode } from "react";
+import { Fragment, useEffect, type ReactNode } from "react";
 import { useRouter } from "next/navigation";
 import { useAuth } from "@/context/AuthContext";
 import { ErrorState, LoadingState } from "./StateViews";
@@ -21,5 +21,6 @@ export function RequireAuth({ children }: { children: ReactNode }) {
     );
   }
   if (state.status !== "signed-in") return <LoadingState label="Checking your account…" />;
-  return <>{children}</>;
+  // Remount account-specific screens even if one signed-in user changes directly to another.
+  return <Fragment key={state.user.id}>{children}</Fragment>;
 }

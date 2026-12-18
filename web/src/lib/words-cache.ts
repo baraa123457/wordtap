@@ -5,7 +5,7 @@ import type { Word } from "./schemas";
  *
  * Eight pages call fetchWords() on mount, and each call re-reads the whole table.
  * This layer collapses those into one read: concurrent callers share the in-flight
- * promise, and later mounts reuse the snapshot until it goes stale ("30 s).
+ * promise, and later mounts reuse the snapshot until it goes stale (30 s).
  *
  * Browser-only on purpose. On the server the module scope is shared by every
  * request, so caching there would hand one user's words to another.
@@ -15,9 +15,19 @@ const TTL_MS = 30_000;
 
 let snapshot: { words: Word[]; at: number } | null = null;
 let inflight: Promise<Word[]> | null = null;
+let owner: string | null | undefined;
 
 function isClient(): boolean {
   return typeof window !== "undefined";
+}
+
+/** Authentication changes must invalidate both the snapshot and any in-flight read.
+ * Token refresh for the same account does not invalidate the cache.
+ */
+export function setWordsCacheOwner(userId: string | null): void {
+  if (!isClient() || owner === userId) return;
+  owner = userId;
+  invalidateWords();
 }
 
 /** Fresh snapshot, or null when there is none (or it has gone stale). */
@@ -74,6 +84,7 @@ export function invalidateWords(): void {
 
 /** Test hook. */
 export function resetWordsCacheForTests(): void {
+  owner = undefined;
   snapshot = null;
   inflight = null;
 }

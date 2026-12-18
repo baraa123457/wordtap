@@ -1,0 +1,144 @@
+import assert from 'node:assert/strict';
+import { readFileSync } from 'node:fs';
+import { test } from 'node:test';
+import vm from 'node:vm';
+
+const source = readFileSync(new URL('../extension/background.js', import.meta.url), 'utf8')
+  .replace(/^import .*?from "\.\/config\.js";\r?\n/m, '');
+
+const user = id => ({
+  user_id: id, access_token: id + '-access', refresh_token: id + '-refresh',
+  expires_at: Math.floor(Date.now() / 1000) + 3600, email: id + '@example.test', owned: true,
+});
+const login = id => ({ ...user(id), user: { id, email: id + '@example.test' } });
+const entry = { text: 'hello', translation: 'مرحبا', lang: 'ar', src: 'en', sentence: 'Hello there.' };
+const key = 'en|ar|hello';
+const response = (data, status = 200) => Response.json(data, { status });
+
+async function harness(fetcher = async () => { throw new Error('offline'); }) {
+  const values = {};
+  const local = {
+    async get(keys) {
+      if (typeof keys === 'string') return { [keys]: structuredClone(values[keys]) };
+      const defaults = Array.isArray(keys) ? Object.fromEntries(keys.map(k => [k, undefined])) : keys;
+      return structuredClone(Object.fromEntries(Object.entries(defaults).map(([k, v]) => [k, values[k] ?? v])));
+    },
+    async set(patch) { Object.assign(values, structuredClone(patch)); },
+    async remove(key) { delete values[key]; },
+  };
+  const event = { addListener() {} };
+  const context = vm.createContext({
+    CONFIG: { SUPABASE_URL: 'https://example.test', SUPABASE_ANON_KEY: 'public' },
+    getWebsiteUrl: async () => 'https://wordtap.test', normalizePdfUrl: v => v,
+    chrome: {
+      storage: { local, sync: { get: async defaults => defaults, set: async () => {} }, onChanged: event },
+      alarms: { onAlarm: event, get: async () => ({}), create: async () => {} },
+      runtime: { onInstalled: event, onStartup: event, onMessage: event },
+      tabs: { onUpdated: event }, commands: { onCommand: event },
+    },
+    fetch: fetcher, URL, URLSearchParams, AbortSignal, Response, console,
+    setTimeout, clearTimeout,
+  });
+  vm.runInContext(source + '\n;globalThis.testApi = {saveLocal, saveWord, doFlush, getToken, finalizeSignIn, signOut, pullCloudWords, pushEntry, deleteCloudWord};', context);
+  // Let the service worker's initial reconnect finish while signed out.
+  await new Promise(resolve => setImmediate(resolve));
+  return { api: context.testApi, values, local };
+}
+
+test('re-saving a deleted word removes the tombstone and preserves subtitle context', async () => {
+  const { api, values, local } = await harness(async () => response({}));
+  await local.set({ session: user('alice'), lastUserId: 'alice', deleted: ['hello'] });
+  await api.saveLocal(entry, 'alice');
+  assert.deepEqual(values.deleted, []);
+  assert.equal(values.words[key].sentence, entry.sentence);
+  await api.doFlush();
+  assert.equal(values.words[key].pending, 0);
+});
+
+test('connection errors do not retry an identical save using legacy signatures', async () => {
+  let saves = 0;
+  const { api, values, local } = await harness(async () => { saves++; throw new Error('offline'); });
+  await local.set({ session: user('alice'), lastUserId: 'alice' });
+  await api.saveLocal(entry, 'alice');
+  await assert.rejects(api.doFlush(), /offline/);
+  assert.equal(saves, 1);
+  assert.equal(values.words[key].pending, 1);
+});
+
+test('a rejected save remains pending rather than being reported as synced', async () => {
+  const { api, values, local } = await harness(async () => response({ message: 'invalid' }, 422));
+  await local.set({ session: user('alice'), lastUserId: 'alice' });
+  const result = await api.saveWord(entry);
+  assert.equal(result.cloud, 'queued');
+  assert.equal(values.words[key].pending, 1);
+  assert.equal(values.words[key].rejected, true);
+});
+
+test('late refresh cannot replace a newly signed-in account', async () => {
+  let finishRefresh;
+  let entered;
+  const refreshing = new Promise(resolve => { entered = resolve; });
+  const { api, values, local } = await harness(async url => {
+    if (url.includes('grant_type=refresh_token')) {
+      entered();
+      return new Promise(resolve => { finishRefresh = resolve; });
+    }
+    throw new Error('offline');
+  });
+  await local.set({ session: {...user('alice'), expires_at: 0}, lastUserId: 'alice' });
+  const pending = api.getToken();
+  await refreshing;
+  await api.finalizeSignIn(login('bob'));
+  finishRefresh(response(login('alice')));
+  assert.equal(await pending, null);
+  assert.equal(values.session.user_id, 'bob');
+});
+
+test('switching accounts preserves unsynced vocabulary separately and clears old tombstones', async () => {
+  const { api, values, local } = await harness();
+  await local.set({ session: user('alice'), lastUserId: 'alice', deleted: ['other'] });
+  await api.saveLocal(entry, 'alice');
+  await api.finalizeSignIn(login('bob'));
+  assert.equal(Object.keys(values.words).length, 0);
+  assert.deepEqual(values.deleted, []);
+  assert.equal(values.session.user_id, 'bob');
+  assert.equal(values['wordtapAccountQueue:alice'].words[key].pending, 1);
+  await api.saveLocal({ ...entry, text: 'new word' }, 'bob');
+  await api.finalizeSignIn(login('alice'));
+  assert.equal(values.words[key].pending, 1);
+  assert.equal(Object.keys(values.words).length, 1);
+  assert.deepEqual(values.deleted, ['other']);
+});
+
+test('an in-flight save never acknowledges pending words in a different account', async () => {
+  let finishSave;
+  let entered;
+  const started = new Promise(resolve => { entered = resolve; });
+  const { api, values, local } = await harness(async url => {
+    if (url.includes('save_word')) {
+      entered();
+      return new Promise(resolve => { finishSave = resolve; });
+    }
+    throw new Error('offline');
+  });
+  await local.set({ session: user('alice'), lastUserId: 'alice' });
+  await api.saveLocal(entry, 'alice');
+  const flush = api.doFlush();
+  await started;
+  // Simulate the atomic account/queue change while the network request is pending.
+  await local.set({ session: user('bob'), lastUserId: 'bob', words: {} });
+  await api.saveLocal(entry, 'bob');
+  finishSave(response({}));
+  await flush;
+  assert.equal(values.words[key].pending, 1);
+});
+
+test('literal delete never sends an unescaped wildcard table deletion', async () => {
+  const calls = [];
+  const { api, local } = await harness(async (url, opts) => { calls.push([url, opts]); return response(true); });
+  await local.set({ session: user('alice'), lastUserId: 'alice' });
+  await api.deleteCloudWord('a%b', 'en');
+  assert.equal(calls.length, 1);
+  assert.match(calls[0][0], /rpc\/delete_word_by_text$/);
+  assert.equal(JSON.parse(calls[0][1].body).p_text, 'a%b');
+});

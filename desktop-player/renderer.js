@@ -2747,16 +2747,8 @@
         }
       }
 
-      // Also ensure deletion from words table directly
-      await fetch(`${SUPABASE_URL}/rest/v1/words?text=ilike.${encodeURIComponent(wordText)}`, {
-        method: 'DELETE',
-        headers: {
-          apikey: SUPABASE_ANON_KEY,
-          Authorization: `Bearer ${token}`
-        }
-      }).catch(() => {});
-
-      return true;
+      // The RPC matches literal text and tags, unlike ILIKE wildcards.
+      return res.ok;
     } catch (err) {
       console.warn('Sync delete to Supabase error:', err);
       return false;
@@ -2785,7 +2777,7 @@
     };
 
     const runPatch = async (authToken) => fetch(
-      `${SUPABASE_URL}/rest/v1/words?text=ilike.${encodeURIComponent(oldText)}`,
+      `${SUPABASE_URL}/rest/v1/words?text=eq.${encodeURIComponent(oldText)}`,
       {
         method: 'PATCH',
         headers: {

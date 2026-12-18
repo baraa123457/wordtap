@@ -4,7 +4,7 @@ import { CONFIG, getWebsiteUrl, normalizePdfUrl } from "./config.js";
 // ---------------------------------------------------------------------------
 // Translation & TTS
 // ---------------------------------------------------------------------------
-const CACHE_VERSION = "v4|";
+const CACHE_VERSION = "v5|";
 const cache = new Map();
 const ttsCache = new Map();
 
@@ -185,7 +185,7 @@ async function translate(text, target, srcLang = "auto", context = "", requested
     else if (/[\uac00-\ud7af]/.test(c)) sl = "ko";
   }
 
-  const key = CACHE_VERSION + provider + "|" + sl + "|" + target + "|" + text.toLowerCase();
+  const key = CACHE_VERSION + JSON.stringify([provider, sl, target, text.trim(), String(context || "").trim()]);
   if (cache.has(key)) return cache.get(key);
 
   // -------------------------------------------------------------------------
@@ -546,9 +546,11 @@ function enqueue(fn) {
 const readWords = async () => (await chrome.storage.local.get({ words: {} })).words;
 const pendingOf = (w) => (typeof w.pending === "number" ? w.pending : w.count || 1);
 
-function saveLocal(e) {
+function saveLocal(e, userId) {
   return enqueue(async () => {
-    const words = await readWords();
+    const { session, words = {}, deleted = [] } = await chrome.storage.local.get({ session: null, words: {}, deleted: [] });
+    if (session?.owned !== true || session.user_id !== userId) throw new HttpError(401, "Account changed");
+    const wordText = cleanWordText(e.text).toLowerCase();
     const srcCode = (e.src && e.src !== "auto") ? e.src.toLowerCase() : "auto";
     const key = srcCode + "|" + e.lang + "|" + e.text.toLowerCase();
     const now = Date.now();
@@ -559,6 +561,7 @@ function saveLocal(e) {
           translation: e.translation,
           title: e.title || prev.title || "",
           page: e.page || prev.page || "",
+          sentence: e.sentence || prev.sentence || "",
           count: (prev.count || 1) + 1,
           pending: pendingOf(prev) + 1,
           rejected: false,
@@ -571,12 +574,14 @@ function saveLocal(e) {
           src: e.src,
           title: e.title || "",
           page: e.page || "",
+          sentence: e.sentence || "",
           count: 1,
           pending: 1,
           firstSeen: now,
           lastSeen: now,
         };
-    await chrome.storage.local.set({ words });
+    // A deliberate save after deletion must remove the old tombstone.
+    await chrome.storage.local.set({ words, deleted: deleted.filter(text => text !== wordText) });
   });
 }
 
@@ -589,9 +594,10 @@ async function pendingTotal() {
 // Supabase over plain REST (no SDK needed in a service worker)
 // ---------------------------------------------------------------------------
 class HttpError extends Error {
-  constructor(status, message) {
+  constructor(status, message, code) {
     super(message);
     this.status = status;
+    this.code = code;
   }
 }
 
@@ -625,24 +631,22 @@ async function request(path, { body, token, method } = {}) {
   if (!res.ok) {
     const message =
       (data && (data.error_description || data.msg || data.message || data.error)) || "HTTP " + res.status;
-    throw new HttpError(res.status, message);
+    throw new HttpError(res.status, message, data?.code);
   }
   return data;
 }
 
-async function storeSession(data, fallbackUserId) {
-  const session = {
+function buildSession(data, fallbackUserId, fallbackEmail = "") {
+  return {
     access_token: data.access_token,
     refresh_token: data.refresh_token,
     expires_at: data.expires_at || Math.floor(Date.now() / 1000) + (data.expires_in || 3600),
-    email: (data.user && data.user.email) || "",
+    email: (data.user && data.user.email) || fallbackEmail,
     user_id: (data.user && data.user.id) || fallbackUserId || "",
     // Tag sessions this extension created itself. Older builds copied the website's
     // session instead, which is no longer allowed (see dropLegacySharedSession).
     owned: true,
   };
-  await chrome.storage.local.set({ session });
-  return session;
 }
 
 /**
@@ -653,57 +657,88 @@ async function storeSession(data, fallbackUserId) {
  * BOTH out. Drop any untagged legacy session so the extension asks for its own sign-in.
  */
 async function dropLegacySharedSession() {
-  const { session } = await chrome.storage.local.get("session");
-  if (session && session.owned !== true) {
-    await chrome.storage.local.remove("session");
-  }
+  await enqueue(async () => {
+    const { session } = await chrome.storage.local.get("session");
+    if (session && session.owned !== true) await chrome.storage.local.remove("session");
+  });
 }
 
 let refreshing = null;
+const sameSession = (a, b) => Boolean(a && b && a.user_id === b.user_id && a.refresh_token === b.refresh_token);
+const ownsAccount = async (userId) => {
+  const { session } = await chrome.storage.local.get("session");
+  return session?.owned === true && session.user_id === userId;
+};
 
-/** Returns a valid access token, refreshing it when needed. Null when signed out. */
-async function getToken(force = false) {
+/** Returns a valid access token for the expected account, refreshing it when needed. */
+async function getToken(force = false, expectedUserId = null) {
   const { session } = await chrome.storage.local.get("session");
   if (!session) return null;
   if (session.owned !== true) {
-    // Legacy session copied from the website: using its refresh token would sign the
-    // website out too. Force a clean, extension-owned sign-in instead.
-    await chrome.storage.local.remove("session");
+    await dropLegacySharedSession();
     return null;
   }
+  if (expectedUserId !== null && session.user_id !== expectedUserId) return null;
   if (!force && session.expires_at - 60 > Date.now() / 1000) return session.access_token;
 
-  if (!refreshing) {
-    refreshing = (async () => {
-      try {
-        const data = await request("/auth/v1/token?grant_type=refresh_token", {
-          body: { refresh_token: session.refresh_token },
+  if (sameSession(refreshing?.session, session)) return refreshing.promise;
+  const refresh = { session, promise: null };
+  refreshing = refresh;
+  refresh.promise = (async () => {
+    try {
+      const data = await request("/auth/v1/token?grant_type=refresh_token", {
+        body: { refresh_token: session.refresh_token },
+      });
+      return await enqueue(async () => {
+        const { session: current } = await chrome.storage.local.get("session");
+        // Never let a late response overwrite a newly signed-in account.
+        if (!sameSession(current, session)) return null;
+        const next = buildSession(data, session.user_id, session.email);
+        await chrome.storage.local.set({ session: next });
+        return next.access_token;
+      });
+    } catch (e) {
+      if (e instanceof HttpError && [400, 401, 403].includes(e.status)) {
+        await enqueue(async () => {
+          const { session: current } = await chrome.storage.local.get("session");
+          if (sameSession(current, session)) await chrome.storage.local.remove("session");
         });
-        return (await storeSession(data, session.user_id)).access_token;
-      } catch (e) {
-        // The refresh token was rejected: the user has to sign in again.
-        if (e instanceof HttpError && [400, 401, 403].includes(e.status)) {
-          await chrome.storage.local.remove("session");
-          return null;
-        }
-        throw e; // network trouble: keep the session and try again later
-      } finally {
-        refreshing = null;
+        return null;
       }
-    })();
-  }
-  return refreshing;
+      throw e; // keep the session on transient network failures
+    } finally {
+      if (refreshing === refresh) refreshing = null;
+    }
+  })();
+  return refresh.promise;
 }
 
 async function finalizeSignIn(data) {
-  const session = await storeSession(data);
-
-  // Words saved while signed in as someone else belong to that account, not this one.
-  const { lastUserId } = await chrome.storage.local.get("lastUserId");
-  if (lastUserId && lastUserId !== session.user_id) {
-    await enqueue(() => chrome.storage.local.set({ words: {} }));
+  const session = buildSession(data);
+  if (!session.user_id || !session.access_token || !session.refresh_token) {
+    throw new Error("Incomplete sign-in response");
   }
-  await chrome.storage.local.set({ lastUserId: session.user_id });
+  await enqueue(async () => {
+    const current = await chrome.storage.local.get({ lastUserId: "", words: {}, deleted: [], session: null });
+    const previousUserId = current.lastUserId || current.session?.user_id;
+    const update = { session, lastUserId: session.user_id };
+    if (previousUserId && previousUserId !== session.user_id) {
+      // Preserve the outgoing user's pending saves, and restore only the new
+      // account's own queue. Synced rows are fetched again from Supabase.
+      update["wordtapAccountQueue:" + previousUserId] = {
+        words: Object.fromEntries(Object.entries(current.words).filter(([, word]) => pendingOf(word) > 0)),
+        deleted: current.deleted,
+      };
+      const key = "wordtapAccountQueue:" + session.user_id;
+      const saved = (await chrome.storage.local.get(key))[key];
+      update.words = saved?.words || {};
+      update.deleted = saved?.deleted || [];
+      await chrome.storage.local.set(update);
+      await chrome.storage.local.remove(key);
+    } else {
+      await chrome.storage.local.set(update);
+    }
+  });
 
   try {
     await flush();
@@ -797,11 +832,13 @@ async function signInWithGoogle() {
 }
 
 async function signOut() {
-  const token = await getToken().catch(() => null);
-  // "local" clears only the extension's own session. A global logout would also revoke the
-  // user's independent website/desktop sessions and look like a random website sign-out.
+  const token = await enqueue(async () => {
+    const { session } = await chrome.storage.local.get("session");
+    await chrome.storage.local.remove("session");
+    return session?.owned === true ? session.access_token : null;
+  });
+  // Revoke only the captured extension session, not a later sign-in.
   if (token) await request("/auth/v1/logout?scope=local", { token }).catch(() => {});
-  await chrome.storage.local.remove("session");
   return { ok: true, ...(await status()) };
 }
 
@@ -834,7 +871,7 @@ function tagWordByLang(text, lang) {
 // ---------------------------------------------------------------------------
 // Syncing
 // ---------------------------------------------------------------------------
-async function pushEntry(w, times) {
+async function pushEntry(w, times, userId) {
   let srcCode = (w.src || "auto").toLowerCase();
   let text = w.text || "";
   let translation = w.translation || "";
@@ -871,26 +908,26 @@ async function pushEntry(w, times) {
     p_times: times,
     p_sentence: w.sentence || "",
   };
-  let token = await getToken();
+  let token = await getToken(false, userId);
   if (!token) throw new HttpError(401, "signed out");
   try {
     await request("/rest/v1/rpc/save_word", { body: args, token });
   } catch (e) {
     if (e instanceof HttpError && e.status === 401) {
-      token = await getToken(true); // token expired early: refresh once and retry
+      token = await getToken(true, userId); // token expired early: refresh once and retry
       if (!token) throw e;
       await request("/rest/v1/rpc/save_word", { body: args, token });
       return;
     }
     // Gracefully fallback if migration 006 hasn't added p_sentence yet
-    if (args.p_sentence !== undefined) {
+    if (e instanceof HttpError && e.code === "PGRST202" && args.p_sentence !== undefined) {
       const noSentence = { ...args };
       delete noSentence.p_sentence;
       try {
         await request("/rest/v1/rpc/save_word", { body: noSentence, token });
         return;
       } catch (e2) {
-        if (noSentence.p_src_lang) {
+        if (e2 instanceof HttpError && e2.code === "PGRST202" && noSentence.p_src_lang) {
           const legacy = { ...noSentence };
           delete legacy.p_src_lang;
           await request("/rest/v1/rpc/save_word", { body: legacy, token });
@@ -903,55 +940,56 @@ async function pushEntry(w, times) {
   }
 }
 
-async function doFlush(forceAll = false) {
+async function doFlush() {
   if (!configured()) return;
-  const { session } = await chrome.storage.local.get("session");
-  if (!session) return;
+  const { session, words: snapshot } = await enqueue(() => chrome.storage.local.get({ session: null, words: {} }));
+  if (session?.owned !== true) return;
+  const userId = session.user_id;
 
-  const { deleted = [] } = await chrome.storage.local.get({ deleted: [] });
-  const snapshot = await enqueue(readWords);
   for (const [key, w] of Object.entries(snapshot)) {
-    // Never resurrect words marked deleted
-    if (w && w.text && deleted.includes(w.text.trim().toLowerCase())) {
-      await enqueue(async () => {
-        const words = await readWords();
-        delete words[key];
-        await chrome.storage.local.set({ words });
-      });
-      continue;
-    }
-
-    // Only push words that actually have pending changes to upload
+    if (!await ownsAccount(userId)) return;
     const sending = pendingOf(w);
-    if (sending <= 0) continue;
+    if (sending <= 0 || w.rejected) continue;
+
+    const current = await enqueue(async () => {
+      if (!await ownsAccount(userId)) return null;
+      const { words = {}, deleted = [] } = await chrome.storage.local.get({ words: {}, deleted: [] });
+      const row = words[key];
+      if (!row || row.firstSeen !== w.firstSeen || deleted.includes(cleanWordText(row.text).toLowerCase())) return null;
+      return row;
+    });
+    if (!current) continue;
 
     let rejected = false;
     try {
-      await pushEntry(w, sending);
+      await pushEntry(w, sending, userId);
     } catch (e) {
-      // Network, server and auth problems stop the run and are retried later.
-      // A word the server refuses (bad data) is set aside so it cannot block the rest.
-      const refused =
-        e instanceof HttpError && e.status >= 400 && e.status < 500 && ![401, 408, 429].includes(e.status);
-      if (!refused) throw e;
+      // Only definitive input errors are held for correction. Network, permissions,
+      // missing migrations and server errors stay queued for the next sync.
+      if (!(e instanceof HttpError && [400, 422].includes(e.status) && e.code !== "PGRST202")) throw e;
       rejected = true;
     }
 
     await enqueue(async () => {
+      if (!await ownsAccount(userId)) return;
       const words = await readWords();
       const cur = words[key];
-      if (!cur) return;
-      // Taps made while this request was in flight stay pending.
-      cur.pending = rejected ? 0 : Math.max(0, pendingOf(cur) - sending);
-      if (rejected) cur.rejected = true;
+      if (!cur || cur.firstSeen !== w.firstSeen) return;
+      if (rejected) {
+        // Do not falsely report a server-rejected word as uploaded. A new
+        // deliberate save clears rejection so corrected entries can retry.
+        if (cur.lastSeen === w.lastSeen) cur.rejected = true;
+      } else {
+        cur.pending = Math.max(0, pendingOf(cur) - sending);
+      }
       await chrome.storage.local.set({ words });
     });
   }
 }
 
 let flushing = null;
-function flush(forceAll = false) {
-  if (!flushing) flushing = doFlush(forceAll).finally(() => (flushing = null));
+function flush() {
+  if (!flushing) flushing = doFlush().finally(() => (flushing = null));
   return flushing;
 }
 
@@ -992,7 +1030,7 @@ async function saveWord(entry) {
     return { ok: false, error: "Invalid word" };
   }
   const { session } = await chrome.storage.local.get("session");
-  if (!session) {
+  if (session?.owned !== true) {
     return {
       ok: false,
       error: "Failed to save · Please sign in to WordTap",
@@ -1000,9 +1038,12 @@ async function saveWord(entry) {
       notSignedIn: true,
     };
   }
-  await saveLocal(entry);
+  if (typeof entry.translation !== "string" || !entry.translation.trim() || typeof entry.lang !== "string") {
+    return { ok: false, error: "Missing translation or target language" };
+  }
+  await saveLocal(entry, session.user_id);
   if (entry.clip && configured()) {
-    getToken()
+    getToken(false, session.user_id)
       .then((tok) => postUserWordClip(entry.text, entry.clip, tok))
       .catch(() => {});
   }
@@ -1038,14 +1079,16 @@ async function fetchCloudWordPages(token) {
 }
 
 async function pullCloudWords() {
-  const token = await getToken().catch(() => null);
+  const { session } = await chrome.storage.local.get("session");
+  if (session?.owned !== true) return;
+  const token = await getToken(false, session.user_id).catch(() => null);
   if (!token) return;
   try {
     const list = await fetchCloudWordPages(token);
     if (Array.isArray(list)) {
-      const { deleted = [] } = await chrome.storage.local.get({ deleted: [] });
       await enqueue(async () => {
-        const words = await readWords();
+        if (!await ownsAccount(session.user_id)) return;
+        const { words = {}, deleted = [] } = await chrome.storage.local.get({ words: {}, deleted: [] });
         for (const item of list) {
           if (!item.text) continue;
           let clean = item.text.replace(/::[a-z]{2,5}$/i, "").trim();
@@ -1120,13 +1163,15 @@ let applyingCloudSettings = false;
 
 async function pullCloudSettings() {
   try {
-    const token = await getToken();
+    const { session } = await chrome.storage.local.get("session");
+    if (session?.owned !== true) return;
+    const token = await getToken(false, session.user_id);
     if (!token || !configured()) return;
     const rows = await request("/rest/v1/user_settings?select=settings", { token });
     const cloud = Array.isArray(rows) && rows[0] && rows[0].settings && typeof rows[0].settings === "object"
       ? rows[0].settings
       : null;
-    if (!cloud) return;
+    if (!cloud || !await ownsAccount(session.user_id)) return;
 
     const patch = {};
     if (typeof cloud.targetLang === "string" && cloud.targetLang) {
@@ -1532,10 +1577,15 @@ async function getAccountStats() {
 
 async function deleteCloudWord(text, srcLang = "auto", targetLang = "ar") {
   if (!text) return { ok: true };
-  const clean = text.trim();
+  if (typeof text !== "string") return { ok: false, error: "Invalid word" };
+  const clean = cleanWordText(text);
+  if (!clean) return { ok: false, error: "Invalid word" };
+  const { session } = await chrome.storage.local.get("session");
+  if (session?.owned !== true) return { ok: false, error: "Sign in first" };
 
   // 1. Remove from local words cache and record tombstone
   await enqueue(async () => {
+    if (!await ownsAccount(session.user_id)) throw new HttpError(401, "Account changed");
     const words = await readWords();
     // Delete ALL matching keys in local words map regardless of language prefix
     for (const k of Object.keys(words)) {
@@ -1555,22 +1605,13 @@ async function deleteCloudWord(text, srcLang = "auto", targetLang = "ar") {
   // 2. Delete from Supabase if configured and user is signed in
   if (configured()) {
     try {
-      const token = await getToken();
+      const token = await getToken(false, session.user_id);
       if (token) {
         await request("/rest/v1/rpc/delete_word_by_text", {
           body: { p_text: clean, p_src_lang: srcLang || "auto" },
           token,
         });
-        // Also perform direct delete to catch any tagged entries (e.g., "word::en")
-        const enc = encodeURIComponent(clean);
-        await request("/rest/v1/words?text=ilike." + enc, {
-          method: "DELETE",
-          token,
-        }).catch(() => {});
-        await request("/rest/v1/words?text=ilike." + encodeURIComponent(clean + "::%"), {
-          method: "DELETE",
-          token,
-        }).catch(() => {});
+
       }
     } catch (e) {
       console.warn("Could not delete word from cloud:", e);
@@ -1859,6 +1900,11 @@ chrome.runtime.onMessage.addListener((msg, sender, sendResponse) => {
         })
       );
     }
+    case "words:clear-local":
+      return reply(enqueue(async () => {
+        await chrome.storage.local.set({ words: {} });
+        return { ok: true };
+      }));
     case "words:save-batch": {
       if (Array.isArray(msg.words)) {
         return reply(
