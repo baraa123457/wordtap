@@ -144,6 +144,7 @@ const FAQ_ITEMS = [
 export default function DownloadPage() {
   const [activeTab, setActiveTab] = useState<"all" | "desktop" | "extension">("all");
   const [desktopOs, setDesktopOs] = useState<"win" | "mac">("win");
+  const [desktopVersion, setDesktopVersion] = useState<string | null>(null);
   const [copiedExtensionsUrl, setCopiedExtensionsUrl] = useState(false);
   const [openFaqIndex, setOpenFaqIndex] = useState<number | null>(0);
 
@@ -151,6 +152,20 @@ export default function DownloadPage() {
     if (typeof navigator !== "undefined" && /Mac|iPhone|iPad|iPod/i.test(navigator.platform || navigator.userAgent)) {
       setDesktopOs("mac");
     }
+  }, []);
+
+  useEffect(() => {
+    const controller = new AbortController();
+    fetch("/api/download/desktop/version", { signal: controller.signal })
+      .then((response) => response.ok ? response.json() : null)
+      .then((data: unknown) => {
+        if (!controller.signal.aborted && data && typeof data === "object" && "version" in data &&
+          typeof data.version === "string" && /^v\d+\.\d+\.\d+$/.test(data.version)) {
+          setDesktopVersion(data.version);
+        }
+      })
+      .catch(() => { /* Keep the fallback label when the release API is unavailable. */ });
+    return () => controller.abort();
   }, []);
 
   // Interactive Desktop Player Mockup State
@@ -269,7 +284,7 @@ export default function DownloadPage() {
                     <span>Windows 10 / 11 · 64-bit</span>
                   </button>
                   <span className="text-[length:var(--text-label)] font-semibold text-muted bg-black/5 dark:bg-white/10 px-2.5 py-0.5 rounded-full border border-line">
-                    v1.0.18 Stable
+                    {desktopVersion ? `${desktopVersion} Stable` : "Stable release"}
                   </span>
                   <span className="text-[length:var(--text-label)] font-semibold text-ok bg-ok/10 px-2.5 py-0.5 rounded-full border border-ok/20">
                     VLC Core Engine

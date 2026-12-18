@@ -11,9 +11,8 @@ on:
   workflow_dispatch:
     inputs:
       tag_name:
-        description: 'Release Tag (e.g. v1.0.3)'
+        description: 'Optional release tag; must match desktop-player/package.json (defaults to that version)'
         required: false
-        default: 'v1.0.19'
 
 permissions:
   contents: write
@@ -166,11 +165,12 @@ jobs:
             desktop-player/dist-release/WordTap-mac-x64.zip
 
   release:
-    if: github.event_name != 'pull_request'
+    if: github.event_name == 'push' || (github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main')
     name: Publish GitHub Release
     needs: [build-windows, build-mac-arm64, build-mac-x64]
     runs-on: ubuntu-latest
     steps:
+      - uses: actions/checkout@v4
       - name: Download All Built Artifacts
         uses: actions/download-artifact@v4
         with:
@@ -180,19 +180,26 @@ jobs:
       - name: Determine Tag Name
         id: tag_info
         shell: bash
+        env:
+          REQUESTED_TAG: ${{ github.event.inputs.tag_name }}
         run: |
-          if [ "${{ github.event_name }}" = "workflow_dispatch" ] && [ -n "${{ github.event.inputs.tag_name }}" ]; then
-            echo "tag=${{ github.event.inputs.tag_name }}" >> $GITHUB_OUTPUT
-          elif [[ "${{ github.ref }}" == refs/tags/* ]]; then
-            echo "tag=${GITHUB_REF#refs/tags/}" >> $GITHUB_OUTPUT
-          else
-            echo "tag=v1.0.19" >> $GITHUB_OUTPUT
+          set -euo pipefail
+          expected="v$(node -p 'require("./desktop-player/package.json").version')"
+          tag="${REQUESTED_TAG:-$expected}"
+          if [[ "$GITHUB_REF" == refs/tags/* ]]; then
+            tag="${GITHUB_REF#refs/tags/}"
           fi
+          if [[ "$tag" != "$expected" || ! "$tag" =~ ^v[0-9]+\.[0-9]+\.[0-9]+$ ]]; then
+            echo "Release tag must match the packaged version ($expected)." >&2
+            exit 1
+          fi
+          echo "tag=$tag" >> "$GITHUB_OUTPUT"
 
       - name: Publish GitHub Release (Windows + macOS)
         uses: softprops/action-gh-release@v2
         with:
           tag_name: ${{ steps.tag_info.outputs.tag }}
+          target_commitish: ${{ github.sha }}
           name: WordTap Desktop Player ${{ steps.tag_info.outputs.tag }}
           draft: false
           prerelease: false
