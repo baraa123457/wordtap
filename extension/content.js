@@ -1911,7 +1911,7 @@
 
     let quick = preview(text, detectedSrc);
     currentPendingEntry = null;
-    showTip(x, y, text, quick || "…", RTL_LANGS.includes(target), quick ? "Preview · Checking context…" : "", false, detectedSrc !== "auto" ? detectedSrc : undefined);
+    showTip(x, y, text, quick || "…", RTL_LANGS.includes(target), "", false, detectedSrc !== "auto" ? detectedSrc : undefined);
 
     const previewToken = Date.now() + "-" + token;
     pendingPreview = {
@@ -1921,7 +1921,6 @@
         if (token !== tipToken || !meaning || tip.dataset.editing || (hint && quick)) return;
         quick = meaning;
         trEl.textContent = meaning;
-        setNote(hint ? "Preview · Checking context…" : "Loading details…", false);
         scheduleTipClose();
       },
     };
