@@ -704,11 +704,27 @@ export default function SettingsPage() {
           <div>
             <div className="font-semibold text-ink">Translation Provider (Engine)</div>
             <div className="text-xs sm:text-sm text-muted">
-              Choose your dictionary and translation engine (Google Translate or U-Dictionary / Youdao).
+              Choose WordTap, Google Translate, or U-Dictionary. WordTap supports English ↔ Arabic and automatically falls back for other languages or outages.
             </div>
           </div>
 
-          <div className="grid gap-3 sm:grid-cols-2 pt-1">
+          <div className="grid gap-3 sm:grid-cols-3 pt-1">
+            <button
+              type="button"
+              onClick={() => update({ translationProvider: "wordtap" })}
+              className={`flex items-start gap-3.5 p-4 rounded-2xl border text-start transition-all cursor-pointer ${
+                settings.translationProvider === "wordtap" ? "border-subtitle bg-subtitle/10 text-ink ring-2 ring-subtitle shadow-xs" : "border-line bg-surface text-muted hover:text-ink hover:border-subtitle/40"
+              }`}
+            >
+              <div className="w-9 h-9 rounded-xl bg-subtitle/15 flex items-center justify-center shrink-0 font-bold text-ink">W</div>
+              <div className="flex-1 min-w-0">
+                <div className="flex items-center justify-between gap-2">
+                  <span className="font-bold text-ink text-sm">WordTap</span>
+                  {settings.translationProvider === "wordtap" && <span className="text-subtitle font-bold">✓</span>}
+                </div>
+                <p className="text-xs text-muted mt-1 leading-relaxed">Independent English ↔ Arabic translation, with Google and U-Dictionary fallback.</p>
+              </div>
+            </button>
             {/* Google Translate */}
             <button
               type="button"

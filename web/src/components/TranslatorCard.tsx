@@ -5,7 +5,7 @@ import { useEffect, useRef, useState, useCallback, useMemo } from "react";
 import { createPortal } from "react-dom";
 import { speak } from "@/lib/speech";
 import { addCustomWord, deleteWord } from "@/lib/api";
-import { getStoredSettings, type UserSettings, type TranslationProvider } from "@/lib/settings";
+import { getStoredSettings, saveStoredSettings, translationProviderLabel, type UserSettings, type TranslationProvider } from "@/lib/settings";
 import type { Word } from "@/lib/schemas";
 import { SpeakerIcon, CloseIcon, TrashIcon, ImageIcon, MicIcon, BookOpenIcon, SparklesIcon, LightbulbIcon, GlobeIcon } from "@/components/Icons";
 import { addHistoryItem, markHistoryItemSaved } from "@/lib/history";
@@ -722,14 +722,7 @@ export function TranslatorCard({
   function selectProvider(p: TranslationProvider) {
     setProvider(p);
     setProviderMenuOpen(false);
-    try {
-      const raw = localStorage.getItem("wordtap_settings");
-      const current = raw ? JSON.parse(raw) : {};
-      localStorage.setItem("wordtap_settings", JSON.stringify({ ...current, translationProvider: p }));
-    } catch {}
-    if (inputText.trim()) {
-      void fetchTranslation(inputText, srcLang, targetLang, false, p);
-    }
+    saveStoredSettings({ translationProvider: p });
   }
 
   // Debounced translation as user types
@@ -1204,7 +1197,7 @@ type BrowserSpeechRecognitionConstructor = new () => BrowserSpeechRecognitionIns
 
   return (
     <section
-      aria-label="Google Translate tool"
+      aria-label="WordTap translation tool"
       className="apple-card rounded-3xl overflow-x-clip transition-all min-w-0"
     >
       {/* Top Header / Language Switcher Bar */}
@@ -1754,7 +1747,7 @@ type BrowserSpeechRecognitionConstructor = new () => BrowserSpeechRecognitionIns
                   className="h-7 px-2 sm:px-2.5 rounded-lg flex items-center gap-1.5 text-xs font-semibold bg-black/[0.04] dark:bg-white/[0.08] hover:bg-black/[0.08] dark:hover:bg-white/[0.12] text-ink transition-all cursor-pointer border border-line/40 select-none"
                 >
                   <span className="text-xs">
-                    {provider === "udictionary" ? "U-Dict" : "Google"}
+                    {provider === "udictionary" ? "U-Dict" : translationProviderLabel(provider)}
                   </span>
                   <svg
                     className={`w-3 h-3 opacity-60 transition-transform duration-150 ${
@@ -1777,6 +1770,22 @@ type BrowserSpeechRecognitionConstructor = new () => BrowserSpeechRecognitionIns
                     <div className="px-3 py-1.5 text-[11px] font-semibold uppercase tracking-wider text-muted border-b border-line/40 mb-1">
                       Translation Provider
                     </div>
+                    <button
+                      type="button"
+                      onClick={() => selectProvider("wordtap")}
+                      className={`w-full flex items-center justify-between px-3 py-2 rounded-xl text-xs font-medium transition-all cursor-pointer ${
+                        provider === "wordtap"
+                          ? "bg-subtitle/15 text-ink font-semibold"
+                          : "text-muted hover:text-ink hover:bg-black/5 dark:hover:bg-white/5"
+                      }`}
+                      title="English ↔ Arabic; Google and U-Dictionary fallback"
+                    >
+                      <div className="flex items-center gap-2">
+                        <SparklesIcon size={14} className="opacity-70" />
+                        <span>WordTap</span>
+                      </div>
+                      {provider === "wordtap" && <span className="text-subtitle font-bold">✓</span>}
+                    </button>
                     <button
                       type="button"
                       onClick={() => selectProvider("google")}
@@ -2329,7 +2338,7 @@ type BrowserSpeechRecognitionConstructor = new () => BrowserSpeechRecognitionIns
 
               {result?.provider && (
                 <span className="text-[10px] text-muted/70 font-mono ms-1 px-2 py-0.5 rounded-md bg-black/[0.03] dark:bg-white/[0.05]">
-                  via {result.provider === "udictionary" ? "U-Dictionary" : "Google"}
+                  via {translationProviderLabel(result.provider)}
                 </span>
               )}
             </div>

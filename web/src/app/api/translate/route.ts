@@ -8,7 +8,8 @@ import {
   translationCache,
 } from "@/lib/translation-cache";
 import { readCachedTranslation, writeCachedTranslation } from "@/lib/translation-store";
-import { preferWordTap, translateWithWordTap, wordTapCacheKey, wordTapPair } from "@/lib/wordtap-translator";
+import { preferWordTap, translateWithWordTap, wordTapCacheKey, wordTapPair, type WordTapPair } from "@/lib/wordtap-translator";
+import { resolveWordTapSelection } from "@/lib/wordtap-fallback";
 
 export async function OPTIONS(req: Request) {
   return handleCorsPreflight(req);
@@ -41,7 +42,7 @@ export async function GET(req: Request) {
   const provider = (url.searchParams.get("provider") || "google").toLowerCase();
   const context = (url.searchParams.get("context") || "").trim();
   const apiKey = (url.searchParams.get("apiKey") || req.headers.get("x-api-key") || "").trim();
-  return handleTranslateCached(req, text, src, target, forceExact, provider, corsHeaders, context, apiKey);
+  return handleTranslateCached(req, text, src, target, forceExact, provider, corsHeaders, context, apiKey, url.searchParams.get("strictProvider") === "true");
 }
 
 export async function POST(req: Request) {
@@ -58,6 +59,7 @@ export async function POST(req: Request) {
       provider?: string;
       context?: string;
       apiKey?: string;
+      strictProvider?: boolean;
     };
     const text = (body.text || "").trim().slice(0, MAX_TRANSLATE_CHARS);
     const src = body.src || "auto";
@@ -66,7 +68,7 @@ export async function POST(req: Request) {
     const provider = (body.provider || "google").toLowerCase();
     const context = (body.context || "").trim();
     const apiKey = (body.apiKey || req.headers.get("x-api-key") || "").trim();
-    return handleTranslateCached(req, text, src, target, forceExact, provider, corsHeaders, context, apiKey);
+    return handleTranslateCached(req, text, src, target, forceExact, provider, corsHeaders, context, apiKey, body.strictProvider === true);
   } catch (err: unknown) {
     return NextResponse.json(
       { error: getErrorMessage(err, "Invalid JSON") },
@@ -256,46 +258,51 @@ async function handleTranslateCached(
   corsHeaders: Record<string, string>,
   context: string,
   apiKey: string,
+  strictProvider = false,
+  skipWordTapPreference = false,
 ) {
-  const preferred = preferWordTap(text, src, target, provider, context, apiKey);
-  const explicitPilot = provider === "wordtap";
-  if (explicitPilot || preferred) {
-    const pair = wordTapPair(text, src, target);
+  const preferred = !skipWordTapPreference && preferWordTap(text, src, target, provider, context, apiKey);
+  const explicit = provider === "wordtap";
+  if (explicit || preferred) {
     const localHeaders = { ...corsHeaders, "Cache-Control": "no-store" };
-    if (!pair || !text.trim()) {
-      if (explicitPilot) {
-        return NextResponse.json(
-          { error: "Select English and Arabic explicitly for the translation pilot" },
-          { status: 400, headers: localHeaders },
-        );
-      }
-    } else {
-      const localKey = wordTapCacheKey(text, pair);
-      // Explicit pilot calls bypass every cache so benchmarking measures live inference.
-      if (preferred) {
-        const hit = translationCache.get(localKey) || await readCachedTranslation(localKey);
-        if (hit && typeof hit === "object" && "provider" in hit && hit.provider === "wordtap") {
-          translationCache.set(localKey, hit);
-          return NextResponse.json(hit, { headers: { ...localHeaders, "X-WT-Cache": "wordtap-hit" } });
+    const pair = wordTapPair(text, src, target);
+    const native = async (direction: WordTapPair) => {
+      const key = wordTapCacheKey(text, direction);
+      // Strict requests remain uncached for genuine native-engine health checks.
+      if (!strictProvider && !apiKey) {
+        const hit = translationCache.get(key) || await readCachedTranslation(key);
+        if (hit && typeof hit === "object" && "provider" in hit && hit.provider === "wordtap" &&
+          "translation" in hit && typeof hit.translation === "string" && hit.translation.trim()) {
+          translationCache.set(key, hit);
+          return { ...hit, translation: hit.translation, provider: "wordtap" };
         }
       }
-      const result = await translateWithWordTap(text, pair);
-      if (result) {
-        if (preferred) {
-          translationCache.set(localKey, result);
-          await writeCachedTranslation(localKey, result);
-        }
-        return NextResponse.json(result, { headers: { ...localHeaders, "X-WT-Cache": "wordtap-miss" } });
+      const result = await translateWithWordTap(text, direction);
+      if (result && !strictProvider && !apiKey) {
+        translationCache.set(key, result);
+        await writeCachedTranslation(key, result);
       }
-      if (explicitPilot) {
-        return NextResponse.json(
-          { error: "WordTap translation engine is unavailable" },
-          { status: 503, headers: localHeaders },
-        );
-      }
-      // Preferred mode falls through to the existing provider without caching the
-      // fallback in the independent engine's namespace.
+      return result;
+    };
+    if (explicit && !strictProvider) {
+      const result = await resolveWordTapSelection(text, src, target, native, async (alternative) => {
+        const response = await handleTranslateCached(req, text, src, target, forceExact, alternative,
+          corsHeaders, context, apiKey, false, true);
+        if (!response.ok) return null;
+        const body = await response.json().catch(() => null);
+        if (!body || typeof body.translation !== "string" || !body.translation.trim()) return null;
+        return { ...body, provider: typeof body.provider === "string" ? body.provider : "google" };
+      });
+      if (result) return NextResponse.json({ ...result, requestedProvider: "wordtap" }, { headers: localHeaders });
+      return NextResponse.json({ error: "All translation providers are unavailable" }, { status: 503, headers: localHeaders });
     }
+    if (pair && text.trim()) {
+      const result = await native(pair);
+      if (result) return NextResponse.json(result, { headers: localHeaders });
+    }
+    if (explicit) return NextResponse.json({ error: pair ? "WordTap translation engine is unavailable" : "Select English and Arabic explicitly" },
+      { status: pair ? 503 : 400, headers: localHeaders });
+    // Automatic phrase preference falls back without polluting native cache.
   }
 
   const canCache = !apiKey;
@@ -565,10 +572,11 @@ async function handleTranslate(
           if (verbInfo) posSet.add("verb");
           const partsOfSpeech = Array.from(posSet);
 
+          if (!translation.trim()) throw new Error("Dictionary returned no target-language translation");
           return NextResponse.json(
             {
               text,
-              translation: translation || text,
+              translation,
               detectedSrcLang: src === "auto" ? "en" : src,
               sourcePronunciation,
               targetPronunciation: "",
@@ -1064,6 +1072,7 @@ async function handleTranslate(
           definitions: [],
           sourceDefinitions: [],
           correction: null,
+          provider: "google",
         },
         { headers: corsHeaders },
       );

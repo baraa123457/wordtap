@@ -7,7 +7,7 @@ export type Word = {
   is_easy?: boolean; next_review?: string; next_review_at?: string; created_at: string;
 };
 export type Stats = { xp: number; streak: number; today_xp: number; daily_goal: number };
-export type Settings = { targetLang: string; translationProvider: 'google' | 'udictionary'; theme: 'light'|'dark'|'system' };
+export type Settings = { targetLang: string; translationProvider: 'wordtap' | 'google' | 'udictionary'; theme: 'light'|'dark'|'system' };
 export const DEFAULT_SETTINGS: Settings = { targetLang: 'ar', translationProvider: 'google', theme: 'system' };
 export async function translate(text: string, src: string, target: string, provider: string, signal?: AbortSignal, context = ""): Promise<Translation> {
   const normalized = normalizeSelection(text);
@@ -64,7 +64,7 @@ export async function getSettings(client: SupabaseClient): Promise<Settings> {
   const s = data?.settings ?? {};
   return {
     targetLang: typeof s.targetLang === 'string' ? s.targetLang : 'ar',
-    translationProvider: s.translationProvider === 'udictionary' ? 'udictionary' : 'google',
+    translationProvider: s.translationProvider === 'wordtap' || s.translationProvider === 'udictionary' ? s.translationProvider : 'google',
     theme: ['light','dark','system'].includes(s.theme) ? s.theme : 'system'
   };
 }

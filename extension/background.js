@@ -188,6 +188,38 @@ async function translate(text, target, srcLang = "auto", context = "", requested
   const key = CACHE_VERSION + JSON.stringify([provider, sl, target, text.trim(), String(context || "").trim()]);
   if (cache.has(key)) return cache.get(key);
 
+  if (provider === "wordtap") {
+    try {
+      const webUrl = await getWebsiteUrl();
+      const response = await fetch(`${webUrl}/api/translate`, {
+        method: "POST", headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ text, src: sl, target, context, provider: "wordtap" }),
+        signal: AbortSignal.timeout(35000),
+      });
+      if (response.ok) {
+        const body = await response.json();
+        if (typeof body?.translation === "string" && body.translation.trim()) {
+          const detected = body.detectedSrcLang || sl;
+          const partsOfSpeech = Array.isArray(body.partsOfSpeech) ? body.partsOfSpeech.map(normalizePos).filter(Boolean) : [];
+          if (!partsOfSpeech.length) partsOfSpeech.push(...await lookupEnglishPos(text, detected));
+          const result = {
+            text: body.translation, src: detected, partsOfSpeech: [...new Set(partsOfSpeech)],
+            pos: partsOfSpeech[0] || null, alternatives: [], correction: body.correction || null,
+            phonetic: body.sourcePronunciation || "", examples: body.examples || [],
+            provider: body.provider || "google",
+          };
+          // Do not cache a fallback under the selected native provider's namespace.
+          if (result.provider === "wordtap") persistCacheEntry(key, result);
+          return result;
+        }
+      }
+    } catch (error) {
+      console.warn("WordTap gateway unavailable; using local provider fallback:", error);
+    }
+    try { return await translate(text, target, sl, context, "google"); }
+    catch (_) { return translate(text, target, sl, context, "udictionary"); }
+  }
+
   // -------------------------------------------------------------------------
   // Provider: U-Dictionary (Youdao Deep Dictionary API)
   // -------------------------------------------------------------------------
@@ -284,6 +316,7 @@ async function translate(text, target, srcLang = "auto", context = "", requested
   // -------------------------------------------------------------------------
 
   let data = null;
+  let actualProvider = "google";
   const clients = ["dict-chrome-ex", "gtx", "webapp"];
 
   for (const client of clients) {
@@ -334,6 +367,7 @@ async function translate(text, target, srcLang = "auto", context = "", requested
       if (fallbackRes.ok) {
         const fbData = await fallbackRes.json();
         if (fbData && fbData.translation) {
+          actualProvider = fbData.provider || "google";
           data = [
             [[fbData.translation]],
             [...new Set([fbData.primaryPartOfSpeech, ...(Array.isArray(fbData.partsOfSpeech) ? fbData.partsOfSpeech : [])].filter(Boolean))].map(pos => [pos, []]),
@@ -493,6 +527,7 @@ async function translate(text, target, srcLang = "auto", context = "", requested
     pos: primaryPos,
     alternatives,
     correction,
+    provider: actualProvider,
   };
 
   persistCacheEntry(key, result);

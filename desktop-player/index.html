@@ -706,6 +706,16 @@
 
             <div class="setting-row">
               <div class="setting-label-group">
+                <label class="select-label" for="opt-translation-provider">Translation provider</label>
+                <span class="setting-sublabel">WordTap supports English ↔ Arabic; other languages use automatic fallback.</span>
+              </div>
+              <div class="select-wrapper"><select id="opt-translation-provider" class="ext-lang-select">
+                <option value="wordtap">WordTap</option><option value="google" selected>Google Translate</option><option value="udictionary">U-Dictionary</option>
+              </select></div>
+            </div>
+
+            <div class="setting-row">
+              <div class="setting-label-group">
                 <label class="setting-label" for="btn-offline-pack">Offline translation</label>
                 <span class="setting-sublabel" id="offline-pack-status" aria-live="polite">Download the selected language pair while online.</span>
               </div>

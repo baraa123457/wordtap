@@ -39,7 +39,7 @@ async function harness(fetcher = async () => { throw new Error('offline'); }) {
     fetch: fetcher, URL, URLSearchParams, AbortSignal, Response, console,
     setTimeout, clearTimeout,
   });
-  vm.runInContext(source + '\n;globalThis.testApi = {saveLocal, saveWord, doFlush, getToken, finalizeSignIn, signOut, pullCloudWords, pushEntry, deleteCloudWord};', context);
+  vm.runInContext(source + '\n;globalThis.testApi = {saveLocal, saveWord, doFlush, getToken, finalizeSignIn, signOut, pullCloudWords, pushEntry, deleteCloudWord, translate};', context);
   // Let the service worker's initial reconnect finish while signed out.
   await new Promise(resolve => setImmediate(resolve));
   return { api: context.testApi, values, local };
@@ -141,4 +141,25 @@ test('literal delete never sends an unescaped wildcard table deletion', async ()
   assert.equal(calls.length, 1);
   assert.match(calls[0][0], /rpc\/delete_word_by_text$/);
   assert.equal(JSON.parse(calls[0][1].body).p_text, 'a%b');
+});
+
+
+test('WordTap selection calls the shared gateway and caches only actual WordTap inference', async () => {
+  const requests = [];
+  let engine = 'google';
+  const { api } = await harness(async (url, options) => {
+    requests.push({url, body: JSON.parse(options.body)});
+    assert.equal(url, 'https://wordtap.test/api/translate');
+    return response({ translation: 'مرحبا', provider: engine, detectedSrcLang: 'en', partsOfSpeech: ['noun'] });
+  });
+  const first = await api.translate('hello', 'ar', 'en', '', 'wordtap');
+  assert.equal(first.provider, 'google');
+  engine = 'wordtap';
+  const second = await api.translate('hello', 'ar', 'en', '', 'wordtap');
+  assert.equal(second.provider, 'wordtap');
+  assert.equal(requests.length, 2);
+  assert.equal(requests[0].body.provider, 'wordtap');
+  const cached = await api.translate('hello', 'ar', 'en', '', 'wordtap');
+  assert.equal(cached.provider, 'wordtap');
+  assert.equal(requests.length, 2);
 });

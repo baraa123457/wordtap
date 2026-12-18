@@ -1,5 +1,21 @@
 {
   "crons": [
-    { "path": "/api/cron/purge-analytics", "schedule": "0 4 * * *" }
-  ]
+    {
+      "path": "/api/cron/purge-analytics",
+      "schedule": "0 4 * * *"
+    }
+  ],
+  "installCommand": "npm ci && node scripts/fetch-wordtap-models.mjs",
+  "functions": {
+    "api/wordtap-en-ar.py": {
+      "maxDuration": 30,
+      "includeFiles": "{wordtap-models/en-ar/**,wordtap_native_runtime.py}",
+      "excludeFiles": "{node_modules/**,.next/**,public/**,src/**,tests*/**,wordtap-models/ar-en/**,scripts/**,.git/**}"
+    },
+    "api/wordtap-ar-en.py": {
+      "maxDuration": 30,
+      "includeFiles": "{wordtap-models/ar-en/**,wordtap_native_runtime.py}",
+      "excludeFiles": "{node_modules/**,.next/**,public/**,src/**,tests*/**,wordtap-models/en-ar/**,scripts/**,.git/**}"
+    }
+  }
 }
