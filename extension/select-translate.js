@@ -535,6 +535,7 @@
       border-bottom: 1px dashed transparent;
       transition: border-color 0.15s;
     }
+    .card .orig.ocr-result { display: block; max-height: 9em; overflow-y: auto; }
     .orig:hover { border-bottom-color: rgba(250, 204, 59, 0.6); }
 
     /* Long selection (sentence / paragraph): the text gets the full first
@@ -1619,6 +1620,7 @@
   function showLoadingCard(rect, text) {
     mount();
     currentCardRect = rect;
+    origEl.classList.remove("ocr-result");
     origInput.style.display = "none";
     saveEditBtn.style.display = "none";
     origEl.style.display = "";
@@ -2231,6 +2233,92 @@
   // ── Screen OCR Snipping & Translation ─────────────────────────────────────
   let activeOcrOverlay = null;
 
+  // Prefer rendered characters to guessing them from pixels. If the selection
+  // includes an image or we cannot verify visibility, use the screenshot.
+  function readSnippedText(rect) {
+    if (!document.body || window.__WORDTAP_PDF_SOURCE__?.isPdf) return "";
+    const intersects = r => r.width > 0 && r.height > 0 &&
+      r.right > rect.left && r.left < rect.right && r.bottom > rect.top && r.top < rect.bottom;
+    const range = document.createRange();
+    const walker = document.createTreeWalker(document.body, NodeFilter.SHOW_ELEMENT | NodeFilter.SHOW_TEXT, {
+      acceptNode(node) {
+        if (node.nodeType === Node.TEXT_NODE) return NodeFilter.FILTER_ACCEPT;
+        if (node === host || node.matches("script,style,noscript,template")) return NodeFilter.FILTER_REJECT;
+        return NodeFilter.FILTER_ACCEPT;
+      },
+    });
+    const deadline = performance.now() + 120;
+    let text = "", previous = null, count = 0;
+    for (let node; (node = walker.nextNode());) {
+      if (++count > 30000 || performance.now() > deadline) return "";
+      if (node.nodeType === Node.ELEMENT_NODE) {
+        if (node.matches("img,video,canvas,iframe,input,textarea,svg") && intersects(node.getBoundingClientRect())) return "";
+        continue;
+      }
+      if (!node.data.trim()) continue;
+      range.selectNodeContents(node);
+      if (!intersects(range.getBoundingClientRect())) continue;
+      const el = node.parentElement;
+      const style = getComputedStyle(el);
+      if (el.checkVisibility && !el.checkVisibility({ opacityProperty: true, visibilityProperty: true })) continue;
+      if (parseFloat(style.fontSize) < 3 || style.filter !== "none" || style.opacity === "0") return "";
+      if (style.visibility !== "visible" || style.webkitTextSecurity !== "none" ||
+          style.webkitTextFillColor === "rgba(0, 0, 0, 0)" || style.textTransform !== "none" ||
+          el.closest("select,button[aria-hidden=true]")) return "";
+      if (node.length > 12000) return "";
+      let offset = 0;
+      for (const char of node.data) {
+        if (performance.now() > deadline) return "";
+        range.setStart(node, offset);
+        offset += char.length;
+        range.setEnd(node, offset);
+        const box = range.getBoundingClientRect();
+        const x = box.left + box.width / 2, y = box.top + box.height / 2;
+        if (!box.width || !box.height || x < rect.left || x >= rect.right || y < rect.top || y >= rect.bottom) continue;
+        if (document.elementFromPoint(x, y) !== el) return "";
+        if (previous && (box.top >= previous.bottom || box.bottom <= previous.top ||
+            (previous.el !== el && Math.max(box.left - previous.right, previous.left - box.right) > 2))) text += " ";
+        text += char;
+        previous = { top: box.top, bottom: box.bottom, left: box.left, right: box.right, el };
+        if (text.length > 4000) return "";
+      }
+    }
+    return text.replace(/\s+/g, " ").trim();
+  }
+
+  function cropForRecognition(img, rect, viewport) {
+    const sx = img.naturalWidth / viewport.width, sy = img.naturalHeight / viewport.height;
+    const x = Math.max(0, Math.floor(rect.left * sx)), y = Math.max(0, Math.floor(rect.top * sy));
+    const w = Math.min(img.naturalWidth, Math.ceil(rect.right * sx)) - x;
+    const h = Math.min(img.naturalHeight, Math.ceil(rect.bottom * sy)) - y;
+    if (w <= 0 || h <= 0) throw new Error("Empty crop");
+    const scale = Math.min(3, 3200 / Math.max(w, h), Math.sqrt(2400000 / (w * h)));
+    const width = Math.ceil(w * scale), height = Math.ceil(h * scale);
+    const canvas = document.createElement("canvas");
+    canvas.width = width + 24;
+    canvas.height = height + 24;
+    const ctx = canvas.getContext("2d");
+    ctx.fillStyle = "white";
+    ctx.fillRect(0, 0, canvas.width, canvas.height);
+    ctx.imageSmoothingQuality = "high";
+    ctx.drawImage(img, x, y, w, h, 12, 12, width, height);
+    const pixels = ctx.getImageData(12, 12, width, height);
+    const data = pixels.data;
+    let sum = 0;
+    for (let i = 0; i < data.length; i += 4) {
+      data[i] = (54 * data[i] + 183 * data[i + 1] + 19 * data[i + 2]) / 256;
+      sum += data[i];
+    }
+    const invert = sum < width * height * 128;
+    for (let i = 0; i < data.length; i += 4) {
+      const gray = invert ? 255 - data[i] : data[i];
+      data[i] = data[i + 1] = data[i + 2] = (gray - 128) * 1.25 + 128;
+    }
+    ctx.putImageData(pixels, 12, 12);
+    const png = canvas.toDataURL("image/png");
+    return png.length <= 4200000 ? png : canvas.toDataURL("image/jpeg", 0.94);
+  }
+
   function executeCropAndOcr(rect, resumeVideos = () => {}) {
     hideAll();
     const token = tipToken;
@@ -2238,10 +2326,73 @@
     const capturedPage = selectionSourceUrl();
     const sourceLang = detectContextLanguage("", "");
     const targetLang = settings.targetLang;
-    const left = rect.left;
-    const top = rect.top;
-    const width = rect.width;
-    const height = rect.height;
+    const viewport = { width: window.innerWidth, height: window.innerHeight };
+    function finishOcr(ocrRes) {
+      if (!isCurrent()) return;
+      if (!ocrRes || !ocrRes.ok || !ocrRes.text) {
+        trEl.textContent =
+          ocrRes && ocrRes.error
+            ? ocrRes.error
+            : "No text found in selected area";
+        saveBtn.hidden = true;
+        positionCard(rect);
+        return;
+      }
+
+      const cleanText = ocrRes.text.trim();
+      origEl.textContent = cleanText;
+      origEl.title = cleanText;
+      origEl.classList.add("ocr-result");
+      lastText = cleanText;
+      lastSrcLang = ocrRes.src || "en";
+      speakBtn.title = `Listen pronunciation (${lastSrcLang.toUpperCase()})`;
+
+      if (ocrRes.pos) {
+        posBadge.textContent = POS_LABELS[ocrRes.pos.toLowerCase()] || ocrRes.pos;
+        posBadge.style.display = "inline-flex";
+        updateVerbFormBadge(cleanText, ocrRes.pos);
+      } else {
+        posBadge.style.display = "none";
+        vformBadge.textContent = "";
+        vformBadge.style.display = "none";
+      }
+
+      const isViewer = Boolean(window.__WORDTAP_PDF_SOURCE__?.isPdf);
+      const pdfSource = window.__WORDTAP_PDF_SOURCE__;
+
+      const entry = {
+        text: cleanText,
+        translation: ocrRes.translation,
+        lang: targetLang,
+        src: ocrRes.src || "en",
+        page: isViewer ? (pdfSource.url || "") : capturedPage,
+        title: isViewer ? (pdfSource.title || `[OCR] ${document.title}`) : `[OCR] ${document.title}`,
+        sentence: cleanText,
+        source: isViewer ? "pdf" : "selection",
+      };
+
+      finaliseCard(
+        rect,
+        ocrRes.translation,
+        RTL_LANGS.includes(targetLang),
+        entry,
+        {
+          alternatives: ocrRes.alternatives,
+          correction: ocrRes.correction,
+        },
+      );
+    }
+
+    let exact = "";
+    try { exact = readSnippedText(rect); } catch (_) { /* use screenshot */ }
+    if (exact) {
+      resumeVideos();
+      showLoadingCard(rect, exact);
+      safeSendMessage({ type: "translate", text: exact, target: targetLang, srcLang: "auto" }, result => {
+        finishOcr(result && { ...result, text: exact });
+      });
+      return;
+    }
 
     // Capture the page before showing any WordTap UI. Wait for the hidden
     // popup and removed selection overlay to be painted by the browser.
@@ -2262,21 +2413,7 @@
         img.onload = () => {
           if (!isCurrent()) return;
           try {
-            const scaleX = img.naturalWidth / window.innerWidth;
-            const scaleY = img.naturalHeight / window.innerHeight;
-
-            const cropX = Math.round(left * scaleX);
-            const cropY = Math.round(top * scaleY);
-            const cropW = Math.round(width * scaleX);
-            const cropH = Math.round(height * scaleY);
-
-            const canvas = document.createElement("canvas");
-            canvas.width = Math.max(1, cropW);
-            canvas.height = Math.max(1, cropH);
-            const ctx = canvas.getContext("2d");
-            ctx.drawImage(img, cropX, cropY, cropW, cropH, 0, 0, cropW, cropH);
-            const croppedDataUrl = canvas.toDataURL("image/png");
-
+            const croppedDataUrl = cropForRecognition(img, rect, viewport);
             safeSendMessage(
               {
                 type: "ocr:process",
@@ -2284,60 +2421,7 @@
                 target: targetLang,
                 srcLang: sourceLang,
               },
-              (ocrRes) => {
-                if (!isCurrent()) return;
-                if (!ocrRes || !ocrRes.ok || !ocrRes.text) {
-                  trEl.textContent =
-                    ocrRes && ocrRes.error
-                      ? ocrRes.error
-                      : "No text found in selected area";
-                  saveBtn.hidden = true;
-                  positionCard(rect);
-                  return;
-                }
-
-                const cleanText = ocrRes.text.trim();
-                origEl.textContent =
-                  cleanText.length > 70 ? cleanText.slice(0, 67) + "." : cleanText;
-                lastText = cleanText;
-                lastSrcLang = ocrRes.src || "en";
-                speakBtn.title = `Listen pronunciation (${lastSrcLang.toUpperCase()})`;
-
-                if (ocrRes.pos) {
-                  posBadge.textContent = POS_LABELS[ocrRes.pos.toLowerCase()] || ocrRes.pos;
-                  posBadge.style.display = "inline-flex";
-                  updateVerbFormBadge(cleanText, ocrRes.pos);
-                } else {
-                  posBadge.style.display = "none";
-                  vformBadge.textContent = "";
-                  vformBadge.style.display = "none";
-                }
-
-                const isViewer = Boolean(window.__WORDTAP_PDF_SOURCE__?.isPdf);
-                const pdfSource = window.__WORDTAP_PDF_SOURCE__;
-
-                const entry = {
-                  text: cleanText,
-                  translation: ocrRes.translation,
-                  lang: targetLang,
-                  src: ocrRes.src || "en",
-                  page: isViewer ? (pdfSource.url || "") : capturedPage,
-                  title: isViewer ? (pdfSource.title || `[OCR] ${document.title}`) : `[OCR] ${document.title}`,
-                  sentence: cleanText,
-                  source: isViewer ? "pdf" : "selection",
-                };
-
-                finaliseCard(
-                  rect,
-                  ocrRes.translation,
-                  RTL_LANGS.includes(targetLang),
-                  entry,
-                  {
-                    alternatives: ocrRes.alternatives,
-                    correction: ocrRes.correction,
-                  },
-                );
-              },
+              finishOcr,
             );
           } catch (err) {
             trEl.textContent = "OCR processing error";
@@ -2495,11 +2579,14 @@
     }
 
     function onMouseUp(e) {
+      if (snapBtn && e.composedPath().includes(snapBtn)) return;
       if (!isSelecting) {
         cleanup();
         return;
       }
       isSelecting = false;
+      currentX = e.clientX;
+      currentY = e.clientY;
 
       const left = Math.min(startX, currentX);
       const top = Math.min(startY, currentY);
