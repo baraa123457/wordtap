@@ -25,6 +25,7 @@ export default function Translator({ colors, settings, initialText = '', onSave,
   const saveLock = useRef(false);
 
   async function lookup(value = text, from = src, to = target, selectedContext = context) {
+    if (saveLock.current) return;
     active.current?.abort();
     const controller = new AbortController();
     active.current = controller;
@@ -78,7 +79,7 @@ export default function Translator({ colors, settings, initialText = '', onSave,
         <Pressable onPress={()=>setLangMenu(langMenu==='target'?null:'target')} disabled={saving}><Txt color={colors.text} weight="700">{languageName(target)} ▾</Txt></Pressable>
       </View>
       {langMenu && <View style={{ flexDirection:'row', flexWrap:'wrap', gap:8 }}>
-        {LANGUAGES.filter(l=>langMenu==='src'||l[0]!=='auto').map(([code,label])=><Pressable key={code} onPress={()=>{if(langMenu==='src')setSrc(code);else setTarget(code);setLangMenu(null);invalidate();}}
+        {LANGUAGES.filter(l=>langMenu==='src'||l[0]!=='auto').map(([code,label])=><Pressable key={code} disabled={saving} onPress={()=>{if(langMenu==='src')setSrc(code);else setTarget(code);setLangMenu(null);invalidate();}}
           style={{padding:10,borderRadius:12,backgroundColor:(langMenu==='src'?src:target)===code?yellow:colors.soft}}>
           <Txt color={(langMenu==='src'?src:target)===code?'#1a1400':colors.text} size={13}>{label}</Txt>
         </Pressable>)}
@@ -106,7 +107,7 @@ export default function Translator({ colors, settings, initialText = '', onSave,
           onChangeText={value=>{setMeaning(value);setStatus('');}} editable={!saving} accessibilityLabel="Translation to save"/>
         <Pressable onPress={()=>speak(meaning,result.target)} accessibilityRole="button"><Txt color={colors.muted} weight="600" size={13}>Listen to translation</Txt></Pressable>
       </View>
-      {result.correction?.correctedText && <Pressable onPress={()=>{const corrected=result.correction!.correctedText;setText(corrected);void lookup(corrected);}}><Txt color={colors.muted}>Try “{result.correction.correctedText}”</Txt></Pressable>}
+      {result.correction?.correctedText && <Pressable disabled={saving} onPress={()=>{const corrected=result.correction!.correctedText;setText(corrected);void lookup(corrected);}}><Txt color={colors.muted}>Try “{result.correction.correctedText}”</Txt></Pressable>}
       {result.definitions?.map((d,i)=><View key={i} style={{gap:6}}>
         <Txt color={colors.muted} weight="700" size={12}>{d.partOfSpeech}</Txt>
         <View style={{flexDirection:'row',flexWrap:'wrap',gap:8}}>
