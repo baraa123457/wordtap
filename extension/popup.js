@@ -212,7 +212,6 @@ const DEFAULTS = {
   targetLang: "ar",
   selectionMode: "immediate",
   translationProvider: "google",
-  subtitlePreload: "smart",
   speechRate: 0.92,
   voiceGender: "male",
   voiceTone: "soft",
@@ -229,7 +228,6 @@ chrome.storage.sync.get(DEFAULTS, (s) => {
 
   if ($("lang")) $("lang").value = s.targetLang || "ar";
   if ($("selectionMode")) $("selectionMode").value = s.selectionMode || "immediate";
-  $("subtitlePreload").value = s.subtitlePreload;
   if ($("translationProvider")) $("translationProvider").value = s.translationProvider || "google";
 });
 
@@ -251,7 +249,6 @@ if ($("selectionMode")) {
   );
 }
 
-$("subtitlePreload").addEventListener("change", e => chrome.storage.sync.set({ subtitlePreload: e.target.value }));
 
 if ($("translationProvider")) {
   $("translationProvider").addEventListener("change", (e) =>

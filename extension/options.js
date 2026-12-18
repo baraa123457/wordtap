@@ -6,14 +6,12 @@
     targetLang: "ar",
     selectionMode: "immediate",
     translateSaveMode: "manual",
-    subtitlePreload: "smart",
     translationProvider: "google",
     websiteUrl: "http://localhost:3000",
   };
 
   const form = document.getElementById("optionsForm");
   const langSelect = document.getElementById("lang");
-  const preload = document.getElementById("subtitlePreload");
   const providerSelect = document.getElementById("translationProvider");
   const websiteUrlInput = document.getElementById("websiteUrl");
   const resetBtn = document.getElementById("resetBtn");
@@ -22,7 +20,6 @@
   function restoreOptions() {
     chrome.storage.sync.get(DEFAULTS, (items) => {
       if (langSelect) langSelect.value = items.targetLang || "ar";
-      preload.value = items.subtitlePreload;
       if (providerSelect) providerSelect.value = items.translationProvider || "google";
       if (websiteUrlInput) websiteUrlInput.value = items.websiteUrl || DEFAULTS.websiteUrl;
       const mode = items.selectionMode || "immediate";
@@ -49,7 +46,6 @@
       {
         targetLang: selectedLang,
         translationProvider: selectedProvider,
-        subtitlePreload: preload.value,
         selectionMode: selectedMode,
         translateSaveMode: selectedSaveMode,
         saveWords: selectedSaveMode !== "manual",
@@ -67,7 +63,6 @@
   }
 
   function resetOptions() {
-    preload.value = DEFAULTS.subtitlePreload;
     if (langSelect) langSelect.value = DEFAULTS.targetLang;
     if (websiteUrlInput) websiteUrlInput.value = DEFAULTS.websiteUrl;
     const defaultRadio = document.querySelector(`input[name="selectionMode"][value="${DEFAULTS.selectionMode}"]`);
