@@ -219,6 +219,7 @@
   let offlinePackDownloading = false;
   let offlineStatusRequest = 0;
   let offlineInstallError = '';
+  let readyOfflinePair = '';
   async function updateOfflinePackStatus() {
     if (!offlinePackButton || offlinePackDownloading) return;
     const request = ++offlineStatusRequest;
@@ -238,6 +239,7 @@
       ready:false, code:'engine_failed', error:'Cannot contact the offline engine.'
     }));
     if (request !== offlineStatusRequest || language !== targetLang || source !== sourceLang || offlinePackDownloading) return;
+    readyOfflinePair = result.ready ? source + '|' + language : '';
     offlinePackButton.disabled = navigator.onLine === false || result.code === 'runtime_missing';
     offlinePackButton.textContent = result.ready ? 'Test / repair' : result.code === 'pack_missing' ? 'Download pack' : 'Repair pack';
     if (result.code === 'runtime_missing') offlinePackButton.textContent = 'Update required';
@@ -1784,61 +1786,113 @@
       });
     });
 
-    // Translate on demand to avoid unnecessary provider requests.
   }
 
-  // Lookahead Pre-fetching for Active Cue Words (0ms Instant Translation Experience)
-  const prefetchedSet = new Set();
-  function prefetchCueWords(cue) {
-    if (!cue || !cue.text) return;
-    const words = (cue.text.match(/[a-zA-Z0-9]+(?:'[a-zA-Z0-9]+)?/g) || [])
-      .map(w => w.toLowerCase())
-      .filter(w => w.length > 2);
+  // Smart subtitle previews: keep speculative meanings out of saved vocabulary.
+  const previewWords = new Map();
+  let previewTrack = null;
+  let previewBusy = false;
+  let previewAfter = 0;
 
-    if (navigator.onLine === false || translationProvider !== 'google') return;
-    const langToUse = targetLang || 'ar';
-    const uniqueUncached = Array.from(new Set(words)).filter(
-      w => !translationCache.has(`${langToUse}|${w}`) && !prefetchedSet.has(`${langToUse}|${w}`)
-    ).slice(0, 4);
+  function previewKey(word, source, target, provider) {
+    return JSON.stringify([provider, source, target, word.toLowerCase()]);
+  }
 
-    if (uniqueUncached.length === 0) return;
+  function upcomingWords(track, time, known, limit) {
+    let low = 0, high = track.length;
+    while (low < high) {
+      const mid = (low + high) >>> 1;
+      if (track[mid].start <= time) low = mid + 1;
+      else high = mid;
+    }
+    const words = new Set();
+    for (let i = Math.max(0, low - 1); i < track.length && track[i].start <= time + 60; i++) {
+      const cue = track[i];
+      if (cue.end < time) continue;
+      const tokens = cue.text.match(/[\p{L}\p{M}\p{N}]+(?:['’][\p{L}\p{M}\p{N}]+)*/gu) || [];
+      for (const word of tokens) {
+        if (word.length > 64 || !/\p{L}/u.test(word) || known(word)) continue;
+        words.add(word);
+        if (words.size === limit) return [...words];
+      }
+    }
+    return [...words];
+  }
 
-    for (const word of uniqueUncached) {
-      prefetchedSet.add(`${langToUse}|${word}`);
-      setTimeout(async () => {
-        try {
-          const res = await fetch(
-            `https://translate.googleapis.com/translate_a/single?client=gtx&sl=auto&tl=${encodeURIComponent(langToUse)}&dt=t&dt=bd&q=${encodeURIComponent(word)}`,
-            { signal: AbortSignal.timeout(2000) }
-          );
-          if (res.ok) {
-            const data = await res.json();
-            if (data && data[0] && data[0][0] && data[0][0][0]) {
-              const tr = data[0][0][0];
-              const p = (data[1] && data[1][0] && data[1][0][0]) || 'word';
-              const alts = (data[1] && data[1][0] && Array.isArray(data[1][0][1])) ? data[1][0][1].slice(0, 4) : [];
-              persistDesktopTranslation(`${langToUse}|${word}`, {
-                translation: tr,
-                pos: p,
-                alternatives: alts,
-                timestamp: Date.now()
-              });
-            }
-          }
-        } catch (_) {}
-      }, 60);
+  function splitPreviews(output, count) {
+    if (typeof output !== 'string') return [];
+    if (count === 1) return output.trim() ? [output.trim()] : [];
+    const lines = output.trim().split(/\r?\n/).filter(line => line.trim());
+    if (lines.length !== count) return [];
+    const values = lines.map((line, i) => {
+      const match = line.trim().match(/^(\d+)[.)]\s*(.+)$/u);
+      return match && Number(match[1]) === i + 1 ? match[2].trim() : '';
+    });
+    return values.every(Boolean) ? values : [];
+  }
+
+  async function prepareNextMinute() {
+    if (!video || video.paused || video.ended || video.seeking || !subtitlesVisible ||
+        !cues.length || document.hidden || previewBusy || Date.now() < previewAfter) return;
+    const time = video.currentTime - subtitleDelayMs / 1000;
+    const source = sourceLang, target = targetLang || 'ar', provider = translationProvider;
+    if (source === target || !Number.isFinite(time)) return;
+    const offline = navigator.onLine === false;
+    if (offline && readyOfflinePair !== source + '|' + target) return;
+    const prefix = provider === 'google' ? '' : provider === 'wordtap' ? 'wordtap-quality-v2|' : provider + '|';
+    const track = cues;
+    if (previewTrack !== track) {
+      previewTrack = track;
+      previewWords.clear();
+    }
+    if (activeWordData && !activeWordData.settled) return;
+    const key = word => previewKey(word, source, target, provider);
+    const single = offline || provider === 'udictionary';
+    const words = upcomingWords(track, time, word =>
+      previewWords.has(key(word)) || translationCache.has(prefix + source + '|' + target + '|' + word), single ? 1 : 10);
+    if (!words.length) return;
+    previewBusy = true;
+    previewAfter = Date.now() + (offline ? 250 : 2200);
+    try {
+      let output;
+      if (offline) {
+        const result = await window.WordTapAPI.translateOffline(words[0], target, source);
+        if (result?.ok) output = result.translation;
+      } else {
+        const text = words.length === 1 ? words[0] : words.map((w, i) => (i + 1) + '. ' + w).join('\n');
+        const response = await fetch(WEBSITE_URL + '/api/translate', {
+          method: 'POST', headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ text, src: source, target, provider, context: words.join(' '), forceExact: true }),
+          signal: AbortSignal.timeout(6000),
+        });
+        if (response.ok) output = (await response.json()).translation;
+      }
+      if (track !== cues || !subtitlesVisible) return;
+      const values = splitPreviews(output, words.length);
+      if (!values.length) {
+        previewAfter = Date.now() + 15000;
+        return;
+      }
+      words.forEach((word, i) => {
+        previewWords.set(key(word), values[i]);
+        if (previewWords.size > 2000) previewWords.delete(previewWords.keys().next().value);
+      });
+    } catch {
+      previewAfter = Date.now() + 15000;
+    } finally {
+      previewBusy = false;
     }
   }
+  setInterval(prepareNextMinute, 500);
 
-  // Schedule popover dismiss timer (default 850ms = 0.85s, paused while hovered or when video is paused)
-  const AUTO_CLOSE_DELAY_MS = 850;
+  const AUTO_CLOSE_DELAY_MS = 1000;
 
   function updatePopoverFooter() {
     if (!popoverFooterText) return;
     if (video && video.paused) {
       popoverFooterText.innerHTML = 'Paused • Press <strong>Space</strong> or <strong>Esc</strong> to resume video';
     } else {
-      popoverFooterText.innerHTML = 'Hover to keep open • Auto-closes in 0.85s';
+      popoverFooterText.innerHTML = 'Stays through this subtitle • At least 1 second';
     }
   }
 
@@ -1846,17 +1900,17 @@
     clearTimeout(popoverHideTimer);
     if (!wordPopover) return;
     updatePopoverFooter();
-    // When video is paused, do NOT auto-close! Keep open for studying/reading.
-    if (video && video.paused) {
-      return;
+    const word = activeWordData;
+    if (!word?.settled || video.paused || wordPopover.dataset.hovered) return;
+    function checkSubtitle() {
+      if (activeWordData !== word || video.paused || wordPopover.dataset.hovered) return;
+      if (subtitlesVisible && currentCue === word.cue) {
+        popoverHideTimer = setTimeout(checkSubtitle, 100);
+      } else {
+        closePopover(false);
+      }
     }
-    // When hovered, do not close
-    if (wordPopover.dataset.hovered) {
-      return;
-    }
-    popoverHideTimer = setTimeout(() => {
-      closePopover(false);
-    }, delayMs);
+    popoverHideTimer = setTimeout(checkSubtitle, delayMs);
   }
 
   // Word Click Handler - Options Respecting & Extension Match
@@ -1878,6 +1932,7 @@
     const contextSentence = cue.text;
 
     activeWordData = {
+      cue, settled: false,
       word: cleanWord,
       cleanWord: cleanWord,
       rawWord: rawWord,
@@ -1889,7 +1944,10 @@
     const requestWord = activeWordData;
     popoverWordText.textContent = rawWord;
     popoverWordPos.textContent = '...';
-    popoverTranslationAr.textContent = 'جاري الترجمة...';
+    const preview = previewTrack === cues && previewWords.get(
+      previewKey(rawWord.trim(), sourceLang, targetLang || 'ar', translationProvider)
+    );
+    popoverTranslationAr.textContent = preview || 'جاري الترجمة...';
     const escapedRaw = rawWord.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
     const highlightRegex = overridePhrase
       ? new RegExp(escapedRaw, 'i')
@@ -1967,6 +2025,7 @@
       if (willAutoSave && !isAlreadySaved) {
         saveActiveWord(true);
       }
+      requestWord.settled = true;
       schedulePopoverClose(AUTO_CLOSE_DELAY_MS);
       return;
     }
@@ -2034,7 +2093,7 @@
     let offlineResult = false;
     let offlineFailure = '';
     if (!fetchSuccess && activeWordData === requestWord) {
-      popoverTranslationAr.textContent = 'Translating on this device...';
+      if (!preview) popoverTranslationAr.textContent = 'Translating on this device...';
       const local = await window.WordTapAPI.translateOffline(rawWord, langToUse, sourceToUse).catch(() => null);
       if (local?.ok && local.translation) { translation = local.translation; fetchSuccess = true; offlineResult = true; }
       else { offlineFailure = local?.error || 'Offline translation engine could not respond. Please retry.'; }
@@ -2061,6 +2120,7 @@
       }
     }
 
+    requestWord.settled = true;
     schedulePopoverClose(AUTO_CLOSE_DELAY_MS);
   }
 
