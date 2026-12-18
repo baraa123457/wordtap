@@ -1,0 +1,71 @@
+name: WordTap translation pilot
+on:
+  push:
+    branches: [main, feat/wordtap-translation-engine]
+    paths:
+      - 'translation-service/**'
+      - 'web/src/lib/wordtap-translator*'
+      - 'web/src/app/api/translate/route.ts'
+      - '.github/workflows/test-translation.yml'
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  web:
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: web
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+          cache: npm
+          cache-dependency-path: web/package-lock.json
+      - run: npm ci
+      - run: npm run typecheck
+      - run: npx eslint src/lib/wordtap-translator.ts src/lib/wordtap-translator.test.ts src/app/api/translate/route.ts --max-warnings=0
+      - run: npx vitest run src/lib/wordtap-translator.test.ts
+  engine:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    defaults:
+      run:
+        working-directory: translation-service
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - run: pip install -r requirements.txt -r requirements-test.txt 'sacrebleu>=2.4,<3'
+      - run: python -m unittest discover -s tests -v
+      - run: pip install --index-url https://download.pytorch.org/whl/cpu 'torch>=2.6,<3'
+      - name: Download and quantize both OPUS-MT models
+        run: python prepare_models.py
+      - name: Model and live API benchmark
+        env:
+          HF_HUB_OFFLINE: '1'
+          TRANSFORMERS_OFFLINE: '1'
+        run: |
+          set -euo pipefail
+          export WORDTAP_TRANSLATION_TOKEN="$(python -c 'import secrets; print(secrets.token_urlsafe(32))')"
+          echo "::add-mask::$WORDTAP_TRANSLATION_TOKEN"
+          python -m uvicorn app:app --host 127.0.0.1 --port 8000 --no-access-log > /tmp/wordtap-translation.log 2>&1 &
+          server_pid=$!
+          trap 'kill "$server_pid" 2>/dev/null || true' EXIT
+          for i in {1..60}; do
+            if curl -fsS http://127.0.0.1:8000/healthz; then break; fi
+            if ! kill -0 "$server_pid" 2>/dev/null; then cat /tmp/wordtap-translation.log; exit 1; fi
+            sleep 2
+          done
+          curl -fsS http://127.0.0.1:8000/healthz
+          python eval/benchmark.py --baseline-url https://wordtap.tech/api/translate
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: translation-pilot-results
+          path: |
+            translation-service/eval/results.json
+            translation-service/models/*/manifest.json
+          if-no-files-found: warn

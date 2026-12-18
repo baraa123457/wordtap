@@ -8,6 +8,7 @@ import {
   translationCache,
 } from "@/lib/translation-cache";
 import { readCachedTranslation, writeCachedTranslation } from "@/lib/translation-store";
+import { preferWordTap, translateWithWordTap, wordTapCacheKey, wordTapPair } from "@/lib/wordtap-translator";
 
 export async function OPTIONS(req: Request) {
   return handleCorsPreflight(req);
@@ -256,8 +257,49 @@ async function handleTranslateCached(
   context: string,
   apiKey: string,
 ) {
+  const preferred = preferWordTap(text, src, target, provider, context, apiKey);
+  const explicitPilot = provider === "wordtap";
+  if (explicitPilot || preferred) {
+    const pair = wordTapPair(text, src, target);
+    const localHeaders = { ...corsHeaders, "Cache-Control": "no-store" };
+    if (!pair || !text.trim()) {
+      if (explicitPilot) {
+        return NextResponse.json(
+          { error: "Select English and Arabic explicitly for the translation pilot" },
+          { status: 400, headers: localHeaders },
+        );
+      }
+    } else {
+      const localKey = wordTapCacheKey(text, pair);
+      // Explicit pilot calls bypass every cache so benchmarking measures live inference.
+      if (preferred) {
+        const hit = translationCache.get(localKey) || await readCachedTranslation(localKey);
+        if (hit && typeof hit === "object" && "provider" in hit && hit.provider === "wordtap") {
+          translationCache.set(localKey, hit);
+          return NextResponse.json(hit, { headers: { ...localHeaders, "X-WT-Cache": "wordtap-hit" } });
+        }
+      }
+      const result = await translateWithWordTap(text, pair);
+      if (result) {
+        if (preferred) {
+          translationCache.set(localKey, result);
+          await writeCachedTranslation(localKey, result);
+        }
+        return NextResponse.json(result, { headers: { ...localHeaders, "X-WT-Cache": "wordtap-miss" } });
+      }
+      if (explicitPilot) {
+        return NextResponse.json(
+          { error: "WordTap translation engine is unavailable" },
+          { status: 503, headers: localHeaders },
+        );
+      }
+      // Preferred mode falls through to the existing provider without caching the
+      // fallback in the independent engine's namespace.
+    }
+  }
+
   const canCache = !apiKey;
-  const cacheable = req.method === "GET";
+  const cacheable = req.method === "GET" && !preferred;
   const key = cacheKeyOf({ text, src, target, provider, forceExact, context });
 
   const respond = (body: unknown, source: string) =>
@@ -265,7 +307,7 @@ async function handleTranslateCached(
       headers: {
         ...corsHeaders,
         "X-WT-Cache": source,
-        ...(cacheable ? { "Cache-Control": TRANSLATION_CACHE_HEADERS } : {}),
+        ...(cacheable ? { "Cache-Control": TRANSLATION_CACHE_HEADERS } : preferred ? { "Cache-Control": "no-store" } : {}),
       },
     });
 
@@ -304,6 +346,7 @@ async function handleTranslateCached(
   const headers = new Headers(res.headers);
   headers.set("X-WT-Cache", "miss");
   if (cacheable) headers.set("Cache-Control", TRANSLATION_CACHE_HEADERS);
+  else if (preferred) headers.set("Cache-Control", "no-store");
   return new NextResponse(JSON.stringify(body), { status: 200, headers });
 }
 
