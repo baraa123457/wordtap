@@ -589,6 +589,7 @@
   document.addEventListener("fullscreenchange", () => host.isConnected && mount());
 
   let hideTimer = null;
+  let pendingPreview = null;
   let tipToken = 0; // lets late replies know the tooltip has moved on
   let tipHoverWired = false;
   const AUTO_CLOSE_DELAY_MS = 850; // 0.85s as requested by user
@@ -615,6 +616,7 @@
     // X while a translation is still loading hides the card, then the reply
     // arrives and re-opens it — which feels like the X does nothing.
     tipToken++;
+    pendingPreview = null;
     clearTimeout(hideTimer);
     origInput.style.display = "none";
     saveOrigBtn.style.display = "none";
@@ -1632,6 +1634,87 @@
   }
 
   // Subtitle preloading. Keep speculative results in this tab only.
+  // Common meanings only. Never auto-save a preview or treat it as a contextual hit.
+  const commonEnglish = new Map(Object.entries({
+    the:"الـ", a:"أداة نكرة", an:"أداة نكرة", and:"و", or:"أو", but:"لكن", if:"إذا", because:"لأن",
+    i:"أنا", you:"أنت", he:"هو", she:"هي", we:"نحن", they:"هم", me:"إياي", my:"خاصتي",
+    what:"ماذا", when:"متى", where:"أين", why:"لماذا", how:"كيف", who:"من", which:"أيّ",
+    this:"هذا", that:"ذلك", these:"هؤلاء", those:"أولئك", here:"هنا", there:"هناك",
+    is:"يكون", are:"يكونون", was:"كان", were:"كانوا", have:"يملك", do:"يفعل", can:"يستطيع",
+    in:"في", on:"على", with:"مع", from:"من", to:"إلى", for:"لأجل", about:"حول", without:"بدون",
+    not:"ليس", no:"لا", yes:"نعم", never:"أبدًا", always:"دائمًا", sometimes:"أحيانًا",
+    now:"الآن", today:"اليوم", tomorrow:"غدًا", yesterday:"أمس", time:"وقت", day:"يوم", night:"ليل",
+    good:"جيد", bad:"سيئ", great:"رائع", new:"جديد", old:"قديم", first:"أول", last:"أخير",
+    big:"كبير", small:"صغير", more:"أكثر", very:"جدًا", important:"مهم", different:"مختلف",
+    go:"يذهب", come:"يأتي", know:"يعرف", think:"يفكر", want:"يريد", need:"يحتاج", see:"يرى",
+    say:"يقول", tell:"يخبر", make:"يصنع", take:"يأخذ", give:"يعطي", get:"يحصل على", look:"ينظر",
+    understand:"يفهم", learn:"يتعلم", read:"يقرأ", write:"يكتب", speak:"يتحدث", listen:"يستمع",
+    work:"عمل", people:"الناس", life:"حياة", world:"عالم", home:"منزل", water:"ماء", food:"طعام",
+    hello:"مرحبًا", thanks:"شكرًا", please:"من فضلك", sorry:"آسف", love:"حب", friend:"صديق",
+    word:"كلمة", language:"لغة", english:"الإنجليزية", arabic:"العربية", question:"سؤال", answer:"إجابة",
+    problem:"مشكلة", example:"مثال", way:"طريقة", thing:"شيء", money:"مال", help:"مساعدة",
+  }));
+  const bareArabic = s => s.replace(/[\u064B-\u065F]/g, "");
+  const commonArabic = new Map([...commonEnglish].map(([en, ar]) => [bareArabic(ar), en]));
+  commonArabic.set("من", "from / who");
+  let hints = {};
+  if (typeof chrome !== "undefined" && isContextValid()) {
+    chrome.storage.local.get({ subtitleHints: {} }, values => { hints = values.subtitleHints; });
+    chrome.storage.onChanged.addListener((changes, area) => {
+      if (area === "local" && changes.subtitleHints) hints = changes.subtitleHints.newValue || {};
+    });
+  }
+
+  function hintKey(text, src) {
+    return JSON.stringify([settings.translationProvider, src, settings.targetLang, text.toLowerCase()]);
+  }
+
+  function preview(text, src) {
+    const cached = hints[hintKey(text, src)];
+    if (cached) return cached;
+    if (settings.targetLang === "ar" && ["en", "auto"].includes(src)) return commonEnglish.get(text.toLowerCase());
+    if (settings.targetLang === "en" && ["ar", "auto"].includes(src)) return commonArabic.get(bareArabic(text));
+  }
+
+  function remember(entries) {
+    for (const [key, meaning] of entries) hints[key] = meaning;
+    safeSendMessage({ type: "subtitle:hints", entries }, () => {});
+  }
+
+  function warmBatch(session, visible, cues, video, full) {
+    if (!["wordtap", "google"].includes(settings.translationProvider) || Date.now() < (session.batchAfter || 0)) return false;
+    const words = new Set();
+    let src;
+    const upcoming = upcomingLines(cues, video.currentTime, full, session.batchCursor ||= {});
+    // Bound scanning even for very long videos.
+    function* candidates() { yield* visible; yield* upcoming; }
+    for (const line of candidates()) {
+      if (!line || line.length > 500) continue;
+      src ||= resolveSubtitleLanguage(line);
+      for (const word of lineWords(line)) {
+        if (!preview(word, src)) words.add(word);
+        if (words.size === 10) break;
+      }
+      if (words.size === 10) break;
+    }
+    if (words.size < 2) return false;
+    const list = [...words];
+    const keys = list.map(w => hintKey(w, src));
+    busy = true;
+    nextWarm = Date.now() + 1600;
+    session.batchAfter = Date.now() + 3500;
+    safeSendMessage({ type: "subtitle:batch", words: list, srcLang: src,
+      target: settings.targetLang, provider: settings.translationProvider }, result => {
+      busy = false;
+      if (!result?.ok || result.hints?.length !== list.length) {
+        session.batchAfter = Date.now() + 30000;
+        return;
+      }
+      remember(keys.map((key, i) => [key, result.hints[i]]));
+    });
+    return true;
+  }
+
   let preloadSession;
   let busy = false;
   let nextWarm = 0;
@@ -1696,13 +1779,17 @@
     }
   }
 
-  function nextWord(line, results) {
-    if (!line || line.length > 500) return;
-    const words = (line.match(/[\p{L}\p{M}\p{N}'’-]+/gu) || [])
+  function lineWords(line) {
+    if (!line || line.length > 500) return [];
+    return (line.match(/[\p{L}\p{M}\p{N}'’-]+/gu) || [])
       .map(w => w.replace(/^[-'’]+|[-'’]+$/g, ""))
       .filter(w => w.length <= 64 && /\p{L}/u.test(w))
       .sort((a, b) => b.length - a.length);
-    return words.find(w => !results.has(JSON.stringify([line, w])));
+  }
+
+  function nextWord(line, results) {
+    if (!line || line.length > 500) return;
+    return lineWords(line).find(w => !results.has(JSON.stringify([line, w])));
   }
 
   function preloadTick() {
@@ -1724,6 +1811,7 @@
     if (!track && visible.length && location.hostname === "www.youtube.com") youtubeTrack(session);
     const cues = track?.cues || session.cues;
     const full = settings.subtitlePreload === "full";
+    if (warmBatch(session, visible, cues, video, full)) return;
     const lines = upcomingLines(cues, video.currentTime, full, session);
     // Alternate so fast-changing captions cannot starve upcoming words.
     for (const source of session.lookAhead ? [lines, visible] : [visible, lines]) {
@@ -1732,18 +1820,23 @@
         if (!text) continue;
         const srcLang = resolveSubtitleLanguage(context);
         const key = JSON.stringify([context, text]);
+        const provider = settings.translationProvider;
+        const wordKey = hintKey(text, srcLang);
         session.lookAhead = !session.lookAhead;
         busy = true;
         nextWarm = Date.now() + 1600;
         safeSendMessage({ type: "translate", preload: true, text, context, srcLang,
           target: settings.targetLang, provider: settings.translationProvider }, res => {
           busy = false;
-          if (!res?.ok || (settings.translationProvider === "wordtap" && res.provider !== "wordtap")) {
-            session.results.set(key, null); // Skip failed words without serving a fallback as WordTap.
+          if (!res?.ok || !res.text) {
+            session.results.set(key, null);
             nextWarm = Date.now() + 15000;
             return;
           }
-          session.results.set(key, { srcLang, res });
+          remember([[wordKey, res.text]]);
+          // Dictionary fallbacks are previews, never native WordTap cache hits.
+          const fallback = provider === "wordtap" && res.provider !== "wordtap";
+          session.results.set(key, fallback ? null : { srcLang, res });
           if (session.results.size > (full ? 20000 : 500)) session.results.delete(session.results.keys().next().value);
         });
         return;
@@ -1754,11 +1847,23 @@
   setInterval(preloadTick, 500);
 
   function subtitleTranslation(message, callback) {
-    nextWarm = Date.now() + 3000;
+    nextWarm = Date.now() + 1000;
     const video = findActiveVideo();
     const hit = video && sessionFor(video).results.get(JSON.stringify([message.context, message.text]));
     if (hit && hit.srcLang === message.srcLang) return callback(hit.res);
-    safeSendMessage(message, callback);
+    const key = hintKey(message.text, message.srcLang);
+    safeSendMessage({ ...message, provider: settings.translationProvider }, res => {
+      if (res?.ok && res.text && !/\s/.test(message.text)) remember([[key, res.text]]);
+      callback(res);
+    });
+  }
+
+  if (isContextValid()) {
+    chrome.runtime.onMessage.addListener(msg => {
+      if (pendingPreview && msg.type === "subtitle:meaning" && msg.token === pendingPreview.id) {
+        pendingPreview.render(msg.meaning);
+      }
+    });
   }
 
   function translateAndShowSubtitleTip(x, y, text, fullLine) {
@@ -1778,11 +1883,25 @@
     }
 
 
-    showTip(x, y, text, "…", false, "", false, detectedSrc !== "auto" ? detectedSrc : undefined);
+    let quick = preview(text, detectedSrc);
+    currentPendingEntry = null;
+    showTip(x, y, text, quick || "…", RTL_LANGS.includes(target), quick ? "Preview · Checking context…" : "", false, detectedSrc !== "auto" ? detectedSrc : undefined);
 
-    subtitleTranslation({ type: "translate", text, target, srcLang: detectedSrc, context: fullLine }, (res) => {
+    const previewToken = Date.now() + "-" + token;
+    pendingPreview = {
+      id: previewToken,
+      render(meaning) {
+        if (token !== tipToken || !meaning || tip.dataset.editing) return;
+        quick = meaning;
+        trEl.textContent = meaning;
+        setNote("Loading details…", false);
+      },
+    };
+    subtitleTranslation({ type: "translate", text, target, srcLang: detectedSrc, context: fullLine, previewToken }, (res) => {
+      if (pendingPreview?.id === previewToken) pendingPreview = null;
       if (!isContextValid() || token !== tipToken) return;
       if (!res || !res.ok) {
+        if (quick) return setNote("Preview · Context unavailable", true);
         showTip(x, y, text, "Translation failed", false, "", false);
         return;
       }

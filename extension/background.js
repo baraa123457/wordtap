@@ -162,7 +162,7 @@ async function lookupEnglishPos(text, language) {
   }
 }
 
-async function translate(text, target, srcLang = "auto", context = "", requestedProvider = null, preload = false) {
+async function translate(text, target, srcLang = "auto", context = "", requestedProvider = null, preload = false, onMeaning = null) {
   let provider = requestedProvider;
   if (!provider) {
     const s = await chrome.storage.sync.get({ translationProvider: "google" }).catch(() => ({}));
@@ -199,6 +199,7 @@ async function translate(text, target, srcLang = "auto", context = "", requested
       if (response.ok) {
         const body = await response.json();
         if (typeof body?.translation === "string" && body.translation.trim()) {
+          onMeaning?.(body.translation);
           const detected = body.detectedSrcLang || sl;
           const partsOfSpeech = Array.isArray(body.partsOfSpeech) ? body.partsOfSpeech.map(normalizePos).filter(Boolean) : [];
           if (!partsOfSpeech.length) partsOfSpeech.push(...await lookupEnglishPos(text, detected));
@@ -216,8 +217,8 @@ async function translate(text, target, srcLang = "auto", context = "", requested
     } catch (error) {
       console.warn("WordTap gateway unavailable; using local provider fallback:", error);
     }
-    try { return await translate(text, target, sl, context, "google", preload); }
-    catch (_) { return translate(text, target, sl, context, "udictionary", preload); }
+    try { return await translate(text, target, sl, context, "google", preload, onMeaning); }
+    catch (_) { return translate(text, target, sl, context, "udictionary", preload, onMeaning); }
   }
 
   // -------------------------------------------------------------------------
@@ -290,6 +291,7 @@ async function translate(text, target, srcLang = "auto", context = "", requested
           .map((s) => String(s.foreign || "").replace(/<[^>]+>/g, "").trim())
           .filter(Boolean);
 
+        if (trans.trim()) onMeaning?.(trans);
         if (!partsOfSpeech.length) partsOfSpeech.push(...await lookupEnglishPos(text, detectedSource));
         if (!trans.trim()) throw new Error("Dictionary returned no translation");
         const result = {
@@ -389,6 +391,7 @@ async function translate(text, target, srcLang = "auto", context = "", requested
 
   const mainText = (data[0] || []).map((part) => part[0]).join("");
 
+  if (mainText) onMeaning?.(mainText);
   let partsOfSpeech = [];
   const altSet = new Set();
 
@@ -1829,6 +1832,97 @@ chrome.commands.onCommand.addListener(async (command) => {
 // ---------------------------------------------------------------------------
 // Messages from the page script and the popup
 // ---------------------------------------------------------------------------
+// Word-only hints are never returned as contextual translations.
+const pendingTranslations = new Map();
+const pendingHints = new Map();
+let hintTimer;
+
+function saveHints(entries) {
+  for (const [key, value] of entries) {
+    if (value && value.length <= 160) pendingHints.set(key, value);
+  }
+  if (hintTimer || !pendingHints.size) return;
+  hintTimer = setTimeout(async () => {
+    try {
+      const { subtitleHints = {} } = await chrome.storage.local.get({ subtitleHints: {} });
+      for (const [key, value] of pendingHints) {
+        delete subtitleHints[key];
+        subtitleHints[key] = value;
+      }
+      pendingHints.clear();
+      for (const key of Object.keys(subtitleHints).slice(0, -1500)) delete subtitleHints[key];
+      await chrome.storage.local.set({ subtitleHints });
+    } catch (_) {
+      pendingHints.clear();
+    } finally {
+      hintTimer = null;
+      if (pendingHints.size) saveHints([]);
+    }
+  }, 2500);
+}
+
+function sharedTranslation(msg, sender) {
+  const key = JSON.stringify([msg.provider, msg.srcLang, msg.target, msg.text, msg.context]);
+  let pending = pendingTranslations.get(key);
+  if (!pending) {
+    pending = { listeners: [], meaning: "" };
+    // Notify a waiting subtitle tooltip before slower POS and spelling enrichment.
+    const onMeaning = meaning => {
+      pending.meaning = meaning;
+      for (const notify of pending.listeners) notify(meaning);
+    };
+    pending.task = translate(msg.text, msg.target, msg.srcLang, msg.context, msg.provider, msg.preload === true, onMeaning)
+      .then(result => ({ ...result, ok: true, translation: result.text }))
+      .finally(() => pendingTranslations.delete(key));
+    pendingTranslations.set(key, pending);
+  }
+  if (msg.previewToken && sender?.tab?.id != null) {
+    const notify = meaning => {
+      chrome.tabs.sendMessage(sender.tab.id, {
+        type: "subtitle:meaning", token: msg.previewToken, meaning,
+      }, { frameId: sender.frameId }).catch(() => {});
+    };
+    pending.listeners.push(notify);
+    if (pending.meaning) notify(pending.meaning);
+  }
+  return pending.task;
+}
+
+function parseHints(output, count) {
+  // Reject merged, dropped or reordered lines instead of shifting meanings.
+  const lines = output.trim().split(/\r?\n/).filter(s => s.trim());
+  if (lines.length !== count) return [];
+  const hints = lines.map((line, i) => {
+    const match = line.trim().match(/^(\d+)[.)]\s*(.+)$/u);
+    return match && Number(match[1]) === i + 1 ? match[2].trim() : "";
+  });
+  return hints.every(h => h && h.length <= 160) ? hints : [];
+}
+
+async function subtitleBatch({ words, srcLang, target, provider }) {
+  if (!Array.isArray(words) || words.length < 2 || words.length > 10 ||
+      !words.every(w => typeof w === "string" && /^[\p{L}\p{M}\p{N}'’-]{1,64}$/u.test(w))) return { ok: false };
+  const text = words.map((w, i) => (i + 1) + ". " + w).join("\n");
+  const signal = AbortSignal.timeout(4500);
+  let output;
+  if (provider === "wordtap") {
+    const url = await getWebsiteUrl();
+    const response = await fetch(url + "/api/translate", {
+      method: "POST", headers: { "Content-Type": "application/json" }, signal,
+      body: JSON.stringify({ text, src: srcLang, target, provider, context: words.join(" "), forceExact: true }),
+    });
+    if (!response.ok) return { ok: false };
+    output = (await response.json()).translation;
+  } else if (provider === "google") {
+    const query = new URLSearchParams({ client: "gtx", sl: srcLang, tl: target, dt: "t", q: text });
+    const response = await fetch("https://translate.googleapis.com/translate_a/single?" + query, { signal });
+    if (!response.ok) return { ok: false };
+    output = (await response.json())[0].map(part => part[0]).join("");
+  }
+  const hints = parseHints(output || "", words.length);
+  return { ok: hints.length === words.length, hints };
+}
+
 chrome.runtime.onMessage.addListener((msg, sender, sendResponse) => {
   if (!msg) return;
 
@@ -1973,14 +2067,13 @@ chrome.runtime.onMessage.addListener((msg, sender, sendResponse) => {
       }
       return reply(Promise.resolve({ ok: false }));
     }
+    case "subtitle:batch":
+      return reply(subtitleBatch(msg));
+    case "subtitle:hints":
+      saveHints(msg.entries);
+      return reply(Promise.resolve({ ok: true }));
     case "translate":
-      return reply(
-        translate(msg.text, msg.target, msg.srcLang, msg.context, msg.provider, msg.preload === true).then((r) => ({
-          ok: true,
-          ...r,
-          translation: r.text,
-        })),
-      );
+      return reply(sharedTranslation(msg, sender));
     case "tts:speak":
       return reply(fetchTtsDataUrl(msg.text, msg.lang));
     case "stats:get":
