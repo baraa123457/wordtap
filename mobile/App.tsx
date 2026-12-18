@@ -80,8 +80,21 @@ function Login({ colors, dismiss }: {colors:Colors; dismiss:()=>void}) {
 
 function Home({colors,session,version,openWeb,openPractice,openWords,openTranslate,signIn}:{colors:Colors;session:Session|null;version:number;openWeb:(p:string)=>void;openPractice:()=>void;openWords:()=>void;openTranslate:()=>void;signIn:()=>void}) {
   const [data,setData]=useState<Awaited<ReturnType<typeof fetchStats>>|null>(null),[error,setError]=useState(''),[busy,setBusy]=useState(false);
-  const load=useCallback(async()=>{if(!session){setData(null);return;}setBusy(true);setError('');try{setData(await fetchStats(client));}catch(e){setError(errorMessage(e));}finally{setBusy(false);}},[session?.user.id,version]);
-  useEffect(()=>{void load();},[load]);
+  const loadGeneration=useRef(0);
+  const load=useCallback(async()=>{
+    const generation=++loadGeneration.current;
+    if(!session){setData(null);setBusy(false);return;}
+    setBusy(true);setError('');
+    try {
+      const stats=await fetchStats(client);
+      if(generation===loadGeneration.current)setData(stats);
+    } catch(e) {
+      if(generation===loadGeneration.current)setError(errorMessage(e));
+    } finally {
+      if(generation===loadGeneration.current)setBusy(false);
+    }
+  },[session?.user.id,version]);
+  useEffect(()=>{void load();return()=>{loadGeneration.current++;};},[load]);
   return <ScrollView contentContainerStyle={styles.page} refreshControl={<RefreshControl refreshing={busy} onRefresh={()=>void load()} tintColor={yellow}/>}>
     <View style={styles.heading}>
       <Txt color={colors.text} weight="800" size={28}>Keep learning.</Txt>
@@ -127,7 +140,13 @@ function Words({colors,session,version,signIn,openWeb}:{colors:Colors;session:Se
     catch(e){if(generation===serial.current)setError(errorMessage(e));}
     finally{if(generation===serial.current){loading.current=false;setBusy(false);}}
   },[session?.user.id,query,hasMore]);
-  useEffect(()=>{const t=setTimeout(()=>void load(true),200);return()=>clearTimeout(t);},[session?.user.id,query,version]);
+  useEffect(()=>{
+    // Invalidate immediately on search changes, not only after the debounce.
+    serial.current++;
+    loading.current=true;
+    const t=setTimeout(()=>void load(true),200);
+    return()=>{clearTimeout(t);serial.current++;loading.current=false;};
+  },[session?.user.id,query,version]);
   if(!session)return <View style={styles.page}><Txt color={colors.text} weight="800" size={26}>Your words</Txt><Button colors={colors} label="Sign in to view vocabulary" onPress={signIn}/></View>;
   async function edit(){if(!editing||!value.trim()||value.length>500)return;const {error}=await client.from('words').update({translation:value.trim()}).eq('id',editing.id);if(error){setError(error.message);return;}setEditing(null);void load(true);}
   function remove(w:Word){Alert.alert('Delete word?',w.text,[{text:'Cancel',style:'cancel'},{text:'Delete',style:'destructive',onPress:async()=>{const {error}=await client.rpc('delete_word',{p_word_id:w.id});if(error)setError(error.message);else void load(true);}}]);}
@@ -156,8 +175,11 @@ function Main() {
   const signIn=()=>setLogin(true);
   useEffect(()=>{
     let active=true;
-    void client.auth.getSession().then(({data,error})=>{if(active){setSession(data.session);setReady(true);if(error)setError(error.message);}}).catch(e=>{if(active){setReady(true);setError(errorMessage(e));}});
-    const{data:{subscription}}=client.auth.onAuthStateChange((_event,next)=>{if(active){setSession(next);setReady(true);if(next){setLogin(false);if(pendingSelection.current){setSelection(pendingSelection.current);pendingSelection.current=null;}}}});
+    let authEventReceived=false;
+    void client.auth.getSession().then(({data,error})=>{
+      if(active&&!authEventReceived){setSession(data.session);setReady(true);if(error)setError(error.message);}
+    }).catch(e=>{if(active&&!authEventReceived){setReady(true);setError(errorMessage(e));}});
+    const{data:{subscription}}=client.auth.onAuthStateChange((_event,next)=>{if(active){authEventReceived=true;setSession(next);setReady(true);if(next){setLogin(false);if(pendingSelection.current){setSelection(pendingSelection.current);pendingSelection.current=null;}}}});
     client.auth.startAutoRefresh();
     const app=AppState.addEventListener('change',state=>{
       if(state==='active'){client.auth.startAutoRefresh();setVersion(v=>v+1);}
@@ -207,7 +229,7 @@ function Main() {
       </View>
       {!!error&&<View style={{paddingHorizontal:18,paddingTop:8}}><Txt color={colors.error}>{error}</Txt></View>}
       <View style={{flex:1}}>
-        {tab==='Home'&&<Home colors={colors} session={session} version={version} openWeb={openWeb} openPractice={()=>setTab('Practice')} openWords={()=>setTab('Words')} openTranslate={()=>setTab('Translate')} signIn={signIn}/>}
+        {tab==='Home'&&<Home key={session?.user.id||'guest'} colors={colors} session={session} version={version} openWeb={openWeb} openPractice={()=>setTab('Practice')} openWords={()=>setTab('Words')} openTranslate={()=>setTab('Translate')} signIn={signIn}/>}
         {tab==='Translate'&&<Translator colors={colors} settings={settings} signedIn={!!session} onSave={save}/>}
         {tab==='Words'&&<Words key={session?.user.id||'guest'} colors={colors} session={session} version={version} signIn={signIn} openWeb={openWeb}/>}
         {tab==='Practice'&&<ScrollView contentContainerStyle={styles.page}>
@@ -242,7 +264,7 @@ function Main() {
       </SafeAreaView>
     </Modal>
     <Modal visible={!!web&&!!session} animationType="slide" onRequestClose={()=>{setWeb(null);setVersion(v=>v+1);}}>
-      <SafeAreaView style={{flex:1,backgroundColor:colors.bg}}>{web&&session&&<WebLearning session={session} path={web} colors={colors} onClose={()=>{setWeb(null);setVersion(v=>v+1);}}/>}</SafeAreaView>
+      <SafeAreaView style={{flex:1,backgroundColor:colors.bg}}>{web&&session&&<WebLearning key={session.user.id+':'+web} session={session} path={web} colors={colors} onClose={()=>{setWeb(null);setVersion(v=>v+1);}}/>}</SafeAreaView>
     </Modal>
   </SafeAreaView>;
 }
