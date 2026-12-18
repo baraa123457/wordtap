@@ -4,8 +4,6 @@ on:
   push:
     tags:
       - 'v*'
-    branches:
-      - 'release/desktop-v1.0.18'
   workflow_dispatch:
     inputs:
       tag_name:
@@ -123,8 +121,6 @@ jobs:
         run: |
           if [ "${{ github.event_name }}" = "workflow_dispatch" ] && [ -n "${{ github.event.inputs.tag_name }}" ]; then
             echo "tag=${{ github.event.inputs.tag_name }}" >> $GITHUB_OUTPUT
-          elif [[ "$GITHUB_REF" == "refs/heads/release/desktop-v1.0.18" ]]; then
-            echo "tag=v1.0.18" >> "$GITHUB_OUTPUT"
           elif [[ "${{ github.ref }}" == refs/tags/* ]]; then
             echo "tag=${GITHUB_REF#refs/tags/}" >> $GITHUB_OUTPUT
           else
@@ -135,7 +131,6 @@ jobs:
         uses: softprops/action-gh-release@v2
         with:
           tag_name: ${{ steps.tag_info.outputs.tag }}
-          target_commitish: ${{ github.sha }}
           name: WordTap Desktop Player ${{ steps.tag_info.outputs.tag }}
           draft: false
           prerelease: false
