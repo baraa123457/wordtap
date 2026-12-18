@@ -592,7 +592,34 @@
   let pendingPreview = null;
   let tipToken = 0; // lets late replies know the tooltip has moved on
   let tipHoverWired = false;
-  const AUTO_CLOSE_DELAY_MS = 850; // 0.85s as requested by user
+  const MIN_READING_MS = 1000;
+  let tipCaption = null;
+
+  function captionStillVisible() {
+    if (!tipCaption?.line) return false;
+    const matches = el => el?.isConnected && el.getClientRects().length &&
+      (!el.checkVisibility || el.checkVisibility({ opacityProperty: true, visibilityProperty: true })) &&
+      (lineAtTarget(el) + " ").startsWith(tipCaption.line + " ");
+    if (matches(tipCaption.element)) return true;
+    // Some players replace caption nodes while extending the same sentence.
+    const replacement = Array.from(document.querySelectorAll(SUBTITLE_SELECTOR)).find(matches);
+    if (!replacement) return false;
+    tipCaption.element = replacement;
+    return true;
+  }
+
+  function scheduleTipClose() {
+    clearTimeout(hideTimer);
+    const held = () => tip.style.display !== "flex" || tip.dataset.hovered ||
+      tip.dataset.editing || trEl.textContent === "…" || isVideoPaused();
+    if (held()) return;
+    function checkCaption() {
+      if (held()) return;
+      if (captionStillVisible()) hideTimer = setTimeout(checkCaption, 100);
+      else hideTip();
+    }
+    hideTimer = setTimeout(checkCaption, MIN_READING_MS);
+  }
 
   function findActiveVideo() {
     const videos = Array.from(document.querySelectorAll("video"));
@@ -616,6 +643,7 @@
     // X while a translation is still loading hides the card, then the reply
     // arrives and re-opens it — which feels like the X does nothing.
     tipToken++;
+    tipCaption = null;
     pendingPreview = null;
     clearTimeout(hideTimer);
     origInput.style.display = "none";
@@ -646,10 +674,7 @@
     "play",
     (e) => {
       if (e.target && e.target.tagName === "VIDEO") {
-        if (tip && tip.style.display === "flex" && !tip.dataset.hovered && !tip.dataset.editing) {
-          clearTimeout(hideTimer);
-          hideTimer = setTimeout(hideTip, AUTO_CLOSE_DELAY_MS);
-        }
+        scheduleTipClose();
       }
     },
     true
@@ -1129,22 +1154,11 @@
       });
       tip.addEventListener("mouseleave", () => {
         delete tip.dataset.hovered;
-        clearTimeout(hideTimer);
-        // If video is paused, do NOT auto-close! Keep open for studying/reading.
-        if (isVideoPaused()) return;
-        hideTimer = setTimeout(hideTip, AUTO_CLOSE_DELAY_MS);
+        scheduleTipClose();
       });
     }
 
-    // Close the tooltip by itself:
-    // 1. Never close while translation is still loading (translated === "…")
-    // 2. Never close while video is paused (user is studying/reading)
-    // 3. Never close while hovered
-    // 4. When video is playing, wait 0.85s (850ms) AFTER translation is shown!
-    clearTimeout(hideTimer);
-    if (translated !== "…" && !tip.dataset.hovered && !isVideoPaused()) {
-      hideTimer = setTimeout(hideTip, AUTO_CLOSE_DELAY_MS);
-    }
+    scheduleTipClose();
   }
 
   // ---------- Subtitle Pointer-Events & Selectability Safeguard ----------
@@ -1575,6 +1589,7 @@
   // ---------- Multi-word Ctrl/Cmd-hold selection & Click handling ----------
   let multiWords = [];
   let multiLine = "";
+  let multiElement = null;
   let multiLastX = 0;
   let multiLastY = 0;
   let multiPill = null;
@@ -1866,7 +1881,8 @@
     });
   }
 
-  function translateAndShowSubtitleTip(x, y, text, fullLine) {
+  function translateAndShowSubtitleTip(x, y, text, fullLine, element) {
+    tipCaption = { line: fullLine, element };
     const target = settings.targetLang;
     const token = ++tipToken;
     const detectedSrc = resolveSubtitleLanguage(fullLine);
@@ -1895,6 +1911,7 @@
         quick = meaning;
         trEl.textContent = meaning;
         setNote("Loading details…", false);
+        scheduleTipClose();
       },
     };
     subtitleTranslation({ type: "translate", text, target, srcLang: detectedSrc, context: fullLine, previewToken }, (res) => {
@@ -2007,7 +2024,8 @@
     multiLine = "";
     hideMultiPill();
     if (phrase) {
-      translateAndShowSubtitleTip(x, y, phrase, line);
+      translateAndShowSubtitleTip(x, y, phrase, line, multiElement);
+      multiElement = null;
     }
   }
 
@@ -2037,11 +2055,11 @@
 
   function flushShiftAnchor() {
     if (!shiftAnchor) return;
-    const { word, x, y, line } = shiftAnchor;
+    const { word, x, y, line, element } = shiftAnchor;
     shiftAnchor = null;
     hideMultiPill();
     if (word) {
-      translateAndShowSubtitleTip(x, y, word, line);
+      translateAndShowSubtitleTip(x, y, word, line, element);
     }
   }
 
@@ -2087,13 +2105,14 @@
           multiWords = [];
           hideMultiPill();
           resumeIfNeeded();
-          translateAndShowSubtitleTip(e.clientX, e.clientY, draggedText, fullLine);
+          translateAndShowSubtitleTip(e.clientX, e.clientY, draggedText, fullLine, inSubs);
           return;
         }
         const clickedWord = wordAtPoint(e.clientX, e.clientY, inSubs);
         if (clickedWord) {
           multiWords.push(clickedWord);
           multiLine = fullLine;
+          multiElement = inSubs;
           multiLastX = e.clientX;
           multiLastY = e.clientY;
           showMultiPill(e.clientX, e.clientY, multiWords);
@@ -2109,7 +2128,7 @@
           return;
         }
         if (!shiftAnchor || shiftAnchor.line !== fullLine) {
-          shiftAnchor = { word: clickedWord, line: fullLine, x: e.clientX, y: e.clientY };
+          shiftAnchor = { element: inSubs, word: clickedWord, line: fullLine, x: e.clientX, y: e.clientY };
           showMultiPill(e.clientX, e.clientY, [clickedWord]);
           resumeIfNeeded();
           return;
@@ -2119,7 +2138,7 @@
         hideMultiPill();
         resumeIfNeeded();
         if (phrase) {
-          translateAndShowSubtitleTip(e.clientX, e.clientY, phrase, fullLine);
+          translateAndShowSubtitleTip(e.clientX, e.clientY, phrase, fullLine, inSubs);
         }
         return;
       }
@@ -2133,7 +2152,7 @@
       }
 
       resumeIfNeeded();
-      translateAndShowSubtitleTip(e.clientX, e.clientY, text, fullLine);
+      translateAndShowSubtitleTip(e.clientX, e.clientY, text, fullLine, inSubs);
     },
     true
   );
