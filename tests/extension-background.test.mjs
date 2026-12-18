@@ -40,7 +40,7 @@ async function harness(fetcher = async () => { throw new Error('offline'); }, in
     fetch: fetcher, URL, URLSearchParams, AbortSignal, Response, console,
     setTimeout, clearTimeout,
   });
-  vm.runInContext(source + '\n;globalThis.testApi = {saveLocal, saveWord, doFlush, getToken, finalizeSignIn, signOut, pullCloudWords, pushEntry, deleteCloudWord, translate};', context);
+  vm.runInContext(source + '\n;globalThis.testApi = {saveLocal, saveWord, doFlush, getToken, finalizeSignIn, signOut, pullCloudWords, pushEntry, deleteCloudWord, translate, sharedTranslation};', context);
   // Let the service worker's initial reconnect finish while signed out.
   await new Promise(resolve => setImmediate(resolve));
   return { api: context.testApi, values, local, syncValues };
@@ -221,4 +221,45 @@ test('WordTap fallback never retries the same failed gateway', async () => {
   });
   await assert.rejects(api.translate('hello world', 'ar', 'en', '', 'wordtap'));
   assert.equal(gatewayCalls, 1);
+});
+
+test('slow WordTap subtitle lookup can finish through direct translation before gateway timeout', async () => {
+  let release;
+  const { api } = await harness(async url => {
+    if (url.includes('/api/translate')) return new Promise(resolve => { release = resolve; });
+    assert.match(url, /translate.googleapis.com/);
+    return response([[['غير متناسب']], [['adjective', []]], 'en']);
+  });
+  const result = await api.translate('disproportionate', 'ar', 'en', 'a disproportionate amount', 'wordtap', false, null, false, true);
+  assert.equal(result.text, 'غير متناسب');
+  release(response({ translation: 'غير متناسب', provider: 'google', partsOfSpeech: ['adjective'] }));
+});
+
+test('blocked direct access keeps a slower successful WordTap reply available', async () => {
+  let release;
+  const { api } = await harness(async url => {
+    if (url.includes('/api/translate')) return new Promise(resolve => { release = resolve; });
+    setTimeout(() => release(response({ translation: 'بدون', provider: 'google', partsOfSpeech: ['preposition'] })), 10);
+    return response({}, 403);
+  });
+  const result = await api.translate('without', 'ar', 'en', 'without', 'wordtap', false, null, false, true);
+  assert.equal(result.text, 'بدون');
+});
+
+test('clicking a slow WordTap preload promotes it without starting a second gateway request', async () => {
+  let gatewayCalls = 0;
+  let release;
+  const { api } = await harness(async url => {
+    if (url.includes('/api/translate')) {
+      gatewayCalls++;
+      return new Promise(resolve => { release = resolve; });
+    }
+    return response([[['غير متناسب']], [['adjective', []]], 'en']);
+  });
+  const msg = { text: 'disproportionate', target: 'ar', srcLang: 'en', provider: 'wordtap', context: 'a disproportionate amount' };
+  const task = api.sharedTranslation({ ...msg, preload: true });
+  assert.equal(api.sharedTranslation({ ...msg, previewToken: 'clicked' }), task);
+  assert.equal((await task).text, 'غير متناسب');
+  assert.equal(gatewayCalls, 1);
+  release(response({ translation: 'غير متناسب', provider: 'google', partsOfSpeech: ['adjective'] }));
 });

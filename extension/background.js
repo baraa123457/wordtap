@@ -148,11 +148,11 @@ function normalizePos(value) {
   return aliases[key] || (["noun", "verb", "adjective", "adverb", "pronoun", "preposition", "conjunction", "interjection", "determiner", "article", "numeral", "phrase", "idiom"].includes(key) ? key : null);
 }
 
-async function lookupEnglishPos(text, language) {
+async function lookupEnglishPos(text, language, timeout = 2200) {
   const word = text.trim().toLowerCase();
   if (!/^en(?:-|$)/i.test(language) || !/^[a-z][a-z'-]{0,39}$/.test(word)) return [];
   try {
-    const response = await fetch(`https://api.dictionaryapi.dev/api/v2/entries/en/${encodeURIComponent(word)}`, { signal: AbortSignal.timeout(2200) });
+    const response = await fetch(`https://api.dictionaryapi.dev/api/v2/entries/en/${encodeURIComponent(word)}`, { signal: AbortSignal.timeout(timeout) });
     if (!response.ok) return [];
     const entries = await response.json();
     if (!Array.isArray(entries)) return [];
@@ -162,7 +162,7 @@ async function lookupEnglishPos(text, language) {
   }
 }
 
-async function translate(text, target, srcLang = "auto", context = "", requestedProvider = null, preload = false, onMeaning = null, triedWordTap = false) {
+async function translate(text, target, srcLang = "auto", context = "", requestedProvider = null, preload = false, onMeaning = null, triedWordTap = false, subtitle = false) {
   let provider = requestedProvider;
   if (!provider) {
     const s = await chrome.storage.sync.get({ translationProvider: "google" }).catch(() => ({}));
@@ -189,12 +189,12 @@ async function translate(text, target, srcLang = "auto", context = "", requested
   if (cache.has(key)) return cache.get(key);
 
   if (provider === "wordtap") {
-    try {
+    async function gateway() {
       const webUrl = await getWebsiteUrl();
       const response = await fetch(`${webUrl}/api/translate`, {
         method: "POST", headers: { "Content-Type": "application/json" },
         body: JSON.stringify({ text, src: sl, target, context, provider: "wordtap" }),
-        signal: AbortSignal.timeout(35000),
+        signal: AbortSignal.timeout(subtitle ? 6000 : 35000),
       });
       if (response.ok) {
         const body = await response.json();
@@ -202,7 +202,7 @@ async function translate(text, target, srcLang = "auto", context = "", requested
           onMeaning?.(body.translation);
           const detected = body.detectedSrcLang || sl;
           const partsOfSpeech = Array.isArray(body.partsOfSpeech) ? body.partsOfSpeech.map(normalizePos).filter(Boolean) : [];
-          if (!partsOfSpeech.length) partsOfSpeech.push(...await lookupEnglishPos(text, detected));
+          if (!partsOfSpeech.length) partsOfSpeech.push(...await lookupEnglishPos(text, detected, subtitle ? 450 : 2200));
           const result = {
             text: body.translation, src: detected, partsOfSpeech: [...new Set(partsOfSpeech)],
             pos: partsOfSpeech[0] || null, alternatives: [], correction: body.correction || null,
@@ -214,11 +214,31 @@ async function translate(text, target, srcLang = "auto", context = "", requested
           return result;
         }
       }
-    } catch (error) {
-      console.warn("WordTap gateway unavailable; using local provider fallback:", error);
+      throw new Error("WordTap returned no translation");
     }
-    try { return await translate(text, target, sl, context, "google", preload, onMeaning, true); }
-    catch (_) { return translate(text, target, sl, context, "udictionary", preload, onMeaning, true); }
+    const direct = () => translate(text, target, sl, context, "google", preload, onMeaning, true, subtitle);
+    try {
+      if (subtitle && (!preload || onMeaning?.clicked)) {
+        // Keep the gateway alive if direct Google access is blocked. Start the
+        // existing fallback early only when a clicked word is still waiting.
+        const primary = gateway();
+        let timer;
+        const delayed = new Promise(resolve => { timer = setTimeout(resolve, 1200); });
+        try {
+          // A preload only earns the early retry once someone clicks it.
+          const retry = preload ? Promise.all([delayed, onMeaning.clicked]).then(() => null) : delayed;
+          const first = await Promise.race([primary.catch(() => null), retry]);
+          if (first) return first;
+          return await Promise.any([primary, direct()]);
+        } finally {
+          clearTimeout(timer);
+        }
+      }
+      try { return await gateway(); }
+      catch (_) { return await direct(); }
+    } catch (_) {
+      return translate(text, target, sl, context, "udictionary", preload, onMeaning, true, subtitle);
+    }
   }
 
   // -------------------------------------------------------------------------
@@ -227,7 +247,7 @@ async function translate(text, target, srcLang = "auto", context = "", requested
   if (provider === "udictionary") {
     try {
       const uRes = await fetch("https://dict.youdao.com/jsonapi?q=" + encodeURIComponent(text.trim()), {
-        signal: AbortSignal.timeout(4000),
+        signal: AbortSignal.timeout(subtitle ? 1200 : 4000),
         headers: {
           "User-Agent":
             "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0.0.0 Safari/537.36",
@@ -268,7 +288,7 @@ async function translate(text, target, srcLang = "auto", context = "", requested
             encodeURIComponent(target) +
             "&dt=t&dt=bd&q=" +
             encodeURIComponent(text);
-          const gRes = await fetch(gUrl, { signal: AbortSignal.timeout(4000) });
+          const gRes = await fetch(gUrl, { signal: AbortSignal.timeout(subtitle ? 1200 : 4000) });
           if (gRes.ok) {
             const gData = await gRes.json();
             trans = (gData[0] || []).map((p) => p[0]).join("");
@@ -292,7 +312,7 @@ async function translate(text, target, srcLang = "auto", context = "", requested
           .filter(Boolean);
 
         if (trans.trim()) onMeaning?.(trans);
-        if (!partsOfSpeech.length) partsOfSpeech.push(...await lookupEnglishPos(text, detectedSource));
+        if (!partsOfSpeech.length) partsOfSpeech.push(...await lookupEnglishPos(text, detectedSource, subtitle ? 450 : 2200));
         if (!trans.trim()) throw new Error("Dictionary returned no translation");
         const result = {
           text: trans,
@@ -320,7 +340,7 @@ async function translate(text, target, srcLang = "auto", context = "", requested
   let data = null;
   let actualProvider = "google";
   const canSwitch = provider === "google" && !triedWordTap;
-  const clients = ["dict-chrome-ex", "gtx", "webapp"];
+  const clients = subtitle ? ["gtx", "dict-chrome-ex"] : ["dict-chrome-ex", "gtx", "webapp"];
 
   for (const client of clients) {
     const url =
@@ -332,7 +352,7 @@ async function translate(text, target, srcLang = "auto", context = "", requested
       encodeURIComponent(text);
 
     try {
-      const res = await fetch(url, { signal: AbortSignal.timeout(1800) });
+      const res = await fetch(url, { signal: AbortSignal.timeout(subtitle ? 1100 : 1800) });
       if (res.ok) {
         const candidate = await res.json();
         if (!Array.isArray(candidate?.[0]) || !candidate[0].some(part => typeof part?.[0] === "string" && part[0].trim())) continue;
@@ -355,7 +375,7 @@ async function translate(text, target, srcLang = "auto", context = "", requested
       const s = await chrome.storage.sync.get({ customApiKey: "" }).catch(() => ({}));
       const fallbackRes = await fetch(`${webUrl}/api/translate`, {
         method: "POST",
-        signal: AbortSignal.timeout(12000),
+        signal: AbortSignal.timeout(subtitle ? 3500 : 12000),
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({
           text,
@@ -450,7 +470,7 @@ async function translate(text, target, srcLang = "auto", context = "", requested
     }
   }
 
-  if (!partsOfSpeech.length) partsOfSpeech = await lookupEnglishPos(text, detected);
+  if (!partsOfSpeech.length) partsOfSpeech = await lookupEnglishPos(text, detected, subtitle ? 450 : 2200);
 
   let correction = null;
   let correctionFromGoogleSpell = false;
@@ -469,7 +489,7 @@ async function translate(text, target, srcLang = "auto", context = "", requested
   // 2. The word is NOT already an established dictionary word with parts of speech (e.g. "fundamental" is an [adj])
   // 3. The word has no dictionary alternative translations
   const isEstablishedWord = partsOfSpeech.length > 0;
-  if (!correction && !isEstablishedWord && altSet.size === 0 && !text.includes(" ") && text.trim().length >= 3 && text.trim().length <= 40 && /^[a-zA-Z'-]+$/.test(text.trim())) {
+  if (!subtitle && !correction && !isEstablishedWord && altSet.size === 0 && !text.includes(" ") && text.trim().length >= 3 && text.trim().length <= 40 && /^[a-zA-Z'-]+$/.test(text.trim())) {
     try {
       const suggestCorr = await findSuggestCorrection(text.trim());
       if (suggestCorr && suggestCorr.toLowerCase() !== text.trim().toLowerCase()) {
@@ -485,7 +505,7 @@ async function translate(text, target, srcLang = "auto", context = "", requested
   }
 
   // If word was a typo and dictionary had no POS or alternatives, fetch dictionary for the corrected word!
-  if (correction && partsOfSpeech.length === 0) {
+  if (!subtitle && correction && partsOfSpeech.length === 0) {
     try {
       const corrDictUrl =
         "https://translate.googleapis.com/translate_a/single?client=gtx&sl=en&tl=" +
@@ -514,7 +534,7 @@ async function translate(text, target, srcLang = "auto", context = "", requested
   }
 
   // Fallback dictionary for non-English words if dictionary was empty
-  if (partsOfSpeech.length === 0 && !/^en(?:-|$)/i.test(detected) && !text.includes(" ") && text.trim().length <= 35) {
+  if (!subtitle && partsOfSpeech.length === 0 && !/^en(?:-|$)/i.test(detected) && !text.includes(" ") && text.trim().length <= 35) {
     try {
       const enDictUrl =
         "https://translate.googleapis.com/translate_a/single?client=gtx&sl=auto&tl=en&dt=bd&q=" +
@@ -1882,11 +1902,17 @@ function sharedTranslation(msg, sender) {
       pending.meaning = meaning;
       for (const notify of pending.listeners) notify(meaning);
     };
-    pending.task = translate(msg.text, msg.target, msg.srcLang, msg.context, msg.provider, msg.preload === true, onMeaning)
+    // A click can join a preload, so both need the same short dictionary deadlines.
+    const subtitle = Boolean(msg.previewToken || msg.preload) && !/\s/.test(msg.text.trim());
+    if (subtitle && msg.preload && msg.provider === "wordtap") {
+      onMeaning.clicked = new Promise(resolve => { pending.promote = resolve; });
+    }
+    pending.task = translate(msg.text, msg.target, msg.srcLang, msg.context, msg.provider, msg.preload === true, onMeaning, false, subtitle)
       .then(result => ({ ...result, ok: true, translation: result.text }))
       .finally(() => pendingTranslations.delete(key));
     pendingTranslations.set(key, pending);
   }
+  if (msg.previewToken) pending.promote?.();
   if (msg.previewToken && sender?.tab?.id != null) {
     const notify = meaning => {
       chrome.tabs.sendMessage(sender.tab.id, {

@@ -127,7 +127,7 @@
         }
         if (callback) callback(response);
       });
-    } catch (_) {}
+    } catch (_) { callback?.(null); }
   }
 
   // ---------- Settings ----------
@@ -1692,7 +1692,10 @@
   }
 
   function remember(entries) {
-    for (const [key, meaning] of entries) hints[key] = meaning;
+    for (const [key, meaning] of entries) {
+      hints[key] = meaning;
+      if (pendingPreview?.key === key) pendingPreview.render(meaning, true);
+    }
     safeSendMessage({ type: "subtitle:hints", entries }, () => {});
   }
 
@@ -1867,10 +1870,17 @@
     const hit = video && sessionFor(video).results.get(JSON.stringify([message.context, message.text]));
     if (hit && hit.srcLang === message.srcLang) return callback(hit.res);
     const key = hintKey(message.text, message.srcLang);
-    safeSendMessage({ ...message, provider: settings.translationProvider }, res => {
+    // Bound a lost extension message, and ignore a response arriving after expiry.
+    let finished = false;
+    const finish = res => {
+      if (finished) return;
+      finished = true;
+      clearTimeout(timer);
       if (res?.ok && res.text && !/\s/.test(message.text)) remember([[key, res.text]]);
       callback(res);
-    });
+    };
+    const timer = setTimeout(() => finish(null), /\s/.test(message.text.trim()) ? 40000 : 9000);
+    safeSendMessage({ ...message, provider: settings.translationProvider }, finish);
   }
 
   if (isContextValid()) {
@@ -1906,20 +1916,25 @@
     const previewToken = Date.now() + "-" + token;
     pendingPreview = {
       id: previewToken,
-      render(meaning) {
-        if (token !== tipToken || !meaning || tip.dataset.editing) return;
+      key: hintKey(text, detectedSrc),
+      render(meaning, hint = false) {
+        if (token !== tipToken || !meaning || tip.dataset.editing || (hint && quick)) return;
         quick = meaning;
         trEl.textContent = meaning;
-        setNote("Loading details…", false);
+        setNote(hint ? "Preview · Checking context…" : "Loading details…", false);
         scheduleTipClose();
       },
     };
     subtitleTranslation({ type: "translate", text, target, srcLang: detectedSrc, context: fullLine, previewToken }, (res) => {
       if (pendingPreview?.id === previewToken) pendingPreview = null;
       if (!isContextValid() || token !== tipToken) return;
-      if (!res || !res.ok) {
-        if (quick) return setNote("Preview · Context unavailable", true);
-        showTip(x, y, text, "Translation failed", false, "", false);
+      if (!res?.ok || !res.text?.trim()) {
+        if (quick) {
+          setNote("Preview · Click the word to retry", true);
+          scheduleTipClose();
+          return;
+        }
+        showTip(x, y, text, "Translation unavailable", false, "Click the word to retry", true);
         return;
       }
 

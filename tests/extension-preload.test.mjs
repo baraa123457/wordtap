@@ -14,7 +14,7 @@ function setup() {
     chrome: { runtime: { onMessage: { addListener() {} } }, storage: { local: { get() {} }, onChanged: { addListener() {} } } },
     location: { href: "test" }, document: { querySelectorAll: () => [] },
     preloadReady: true, isContextValid: () => true, findActiveVideo: () => video,
-    setInterval() {}, lineAtTarget() {}, resolveSubtitleLanguage: () => "en",
+    pendingPreview: null, setTimeout, clearTimeout, setInterval() {}, lineAtTarget() {}, resolveSubtitleLanguage: () => "en",
     safeSendMessage(msg, done) { if (msg.type === "subtitle:hints") return;
       sent.push(msg);
       if (msg.type === "subtitle:batch") return done({ ok: true, hints: msg.words.map(w => "hint-" + w) });
@@ -96,7 +96,7 @@ test("late click gets the available meaning before slow enrichment finishes", as
   env.chrome = { tabs: { sendMessage: async (...args) => updates.push(args) } };
   let release;
   env.translate = (...args) => {
-    args.at(-1)("جبل");
+    args[6]("جبل");
     return new Promise(resolve => { release = resolve; });
   };
   const msg = { text: "mountain", srcLang: "en", target: "ar" };
@@ -106,4 +106,20 @@ test("late click gets the available meaning before slow enrichment finishes", as
   assert.equal(updates[0][2].frameId, 5);
   release({ text: "جبل", pos: "noun" });
   assert.equal((await task).pos, "noun");
+});
+
+test("late batch previews reach the selected word and lost replies settle once", () => {
+  const { env } = setup();
+  const updates = [];
+  env.pendingPreview = { key: env.hintKey("disproportionate", "en"), render: value => updates.push(value) };
+  env.remember([[env.hintKey("without", "en"), "بدون"], [env.pendingPreview.key, "غير متناسب"]]);
+  assert.deepEqual(updates, ["غير متناسب"]);
+  let expire, reply;
+  env.setTimeout = cb => { expire = cb; };
+  env.clearTimeout = () => {};
+  env.safeSendMessage = (_, cb) => { reply = cb; };
+  env.subtitleTranslation({text:"disproportionate", srcLang:"en"}, res => updates.push(res));
+  expire();
+  reply({ok:true, text:"late"});
+  assert.deepEqual(updates, ["غير متناسب", null]);
 });
