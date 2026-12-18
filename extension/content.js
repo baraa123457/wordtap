@@ -133,6 +133,8 @@
   // ---------- Settings ----------
   const settings = {
     enabled: true, // master switch
+    translationProvider: "google",
+    subtitlePreload: "smart",
     saveWords: false, // keep every translated word
     translateSaveMode: "manual",
     targetLang: "ar",
@@ -143,6 +145,7 @@
     voiceURI: "",
   };
 
+  let preloadReady = false;
   let savedWordsSet = new Set();
 
   function normWord(w) {
@@ -188,7 +191,10 @@
 
   if (isContextValid() && chrome.storage && chrome.storage.sync) {
     try {
-      chrome.storage.sync.get(settings, (v) => Object.assign(settings, v));
+      chrome.storage.sync.get(settings, (v) => {
+        Object.assign(settings, v);
+        preloadReady = !chrome.runtime.lastError;
+      });
       chrome.storage.onChanged.addListener((changes, area) => {
         if (area === "sync") {
           for (const k in changes) settings[k] = changes[k].newValue;
@@ -1625,6 +1631,136 @@
     seekSavedMoment();
   }
 
+  // Subtitle preloading. Keep speculative results in this tab only.
+  let preloadSession;
+  let busy = false;
+  let nextWarm = 0;
+
+  function sessionFor(video) {
+    const id = JSON.stringify([location.href, video.currentSrc, settings.targetLang, settings.translationProvider, settings.subtitlePreload]);
+    if (preloadSession?.id !== id) {
+      preloadSession = { id, results: new Map(), cues: [], url: "", cursor: 0 };
+    }
+    return preloadSession;
+  }
+
+  function youtubeTrack(session) {
+    const id = extractYouTubeVideoIdFromLocation();
+    if (!id) return;
+    const entry = performance.getEntriesByType("resource").reverse().find(({ name }) => {
+      if (!name.startsWith(location.origin + "/api/timedtext?")) return false;
+      const params = new URL(name).searchParams;
+      return params.get("v") === id && params.get("fmt") === "json3";
+    });
+    if (!entry || entry.name === session.url) return;
+    session.url = entry.name;
+    session.cues = [];
+    session.cursor = 0;
+    fetch(entry.name, { signal: AbortSignal.timeout(8000) })
+      .then(response => response.json())
+      .then(({ events }) => {
+        if (session.url !== entry.name || !Array.isArray(events)) return;
+        session.cues = events.filter(e => e.segs && Number.isFinite(e.tStartMs)).map(e => ({
+          startTime: e.tStartMs / 1000,
+          endTime: (e.tStartMs + (e.dDurationMs || 3000)) / 1000,
+          text: e.segs.map(s => s.utf8 || "").join(""),
+        }));
+      }).catch(() => {}); // Visible captions remain available.
+  }
+
+  function* upcomingLines(cues, time, full, session) {
+    // Reposition on seeks. Full mode wraps around to include earlier cues.
+    let low = 0, high = cues.length;
+    while (low < high) {
+      const mid = (low + high) >>> 1;
+      if (cues[mid].startTime <= time) low = mid + 1;
+      else high = mid;
+    }
+    const start = low && cues[low - 1].endTime > time ? low - 1 : low;
+    if (!cues.length || (!full && start >= cues.length)) return;
+    if (session.start !== start || session.track !== cues) {
+      session.track = cues;
+      session.start = start;
+      session.cursor = start;
+    }
+    const cursor = session.cursor;
+    for (let n = 0; n < Math.min(cues.length, 100); n++) {
+      const i = (cursor + n) % cues.length;
+      const cue = cues[i];
+      if (!full && (i < start || cue.startTime > time + 60)) { session.cursor = start; break; }
+      session.cursor = i;
+      if (!full && cue.endTime <= time) continue;
+      const line = (cue.text || "").replace(/<[^>]+>/g, " ").replace(/\s+/g, " ").trim();
+      if (line) yield line;
+      session.cursor = (i + 1) % cues.length;
+    }
+  }
+
+  function nextWord(line, results) {
+    if (!line || line.length > 500) return;
+    const words = (line.match(/[\p{L}\p{M}\p{N}'’-]+/gu) || [])
+      .map(w => w.replace(/^[-'’]+|[-'’]+$/g, ""))
+      .filter(w => w.length <= 64 && /\p{L}/u.test(w))
+      .sort((a, b) => b.length - a.length);
+    return words.find(w => !results.has(JSON.stringify([line, w])));
+  }
+
+  function preloadTick() {
+    if (!isContextValid() || !settings.enabled || !["smart", "full"].includes(settings.subtitlePreload)) {
+      preloadSession = null;
+      return;
+    }
+    if (!preloadReady || busy || document.hidden || Date.now() < nextWarm) return;
+    const video = findActiveVideo();
+    if (!video || video.ended || video.readyState < 2 || (video.paused && settings.subtitlePreload !== "full")) return;
+    const session = sessionFor(video);
+    if (settings.subtitlePreload === "full" && session.results.size >= 20000) return;
+    const visible = Array.from(document.querySelectorAll(
+      ".caption-visual-line,.ytp-caption-segment,.player-timedtext-text-container,.wordtap-native-cue,.vjs-text-track-cue,.atvwebplayersdk-captions-text,.dss-subtitle-renderer-cue,[data-purpose='captions-cue-text'],.c-video-captions-container,.rc-Phrase,.shaka-text-container,.jw-text-track-cue"
+    )).filter(el => el.getClientRects().length).slice(0, 5).map(lineAtTarget);
+    const tracks = Array.from(video.textTracks).filter(t => ["captions", "subtitles"].includes(t.kind));
+    const track = tracks.find(t => t.mode === "showing") || tracks.find(t => t.mode === "hidden" && t.activeCues?.length);
+    if (!track && !visible.length && !session.cues.length) return;
+    if (!track && visible.length && location.hostname === "www.youtube.com") youtubeTrack(session);
+    const cues = track?.cues || session.cues;
+    const full = settings.subtitlePreload === "full";
+    const lines = upcomingLines(cues, video.currentTime, full, session);
+    // Alternate so fast-changing captions cannot starve upcoming words.
+    for (const source of session.lookAhead ? [lines, visible] : [visible, lines]) {
+      for (const context of source) {
+        const text = nextWord(context, session.results);
+        if (!text) continue;
+        const srcLang = resolveSubtitleLanguage(context);
+        const key = JSON.stringify([context, text]);
+        session.lookAhead = !session.lookAhead;
+        busy = true;
+        nextWarm = Date.now() + 1600;
+        safeSendMessage({ type: "translate", preload: true, text, context, srcLang,
+          target: settings.targetLang, provider: settings.translationProvider }, res => {
+          busy = false;
+          if (!res?.ok || (settings.translationProvider === "wordtap" && res.provider !== "wordtap")) {
+            session.results.set(key, null); // Skip failed words without serving a fallback as WordTap.
+            nextWarm = Date.now() + 15000;
+            return;
+          }
+          session.results.set(key, { srcLang, res });
+          if (session.results.size > (full ? 20000 : 500)) session.results.delete(session.results.keys().next().value);
+        });
+        return;
+      }
+    }
+    nextWarm = Date.now() + 1000;
+  }
+  setInterval(preloadTick, 500);
+
+  function subtitleTranslation(message, callback) {
+    nextWarm = Date.now() + 3000;
+    const video = findActiveVideo();
+    const hit = video && sessionFor(video).results.get(JSON.stringify([message.context, message.text]));
+    if (hit && hit.srcLang === message.srcLang) return callback(hit.res);
+    safeSendMessage(message, callback);
+  }
+
   function translateAndShowSubtitleTip(x, y, text, fullLine) {
     const target = settings.targetLang;
     const token = ++tipToken;
@@ -1644,7 +1780,7 @@
 
     showTip(x, y, text, "…", false, "", false, detectedSrc !== "auto" ? detectedSrc : undefined);
 
-    safeSendMessage({ type: "translate", text, target, srcLang: detectedSrc, context: fullLine }, (res) => {
+    subtitleTranslation({ type: "translate", text, target, srcLang: detectedSrc, context: fullLine }, (res) => {
       if (!isContextValid() || token !== tipToken) return;
       if (!res || !res.ok) {
         showTip(x, y, text, "Translation failed", false, "", false);

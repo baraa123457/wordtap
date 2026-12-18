@@ -162,7 +162,7 @@ async function lookupEnglishPos(text, language) {
   }
 }
 
-async function translate(text, target, srcLang = "auto", context = "", requestedProvider = null) {
+async function translate(text, target, srcLang = "auto", context = "", requestedProvider = null, preload = false) {
   let provider = requestedProvider;
   if (!provider) {
     const s = await chrome.storage.sync.get({ translationProvider: "google" }).catch(() => ({}));
@@ -209,15 +209,15 @@ async function translate(text, target, srcLang = "auto", context = "", requested
             provider: body.provider || "google",
           };
           // Do not cache a fallback under the selected native provider's namespace.
-          if (result.provider === "wordtap") persistCacheEntry(key, result);
+          if (!preload && result.provider === "wordtap") persistCacheEntry(key, result);
           return result;
         }
       }
     } catch (error) {
       console.warn("WordTap gateway unavailable; using local provider fallback:", error);
     }
-    try { return await translate(text, target, sl, context, "google"); }
-    catch (_) { return translate(text, target, sl, context, "udictionary"); }
+    try { return await translate(text, target, sl, context, "google", preload); }
+    catch (_) { return translate(text, target, sl, context, "udictionary", preload); }
   }
 
   // -------------------------------------------------------------------------
@@ -303,7 +303,7 @@ async function translate(text, target, srcLang = "auto", context = "", requested
           provider: "udictionary",
         };
 
-        persistCacheEntry(key, result);
+        if (!preload) persistCacheEntry(key, result);
         return result;
       }
     } catch (e) {
@@ -530,7 +530,7 @@ async function translate(text, target, srcLang = "auto", context = "", requested
     provider: actualProvider,
   };
 
-  persistCacheEntry(key, result);
+  if (!preload) persistCacheEntry(key, result);
   return result;
 }
 
@@ -1975,7 +1975,7 @@ chrome.runtime.onMessage.addListener((msg, sender, sendResponse) => {
     }
     case "translate":
       return reply(
-        translate(msg.text, msg.target, msg.srcLang, msg.context, msg.provider).then((r) => ({
+        translate(msg.text, msg.target, msg.srcLang, msg.context, msg.provider, msg.preload === true).then((r) => ({
           ok: true,
           ...r,
           translation: r.text,

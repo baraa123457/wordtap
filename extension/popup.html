@@ -1546,6 +1546,14 @@
             </div>
           </div>
 
+          <label for="subtitlePreload" class="card-title">Subtitle preloading</label>
+          <select id="subtitlePreload" class="field" style="height:34px;">
+              <option value="off">Off</option>
+              <option value="smart">Smart · Next 60 seconds</option>
+              <option value="full">Full video</option>
+          </select>
+          <p style="font-size:11.5px;color:var(--muted);margin:6px 0 12px;">Sends words and subtitle lines to your provider before you click. Full video can use many requests. With no accessible track, only visible captions preload.</p>
+
           <div class="card-title">Selection Trigger</div>
           <p style="font-size:11.5px;color:var(--muted);margin-bottom:6px;">When you select text on a webpage:</p>
           <div class="select-wrap" style="max-width:100%;margin-bottom:12px;">
