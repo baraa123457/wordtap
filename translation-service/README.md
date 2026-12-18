@@ -73,10 +73,23 @@ replace the richer existing dictionary until a human quality review.
 
 ## Deploying online with Vercel
 
-The existing Next.js endpoint continues to live on Vercel. This separate engine
-is intended for a long-running CPU process (not a Vercel function that reloads
-weights on cold starts). The existing Vercel project's root is `web`; the
-Python service is not packaged into that web deployment.
+The existing Next.js project root is `web`. A serverless pilot now packages
+both verified INT8 models at build time (one Python function per direction).
+Model packs are versioned in the `translation-models-v1` GitHub release,
+verified against pinned SHA-256 digests, and extracted outside the public directory.
+Each Python function loads only its own model on its first authorized request.
+Cold starts can be slower than a long-running CPU process.
+
+The Next.js `/api/translate` route authenticates to the native functions using
+a server-only dedicated `WORDTAP_TRANSLATION_NATIVE_TOKEN` (32+ random ASCII
+characters), or a domain-separated MAC derived from the existing server-only
+`CRON_SECRET`. The cron secret itself is never sent. The functions reject
+unauthenticated POSTs, and only report health on GET. If neither secret is
+configured, they fail closed. Use `/api/translate?provider=wordtap&src=en&target=ar&text=Hello`
+to test independent inference explicitly; normal Google translation remains
+the default until the quality gate is met.
+
+### Optional: external long-running CPU host
 
 If you later have a trusted CPU host, build the provided Dockerfile:
 
@@ -95,7 +108,7 @@ server-side environment variables to Vercel (and redeploy):
 - `WORDTAP_TRANSLATION_MODE=prefer-phrases` (optional; omit during evaluation)
 - `WORDTAP_TRANSLATION_CACHE_VERSION=opus-int8-v1` (bump when changing weights)
 
-When URL and token are absent, all existing behavior stays unchanged.
+When URL and token are absent in Vercel production, explicit pilot requests use the native functions if configured. Normal requests retain the existing default unless prefer-phrases mode is enabled.
 The optional prefer-phrases mode routes only supported, explicitly selected
 English/Arabic phrases to the independent engine. Arabic-only script can be
 detected safely for Arabic-to-English requests; unknown Latin-script languages

@@ -1,4 +1,5 @@
 /** Server-only adapter for WordTap's private English/Arabic inference service. */
+import { createHmac } from "node:crypto";
 type WordTapLanguage = "en" | "ar";
 export type WordTapPair = { source: WordTapLanguage; target: WordTapLanguage };
 
@@ -8,6 +9,10 @@ type EngineEnv = {
   WORDTAP_TRANSLATION_MODE?: string;
   WORDTAP_TRANSLATION_CACHE_VERSION?: string;
   NODE_ENV?: string;
+  VERCEL_ENV?: string;
+  VERCEL_URL?: string;
+  CRON_SECRET?: string;
+  WORDTAP_TRANSLATION_NATIVE_TOKEN?: string;
 };
 
 function language(code: string): WordTapLanguage | null {
@@ -35,27 +40,52 @@ export function preferWordTap(
 ): boolean {
   // Start with full phrases only. Single-word dictionary/POS and context-dependent
   // lookups remain on the existing provider until the independent engine is validated.
+  const pair = wordTapPair(text, src, target);
   return env.WORDTAP_TRANSLATION_MODE === "prefer-phrases" &&
     provider === "google" && !apiKey && /\s/u.test(text.trim()) &&
     (!context.trim() || context.trim() === text.trim()) &&
-    Boolean(wordTapPair(text, src, target) && engineConfig(env));
+    Boolean(pair && engineConfig(pair, env));
 }
 
-function engineConfig(env: EngineEnv) {
+function engineConfig(pair: WordTapPair, env: EngineEnv) {
   const raw = env.WORDTAP_TRANSLATION_URL?.trim();
   const token = env.WORDTAP_TRANSLATION_TOKEN?.trim();
-  if (!raw || !token || token.length < 32 || /\s/.test(token)) return null;
-  try {
-    const url = new URL(raw);
-    const loopback = ["localhost", "127.0.0.1", "[::1]"].includes(url.hostname);
-    if (url.protocol !== "https:" &&
-      !(url.protocol === "http:" && loopback && env.NODE_ENV !== "production")) return null;
-    if (url.username || url.password || url.search || url.hash || url.pathname !== "/") return null;
-    url.pathname = "/translate";
-    return { url: url.toString(), token };
-  } catch {
+  // A separately hosted service (including local development) takes precedence.
+  if (raw || token) {
+    if (!raw || !token || token.length < 32 || /\s/.test(token)) return null;
+    try {
+      const url = new URL(raw);
+      const loopback = ["localhost", "127.0.0.1", "[::1]"].includes(url.hostname);
+      if (url.protocol !== "https:" &&
+          !(url.protocol === "http:" && loopback && env.NODE_ENV !== "production")) return null;
+      if (url.username || url.password || url.search || url.hash || url.pathname !== "/") return null;
+      url.pathname = "/translate";
+      return { url: url.toString(), token, timeout: 4500 };
+    } catch {
+      return null;
+    }
+  }
+
+  // Vercel native functions are only invoked from trusted, fixed deployment origins.
+  // Never send the cron secret itself. Use a domain-separated MAC as a private service token.
+  const dedicated = env.WORDTAP_TRANSLATION_NATIVE_TOKEN?.trim();
+  const cron = env.CRON_SECRET?.trim();
+  const nativeToken = dedicated && dedicated.length >= 32 && /^[\x21-\x7e]+$/.test(dedicated)
+    ? dedicated : cron ? createHmac("sha256", cron).update("wordtap-native-translation-v1").digest("hex") : null;
+  if (!nativeToken) return null;
+  let origin: string;
+  if (env.VERCEL_ENV === "production") {
+    origin = "https://wordtap.tech";
+  } else if (env.VERCEL_ENV === "preview" && /^[a-z0-9-]+\.vercel\.app$/i.test(env.VERCEL_URL || "")) {
+    origin = `https://${env.VERCEL_URL}`;
+  } else {
     return null;
   }
+  return {
+    url: `${origin}/api/wordtap-${pair.source}-${pair.target}`,
+    token: nativeToken,
+    timeout: 15000,
+  };
 }
 
 export function wordTapCacheKey(text: string, pair: WordTapPair, env: EngineEnv = process.env): string {
@@ -68,7 +98,7 @@ export async function translateWithWordTap(
   text: string, pair: WordTapPair, env: EngineEnv = process.env,
   fetcher: typeof fetch = fetch,
 ) {
-  const config = engineConfig(env);
+  const config = engineConfig(pair, env);
   if (!config || !text.trim() || text.length > 2000) return null;
   try {
     const response = await fetcher(config.url, {
@@ -77,7 +107,7 @@ export async function translateWithWordTap(
       body: JSON.stringify({ text, source: pair.source, target: pair.target }),
       cache: "no-store",
       redirect: "error",
-      signal: AbortSignal.timeout(4500),
+      signal: AbortSignal.timeout(config.timeout),
     });
     if (!response.ok) return null;
     const result: unknown = await response.json();

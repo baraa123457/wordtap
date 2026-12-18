@@ -1,3 +1,4 @@
+import { createHmac } from "node:crypto";
 import { describe, expect, it, vi } from "vitest";
 import { preferWordTap, translateWithWordTap, wordTapCacheKey, wordTapPair } from "./wordtap-translator";
 
@@ -54,6 +55,21 @@ describe("WordTap translation pilot", () => {
     expect(badHttp).not.toHaveBeenCalled();
     const rejected = vi.fn(async () => { throw new Error("network error"); });
     expect(await translateWithWordTap("Hello", pair, env, rejected)).toBeNull();
+  });
+
+  it("routes Vercel production to direction-specific Python functions with a derived token", async () => {
+    const fetcher = vi.fn(async () => Response.json({
+      translation: "مرحبا", source: "en", target: "ar", engine: "opus-mt-int8",
+    }));
+    const nativeEnv = { VERCEL_ENV: "production", CRON_SECRET: "fixture-cron-secret" };
+    const expectedToken = createHmac("sha256", nativeEnv.CRON_SECRET).update("wordtap-native-translation-v1").digest("hex");
+    expect(await translateWithWordTap("Hello", pair, nativeEnv, fetcher)).toMatchObject({ provider: "wordtap" });
+    expect(fetcher).toHaveBeenCalledWith("https://wordtap.tech/api/wordtap-en-ar", expect.objectContaining({
+      headers: { "Content-Type": "application/json", Authorization: `Bearer ${expectedToken}` },
+    }));
+    expect(fetcher.mock.calls).toHaveLength(1);
+    expect(await translateWithWordTap("Hello", pair, { VERCEL_ENV: "production" }, fetcher)).toBeNull();
+    expect(fetcher.mock.calls).toHaveLength(1);
   });
 
   it("does not mix cache keys across case, direction or model version", () => {

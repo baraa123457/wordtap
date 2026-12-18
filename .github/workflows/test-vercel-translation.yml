@@ -1,0 +1,103 @@
+name: Verify Vercel native translation deployment
+on:
+  push:
+    branches: [feat/wordtap-vercel-translation, main]
+    paths:
+      - 'web/api/wordtap-*.py'
+      - 'web/wordtap_native_runtime.py'
+      - 'web/scripts/fetch-wordtap-models.mjs'
+      - 'web/requirements.txt'
+      - 'web/tests-native/**'
+      - 'web/src/lib/wordtap-translator*'
+      - 'web/vercel.json'
+      - '.github/workflows/test-vercel-translation.yml'
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  verify:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    defaults:
+      run:
+        working-directory: web
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+          cache: npm
+          cache-dependency-path: web/package-lock.json
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - run: npm ci
+      - run: npm run typecheck
+      - run: npx eslint src/lib/wordtap-translator.ts src/lib/wordtap-translator.test.ts scripts/fetch-wordtap-models.mjs --max-warnings=0
+      - run: npx vitest run src/lib/wordtap-translator.test.ts
+      - run: python -m unittest discover -s tests-native -v
+      - run: node scripts/fetch-wordtap-models.mjs
+      - name: Measure runtime-only function packages and run both real models
+        env:
+          HF_HUB_OFFLINE: '1'
+          TRANSFORMERS_OFFLINE: '1'
+        run: |
+          set -euo pipefail
+          python -m venv /tmp/wt-runtime
+          /tmp/wt-runtime/bin/pip install -r requirements.txt
+          /tmp/wt-runtime/bin/python - <<'PY'
+          from pathlib import Path
+          import site, time
+          from wordtap_native_runtime import DirectionModel
+          def size(path):
+              return sum(p.stat().st_size for p in path.rglob("*") if p.is_file())
+          deps = size(Path(site.getsitepackages()[0]))
+          for source, target, text in (("en","ar","I am learning English."), ("ar","en","أنا أتعلم اللغة الإنجليزية.")):
+              models = Path("wordtap-models") / f"{source}-{target}"
+              total = deps + size(models)
+              print(f"{source}-{target}: runtime and model estimate {total / 1024**2:.1f} MiB")
+              # Leave space for Vercel's Python runtime and other files.
+              assert total < 450 * 1024**2, "Model + dependencies too large for Python Functions"
+              t = time.perf_counter()
+              engine = DirectionModel(source, target, models)
+              cold = time.perf_counter() - t
+              result = engine.translate(text)
+              print(f"cold model load {cold:.2f} seconds; {source}-{target}: {result}")
+              assert result and result != text
+              del engine
+          PY
+  live:
+    if: github.ref == 'refs/heads/main'
+    needs: verify
+    runs-on: ubuntu-latest
+    timeout-minutes: 8
+    steps:
+      - name: Confirm both authenticated model functions are live on the WordTap domain
+        run: |
+          python - <<'PY'
+          import json, time, urllib.request, urllib.parse, urllib.error
+          origin = "https://wordtap.tech"
+          for i in range(24):
+              try:
+                  for src, dst in (("en","ar"), ("ar","en")):
+                      with urllib.request.urlopen(f"{origin}/api/wordtap-{src}-{dst}", timeout=15) as result:
+                          body = json.load(result)
+                          assert body["ready"] and body["engine"] == "opus-mt-int8"
+                  break
+              except Exception:
+                  if i == 23: raise
+                  time.sleep(10)
+          for src, dst, text in (("en","ar","I am learning English."), ("ar","en","أنا أتعلم اللغة الإنجليزية.")):
+              req = urllib.request.Request(f"{origin}/api/wordtap-{src}-{dst}", data=b"{}", headers={"Content-Type":"application/json"})
+              try:
+                  urllib.request.urlopen(req, timeout=15)
+                  raise AssertionError("Private function must reject unauthenticated inference")
+              except urllib.error.HTTPError as error:
+                  assert error.code == 401, error.code
+              params = urllib.parse.urlencode({"provider":"wordtap","src":src,"target":dst,"text":text})
+              with urllib.request.urlopen(f"{origin}/api/translate?{params}", timeout=35) as result:
+                  body = json.load(result)
+                  assert body.get("provider") == "wordtap" and body.get("engine") == "opus-mt-int8"
+                  assert body.get("translation") and body.get("detectedSrcLang") == src
+                  print(f"{src} → {dst}: {body['translation']}")
+          PY
