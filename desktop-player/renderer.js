@@ -1952,7 +1952,7 @@
     const sourceToUse = sourceLang;
     requestWord.src = sourceToUse; requestWord.target = langToUse;
     const providerToUse = translationProvider;
-    const cacheKey = `${providerToUse === 'google' ? '' : providerToUse + '|'}${sourceToUse}|${langToUse}|${rawWord.trim()}`;
+    const cacheKey = `${providerToUse === 'google' ? '' : providerToUse === 'wordtap' ? 'wordtap-quality-v2|' : providerToUse + '|'}${sourceToUse}|${langToUse}|${rawWord.trim()}`;
 
     // Tier 1: Check in-memory & persistent translation cache (0ms lookup, 0 API calls)
     if (translationCache.has(cacheKey)) {

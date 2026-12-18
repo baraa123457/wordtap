@@ -34,6 +34,31 @@ export function wordTapPair(text: string, src: string, target: string): WordTapP
   return source && destination && source !== destination ? { source, target: destination } : null;
 }
 
+/** OPUS-MT is a sentence translator, not a bilingual dictionary. Use dictionary
+ * providers for isolated words, short fragments and context-sensitive selections. */
+export function needsDictionary(text: string, context = ""): boolean {
+  const clean = text.trim();
+  return (!!context.trim() && context.trim() !== clean) ||
+    !/\s/u.test(clean) ||
+    (clean.split(/\s+/u).length <= 3 && !/[.!?؟。]$/u.test(clean));
+}
+
+/** Cheap rejection checks, not a semantic accuracy score. A rejected result is
+ * treated as unavailable and never shown or cached as a WordTap translation. */
+export function usableWordTapOutput(text: string, pair: WordTapPair, output: string): boolean {
+  const clean = output.normalize("NFKC").trim();
+  if (!clean || /[\uFFFD]|<unk>|<pad>|<\/s>/iu.test(clean)) return false;
+  const input = text.normalize("NFKC").trim();
+  if (!/\p{L}/u.test(input)) return true; // allow numbers and punctuation-only inputs
+  // A greeting or ordinary sentence should not suddenly turn into numeric tokens.
+  if (!/\p{N}/u.test(input) && /\p{N}/u.test(clean)) return false;
+  if (input.toLocaleLowerCase() === clean.toLocaleLowerCase()) return false;
+  const letters = clean.match(/\p{L}/gu) || [];
+  const script = pair.target === "ar" ? /\p{Script=Arabic}/u : /\p{Script=Latin}/u;
+  const targetLetters = letters.filter((letter) => script.test(letter)).length;
+  return targetLetters > 0 && targetLetters * 2 >= letters.length;
+}
+
 export function preferWordTap(
   text: string, src: string, target: string, provider: string, context: string, apiKey: string,
   env: EngineEnv = process.env,
@@ -42,8 +67,7 @@ export function preferWordTap(
   // lookups remain on the existing provider until the independent engine is validated.
   const pair = wordTapPair(text, src, target);
   return env.WORDTAP_TRANSLATION_MODE === "prefer-phrases" &&
-    provider === "google" && !apiKey && /\s/u.test(text.trim()) &&
-    (!context.trim() || context.trim() === text.trim()) &&
+    provider === "google" && !apiKey && !needsDictionary(text, context) &&
     Boolean(pair && engineConfig(pair, env));
 }
 
@@ -90,7 +114,7 @@ function engineConfig(pair: WordTapPair, env: EngineEnv) {
 
 export function wordTapCacheKey(text: string, pair: WordTapPair, env: EngineEnv = process.env): string {
   // Case-sensitive and separate from Google; changing the deployed model can bump the version.
-  return JSON.stringify(["wordtap", env.WORDTAP_TRANSLATION_CACHE_VERSION || "opus-int8-v1",
+  return JSON.stringify(["wordtap", "quality-v2", env.WORDTAP_TRANSLATION_CACHE_VERSION || "opus-int8-v1",
     pair.source, pair.target, text.trim()]);
 }
 
@@ -112,7 +136,7 @@ export async function translateWithWordTap(
     if (!response.ok) return null;
     const result: unknown = await response.json();
     if (!result || typeof result !== "object" || !("translation" in result) ||
-        typeof result.translation !== "string" || !result.translation.trim() ||
+        typeof result.translation !== "string" || !usableWordTapOutput(text, pair, result.translation) ||
         !("source" in result) || result.source !== pair.source ||
         !("target" in result) || result.target !== pair.target ||
         !("engine" in result) || result.engine !== "opus-mt-int8") return null;

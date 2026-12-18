@@ -15,8 +15,8 @@ const entry = { text: 'hello', translation: 'مرحبا', lang: 'ar', src: 'en',
 const key = 'en|ar|hello';
 const response = (data, status = 200) => Response.json(data, { status });
 
-async function harness(fetcher = async () => { throw new Error('offline'); }) {
-  const values = {};
+async function harness(fetcher = async () => { throw new Error('offline'); }, initial = {}) {
+  const values = structuredClone(initial);
   const local = {
     async get(keys) {
       if (typeof keys === 'string') return { [keys]: structuredClone(values[keys]) };
@@ -152,14 +152,28 @@ test('WordTap selection calls the shared gateway and caches only actual WordTap 
     assert.equal(url, 'https://wordtap.test/api/translate');
     return response({ translation: 'مرحبا', provider: engine, detectedSrcLang: 'en', partsOfSpeech: ['noun'] });
   });
-  const first = await api.translate('hello', 'ar', 'en', '', 'wordtap');
+  const first = await api.translate('I am learning English.', 'ar', 'en', '', 'wordtap');
   assert.equal(first.provider, 'google');
   engine = 'wordtap';
-  const second = await api.translate('hello', 'ar', 'en', '', 'wordtap');
+  const second = await api.translate('I am learning English.', 'ar', 'en', '', 'wordtap');
   assert.equal(second.provider, 'wordtap');
   assert.equal(requests.length, 2);
   assert.equal(requests[0].body.provider, 'wordtap');
-  const cached = await api.translate('hello', 'ar', 'en', '', 'wordtap');
+  const cached = await api.translate('I am learning English.', 'ar', 'en', '', 'wordtap');
   assert.equal(cached.provider, 'wordtap');
   assert.equal(requests.length, 2);
+});
+
+
+test('old WordTap cache cannot return corrupted hello translation after upgrade', async () => {
+  const staleKey = 'v5|' + JSON.stringify(['wordtap', 'en', 'ar', 'hello', '']);
+  let calls = 0;
+  const { api } = await harness(async () => {
+    calls++;
+    return response({ translation: 'مرحبا', provider: 'google', detectedSrcLang: 'en', partsOfSpeech: ['interjection'] });
+  }, { tr_cache: { [staleKey]: { text: '1 - ف 1', provider: 'wordtap' } } });
+  const result = await api.translate('hello', 'ar', 'en', '', 'wordtap');
+  assert.equal(result.text, 'مرحبا');
+  assert.equal(result.provider, 'google');
+  assert.equal(calls, 1);
 });
