@@ -51,3 +51,7 @@ Thumbs.db
 web/supabase/.temp/
 .vercel/
 web/public/wordtap-extension.zip
+
+# Native offline runtime build outputs
+desktop-player/offline-runtime-build/
+desktop-player/offline-runtime-dist/

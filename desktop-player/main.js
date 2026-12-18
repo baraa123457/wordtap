@@ -177,7 +177,12 @@ if (!fs.existsSync(DATA_DIR)) {
 }
 const SAVED_WORDS_FILE = path.join(DATA_DIR, 'saved_words.json');
 const CONFIG_FILE = path.join(DATA_DIR, 'config.json');
-const offlineTranslator = require('./offline-translation').createOfflineTranslator(path.join(DATA_DIR, 'offline-translation'));
+const offlineRuntime = app.isPackaged
+  ? path.join(process.resourcesPath, 'offline-runtime')
+  : path.join(__dirname, 'offline-runtime-dist', 'wordtap-offline');
+const offlineTranslator = require('./offline-translation').createOfflineTranslator(
+  path.join(DATA_DIR, 'offline-translation'), undefined, offlineRuntime
+);
 
 function cleanPath(p) {
   if (!p) return '';
@@ -1717,3 +1722,4 @@ secureHandle('vlsub:download', async (_event, params) => {
     return { ok: false, error: err.message };
   }
 });
+

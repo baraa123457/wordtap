@@ -214,28 +214,54 @@
   const offlinePackButton = document.getElementById('btn-offline-pack');
   const offlinePackStatus = document.getElementById('offline-pack-status');
   let offlinePackDownloading = false;
+  let offlineStatusRequest = 0;
+  let offlineInstallError = '';
   async function updateOfflinePackStatus() {
     if (!offlinePackButton || offlinePackDownloading) return;
+    const request = ++offlineStatusRequest;
     const language = targetLang;
     const source = sourceLang;
-    if (source === "auto") { offlinePackButton.disabled = true; offlinePackStatus.textContent = "Select an explicit subtitle language to download a pack."; return; }
-    const result = await window.WordTapAPI.offlineStatus(language, source).catch(() => ({ready:false}));
-    if (language !== targetLang || source !== sourceLang || offlinePackDownloading) return;
-    offlinePackButton.disabled = result.ready || !navigator.onLine;
-    offlinePackButton.textContent = result.ready ? 'Ready' : 'Download pack';
-    offlinePackStatus.textContent = result.ready ? 'Offline translation ready for this language pair.' : 'Download once while online (Python 3.11 recommended).';
+    offlinePackButton.disabled = true;
+    if (source === 'auto' || source === language) {
+      offlinePackButton.textContent = 'Download pack';
+      offlinePackStatus.textContent = source === 'auto'
+        ? 'Select a specific subtitle language to use offline translation.'
+        : 'No offline language pack is needed for the same language.';
+      return;
+    }
+    offlinePackButton.textContent = 'Testing...';
+    offlinePackStatus.textContent = 'Checking the local translation engine and model...';
+    const result = await window.WordTapAPI.offlineStatus(language, source).catch(() => ({
+      ready:false, code:'engine_failed', error:'Cannot contact the offline engine.'
+    }));
+    if (request !== offlineStatusRequest || language !== targetLang || source !== sourceLang || offlinePackDownloading) return;
+    offlinePackButton.disabled = navigator.onLine === false || result.code === 'runtime_missing';
+    offlinePackButton.textContent = result.ready ? 'Test / repair' : result.code === 'pack_missing' ? 'Download pack' : 'Repair pack';
+    if (result.code === 'runtime_missing') offlinePackButton.textContent = 'Update required';
+    offlinePackStatus.textContent = result.ready
+      ? 'Offline translation verified for this language pair.'
+      : (offlineInstallError || result.error || 'Download the offline language pack while online.');
   }
   offlinePackButton?.addEventListener('click', async () => {
-    if (offlinePackDownloading || !navigator.onLine) return;
+    if (offlinePackDownloading || navigator.onLine === false) return;
     offlinePackDownloading = true;
-    offlinePackButton.disabled = true; offlinePackButton.textContent = 'Downloading...';
-    offlinePackStatus.textContent = 'Installing local translation engine and language model. Keep WordTap open.';
+    ++offlineStatusRequest;
+    offlineInstallError = '';
+    offlinePackButton.disabled = true; offlinePackButton.textContent = 'Checking / downloading...';
+    offlinePackStatus.textContent = 'Verifying the model and downloading any missing or damaged language packs. Keep WordTap open.';
+    const language = targetLang, source = sourceLang;
     try {
-      const result = await window.WordTapAPI.installOfflinePack(targetLang, sourceLang);
-      offlinePackStatus.textContent = result.ok ? 'Language pack ready.' : result.error;
-      if (!result.ok) showToast(result.error);
-    } catch { offlinePackStatus.textContent = 'Download failed. Please retry online.'; }
-    finally { offlinePackDownloading = false; updateOfflinePackStatus(); }
+      const result = await window.WordTapAPI.installOfflinePack(language, source);
+      if (!result.ok) {
+        offlineInstallError = result.error || 'Offline pack setup failed.';
+        showToast(offlineInstallError);
+      }
+    } catch { offlineInstallError = 'Download failed. Please retry online.'; }
+    finally {
+      if (language !== targetLang || source !== sourceLang) offlineInstallError = '';
+      offlinePackDownloading = false;
+      updateOfflinePackStatus();
+    }
   });
 
   // Persistent client-side translation cache
@@ -1998,10 +2024,12 @@
     }
 
     let offlineResult = false;
+    let offlineFailure = '';
     if (!fetchSuccess && activeWordData === requestWord) {
       popoverTranslationAr.textContent = 'Translating on this device...';
       const local = await window.WordTapAPI.translateOffline(rawWord, langToUse, sourceToUse).catch(() => null);
       if (local?.ok && local.translation) { translation = local.translation; fetchSuccess = true; offlineResult = true; }
+      else { offlineFailure = local?.error || 'Offline translation engine could not respond. Please retry.'; }
     }
     if (activeWordData !== requestWord) return;
     if (fetchSuccess && translation) {
@@ -2017,7 +2045,11 @@
         saveActiveWord(true);
       }
     } else {
-      popoverTranslationAr.textContent = 'Translation unavailable. Download an offline language pack in Options while online.';
+      popoverWordPos.textContent = 'Offline translation unavailable';
+      popoverTranslationAr.textContent = offlineFailure || 'Translation unavailable. Please retry.';
+      if (langToUse === targetLang && sourceToUse === sourceLang && offlinePackStatus) {
+        offlinePackStatus.textContent = popoverTranslationAr.textContent;
+      }
     }
 
     schedulePopoverClose(AUTO_CLOSE_DELAY_MS);
@@ -4178,7 +4210,7 @@
     if (btnModeSubs) btnModeSubs.addEventListener('click', () => setSaveMode('subtitles_only'));
     if (btnModeAuto) btnModeAuto.addEventListener('click', () => setSaveMode('auto'));
 
-    optSourceLang?.addEventListener('change', () => { sourceLang = optSourceLang.value; window.WordTapAPI.saveConfig({sourceLang}); updateOfflinePackStatus(); });
+    optSourceLang?.addEventListener('change', () => { sourceLang = optSourceLang.value; offlineInstallError = ''; window.WordTapAPI.saveConfig({sourceLang}); updateOfflinePackStatus(); });
     if (optTargetLang) {
       optTargetLang.addEventListener('change', (e) => {
         targetLang = e.target.value;

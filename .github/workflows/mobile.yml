@@ -1,0 +1,80 @@
+name: WordTap mobile
+on:
+  pull_request:
+    paths:
+      - 'mobile/**'
+      - '.github/workflows/mobile.yml'
+  workflow_dispatch:
+permissions:
+  contents: read
+concurrency:
+  group: mobile-${{ github.ref }}
+  cancel-in-progress: true
+jobs:
+  checks:
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: mobile
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '24'
+          cache: npm
+          cache-dependency-path: mobile/package-lock.json
+      - run: npm ci
+      - run: npm run typecheck
+      - run: npm test
+      - run: npx expo prebuild --clean --no-install
+      - run: node tests/check-native.cjs
+      - run: npx expo export --platform android --output-dir dist/android
+      - run: npx expo export:embed --platform ios --entry-file index.share.js --bundle-output /tmp/share.jsbundle --assets-dest /tmp/share-assets --dev false
+  android-test-apk:
+    needs: checks
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: mobile
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '24'
+          cache: npm
+          cache-dependency-path: mobile/package-lock.json
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
+      - run: npm ci
+      - run: npx expo prebuild --platform android --clean --no-install
+      - name: Set up Android SDK command-line tools
+        uses: android-actions/setup-android@be39fa834029ff78f1a44aa3bb0819b8fc2bd8fd # v4
+      - name: Install Android compile SDK and build tools
+        run: sdkmanager 'platforms;android-36' 'build-tools;36.0.0'
+      - run: ./gradlew assembleRelease -PreactNativeArchitectures=arm64-v8a,x86_64
+        working-directory: mobile/android
+      - uses: actions/upload-artifact@v4
+        with:
+          name: wordtap-android-test-apk
+          path: mobile/android/app/build/outputs/apk/release/app-release.apk
+  ios-simulator:
+    needs: checks
+    runs-on: macos-15
+    defaults:
+      run:
+        working-directory: mobile
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '24'
+          cache: npm
+          cache-dependency-path: mobile/package-lock.json
+      - run: npm ci
+      - run: npx expo prebuild --platform ios --clean --no-install
+      - run: pod install
+        working-directory: mobile/ios
+      - run: xcodebuild -workspace WordTap.xcworkspace -scheme WordTap -sdk iphonesimulator -configuration Release -destination 'generic/platform=iOS Simulator' CODE_SIGNING_ALLOWED=NO build
+        working-directory: mobile/ios
