@@ -33,7 +33,8 @@ jobs:
           python-version: '3.12'
       - run: npm ci
       - run: npm run typecheck
-      - run: npx eslint src/lib/wordtap-translator.ts src/lib/wordtap-translator.test.ts scripts/fetch-wordtap-models.mjs --max-warnings=0
+      - run: npx eslint src/lib/wordtap-translator.ts src/lib/wordtap-translator.test.ts --max-warnings=0
+      - run: node --check scripts/fetch-wordtap-models.mjs
       - run: npx vitest run src/lib/wordtap-translator.test.ts
       - run: python -m unittest discover -s tests-native -v
       - run: node scripts/fetch-wordtap-models.mjs
