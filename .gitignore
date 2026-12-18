@@ -46,3 +46,7 @@ Thumbs.db
 
 # Tesseract trained data cache
 *.traineddata
+
+# Native offline runtime build outputs
+desktop-player/offline-runtime-build/
+desktop-player/offline-runtime-dist/

@@ -1,6 +1,6 @@
 {
   "name": "wordtap-player",
-  "version": "1.0.18",
+  "version": "1.0.19",
   "description": "WordTap Desktop Video Player with Interactive Subtitles and Word Sync",
   "main": "main.js",
   "scripts": {
@@ -11,7 +11,9 @@
     "build-msi": "electron-builder --win msi --publish never",
     "build:mac": "electron-builder --mac --publish never",
     "build:mac-arm64": "electron-builder --mac --arm64 --publish never",
-    "build:mac-x64": "electron-builder --mac --x64 --publish never"
+    "build:mac-x64": "electron-builder --mac --x64 --publish never",
+    "prepare-offline": "python build-offline-runtime.py",
+    "test:offline": "node --test offline-translation.test.js"
   },
   "build": {
     "appId": "com.wordtap.player",
@@ -78,20 +80,8 @@
       "hardenedRuntime": false,
       "gatekeeperAssess": false,
       "target": [
-        {
-          "target": "dmg",
-          "arch": [
-            "arm64",
-            "x64"
-          ]
-        },
-        {
-          "target": "zip",
-          "arch": [
-            "arm64",
-            "x64"
-          ]
-        }
+        "dmg",
+        "zip"
       ]
     },
     "dmg": {
@@ -131,7 +121,14 @@
     "msi": {
       "oneClick": false,
       "shortcutName": "WordTap Player"
-    }
+    },
+    "beforePack": "./verify-offline-runtime.js",
+    "extraResources": [
+      {
+        "from": "offline-runtime-dist/wordtap-offline",
+        "to": "offline-runtime"
+      }
+    ]
   },
   "keywords": [
     "wordtap",

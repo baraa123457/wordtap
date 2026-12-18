@@ -46,4 +46,10 @@ Start WordTap Player.bat
 
 ## Offline translation and saved words
 
-While connected, open Options, choose the subtitle source and translation target, then click **Download pack**. The player creates an isolated Python environment and installs Argos Translate and the selected language models (through English when neither language is English). Python 3.11 is recommended; availability depends on platform and model. The pack requires internet for setup only. Once ready, previously unseen subtitle words and selected phrases can be translated on-device, with no cloud request while offline. Accuracy and language coverage depend on the installed model. Cached translations also work offline. Saved words stay on disk and retry syncing to the signed-in WordTap account automatically when connected. Guest words sync after signing in. Offline pronunciation depends on system voices.
+While connected, open Options, choose the subtitle source and translation target, then click **Download pack**. The installer includes a standalone native translation engine; users do not need to install Python. Only the selected Argos-compatible language models are downloaded (through English when neither language is English). WordTap only reports a pack as ready after testing real local inference. Use Test / repair while online to recover a missing or damaged model. Existing downloaded model folders are reused. The pack requires internet for setup only. Once ready, previously unseen subtitle words and selected phrases can be translated on-device, with no cloud request while offline. Accuracy and language coverage depend on the installed model. Cached translations also work offline. Saved words stay on disk and retry syncing to the signed-in WordTap account automatically when connected. Guest words sync after signing in. Offline pronunciation depends on system voices.
+
+
+
+### Building the desktop installer
+
+On the target OS and architecture, install Python 3.11 and Node.js, run `npm ci`, then `npm run prepare-offline` before building. The release workflow checks that the packaged native helper translates real English/Arabic input before publishing. The Python and Node tests can be run with `python -m unittest discover -p "offline_engine_test.py"` and `npm run test:offline`.

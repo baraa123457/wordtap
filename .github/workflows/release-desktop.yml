@@ -4,12 +4,16 @@ on:
   push:
     tags:
       - 'v*'
+  pull_request:
+    paths:
+      - 'desktop-player/**'
+      - '.github/workflows/release-desktop.yml'
   workflow_dispatch:
     inputs:
       tag_name:
         description: 'Release Tag (e.g. v1.0.3)'
         required: false
-        default: 'v1.0.3'
+        default: 'v1.0.19'
 
 permissions:
   contents: write
@@ -27,13 +31,32 @@ jobs:
         with:
           node-version: 20
 
+      - name: Setup Python for bundled offline runtime
+        uses: actions/setup-python@v5
+        with:
+          python-version: '3.11'
+
+      - name: Test offline translation logic
+        working-directory: desktop-player
+        run: |
+          node --test offline-translation.test.js
+          python -m unittest discover -p offline_engine_test.py
+
+      - name: Build standalone offline translation runtime
+        working-directory: desktop-player
+        run: python build-offline-runtime.py
+
       - name: Install Desktop Player Dependencies
         working-directory: desktop-player
-        run: npm install
+        run: npm ci
 
       - name: Build Windows Installers (.exe, .msi, .zip)
         working-directory: desktop-player
         run: npx electron-builder --win --publish never
+
+      - name: Verify actual packaged Windows runtime
+        working-directory: desktop-player
+        run: python smoke-offline.py
 
       - name: Upload Windows Artifacts
         uses: actions/upload-artifact@v4
@@ -56,15 +79,34 @@ jobs:
         with:
           node-version: 20
 
+      - name: Setup Python for bundled offline runtime
+        uses: actions/setup-python@v5
+        with:
+          python-version: '3.11'
+
+      - name: Test offline translation logic
+        working-directory: desktop-player
+        run: |
+          node --test offline-translation.test.js
+          python -m unittest discover -p offline_engine_test.py
+
+      - name: Build standalone offline translation runtime
+        working-directory: desktop-player
+        run: python build-offline-runtime.py
+
       - name: Install Desktop Player Dependencies
         working-directory: desktop-player
-        run: npm install
+        run: npm ci
 
       - name: Build macOS arm64 (.dmg & .zip)
         working-directory: desktop-player
         env:
           CSC_IDENTITY_AUTO_DISCOVERY: false
         run: npx electron-builder --mac --arm64 --publish never
+
+      - name: Verify actual packaged macOS arm64 runtime
+        working-directory: desktop-player
+        run: python smoke-offline.py
 
       - name: Upload macOS arm64 Artifacts
         uses: actions/upload-artifact@v4
@@ -86,15 +128,34 @@ jobs:
         with:
           node-version: 20
 
+      - name: Setup Python for bundled offline runtime
+        uses: actions/setup-python@v5
+        with:
+          python-version: '3.11'
+
+      - name: Test offline translation logic
+        working-directory: desktop-player
+        run: |
+          node --test offline-translation.test.js
+          python -m unittest discover -p offline_engine_test.py
+
+      - name: Build standalone offline translation runtime
+        working-directory: desktop-player
+        run: python build-offline-runtime.py
+
       - name: Install Desktop Player Dependencies
         working-directory: desktop-player
-        run: npm install
+        run: npm ci
 
       - name: Build macOS x64 (.dmg & .zip)
         working-directory: desktop-player
         env:
           CSC_IDENTITY_AUTO_DISCOVERY: false
         run: npx electron-builder --mac --x64 --publish never
+
+      - name: Verify actual packaged macOS Intel runtime
+        working-directory: desktop-player
+        run: python smoke-offline.py
 
       - name: Upload macOS x64 Artifacts
         uses: actions/upload-artifact@v4
@@ -105,6 +166,7 @@ jobs:
             desktop-player/dist-release/WordTap-mac-x64.zip
 
   release:
+    if: github.event_name != 'pull_request'
     name: Publish GitHub Release
     needs: [build-windows, build-mac-arm64, build-mac-x64]
     runs-on: ubuntu-latest
@@ -124,7 +186,7 @@ jobs:
           elif [[ "${{ github.ref }}" == refs/tags/* ]]; then
             echo "tag=${GITHUB_REF#refs/tags/}" >> $GITHUB_OUTPUT
           else
-            echo "tag=v1.0.3" >> $GITHUB_OUTPUT
+            echo "tag=v1.0.19" >> $GITHUB_OUTPUT
           fi
 
       - name: Publish GitHub Release (Windows + macOS)
@@ -153,3 +215,4 @@ jobs:
           files: release-files/*
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+
