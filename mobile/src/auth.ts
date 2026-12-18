@@ -3,7 +3,7 @@ import { createClient, processLock, type Session, type SupabaseClient } from '@s
 import * as SecureStore from 'expo-secure-store';
 import * as Crypto from 'expo-crypto';
 import { Platform } from 'react-native';
-import { SITE, SHARE_GROUP, SUPABASE_URL, SUPABASE_ANON_KEY } from './config';
+import { SITE, SHARE_GROUP, SUPABASE_URL, SUPABASE_ANON_KEY, IOS_SHARE_ENABLED } from './config';
 
 // Supabase PKCE requires cryptographically strong entropy and SHA-256. Hermes may not
 // expose all WebCrypto functions, so fill only the missing primitives using Expo Crypto.
@@ -106,7 +106,7 @@ export async function independentSession(accessToken: string): Promise<Session> 
 }
 
 export async function connectShare(session: Session, force = false): Promise<void> {
-  if (Platform.OS !== 'ios') return;
+  if (Platform.OS !== 'ios' || !IOS_SHARE_ENABLED) return;
   const owner = await SecureStore.getItemAsync(OWNER_KEY, sharedOptions);
   if (!force && owner === session.user.id) return;
   await disconnectShare();
@@ -121,7 +121,7 @@ export async function connectShare(session: Session, force = false): Promise<voi
 }
 
 export async function disconnectShare(): Promise<void> {
-  if (Platform.OS !== 'ios') return;
+  if (Platform.OS !== 'ios' || !IOS_SHARE_ENABLED) return;
   try { await shareClient().auth.signOut({ scope: 'local' }); }
   finally {
     await shareStorage.removeItem(SHARE_KEY);

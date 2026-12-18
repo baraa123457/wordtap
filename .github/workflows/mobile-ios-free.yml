@@ -1,0 +1,60 @@
+name: WordTap iPhone free test IPA
+on:
+  push:
+    branches:
+      - feature/wordtap-ios-free-test
+    paths:
+      - 'mobile/**'
+      - '.github/workflows/mobile-ios-free.yml'
+  workflow_dispatch:
+permissions:
+  contents: read
+concurrency:
+  group: iphone-free-${{ github.ref }}
+  cancel-in-progress: true
+jobs:
+  ios-device-ipa:
+    runs-on: macos-15
+    timeout-minutes: 45
+    env:
+      EXPO_PUBLIC_WORDTAP_IOS_FREE_TEST: '1'
+    defaults:
+      run:
+        working-directory: mobile
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '24'
+          cache: npm
+          cache-dependency-path: mobile/package-lock.json
+      - run: npm ci
+      - run: npm run typecheck
+      - run: npm test
+      - run: npx expo prebuild --platform ios --clean --no-install
+      - run: node tests/check-free-ios.cjs
+      - run: pod install
+        working-directory: mobile/ios
+      - name: Compile physical iPhone release app (unsigned)
+        working-directory: mobile/ios
+        run: |
+          xcodebuild -workspace WordTap.xcworkspace -scheme WordTap             -configuration Release -sdk iphoneos -destination 'generic/platform=iOS'             -derivedDataPath "$RUNNER_TEMP/wordtap-device-build"             CODE_SIGNING_ALLOWED=NO CODE_SIGNING_REQUIRED=NO CODE_SIGN_IDENTITY="" -quiet build
+      - name: Package physical-device IPA for local personal signing
+        run: |
+          set -euo pipefail
+          app="$RUNNER_TEMP/wordtap-device-build/Build/Products/Release-iphoneos/WordTap.app"
+          test -d "$app"
+          test "$(plutil -extract CFBundleSupportedPlatforms.0 raw -o - "$app/Info.plist")" = iPhoneOS
+          lipo -archs "$app/WordTap" | grep -qw arm64
+          if find "$app" -name '*.appex' | grep -q .; then echo 'Unexpected native Share Extension in free build'; exit 1; fi
+          stage="$RUNNER_TEMP/wordtap-ipa"
+          mkdir -p "$stage/Payload"
+          ditto "$app" "$stage/Payload/WordTap.app"
+          ditto -c -k --keepParent "$stage/Payload" WordTap-iPhone-FreeTest.ipa
+          unzip -tq WordTap-iPhone-FreeTest.ipa
+      - uses: actions/upload-artifact@v4
+        with:
+          name: WordTap-iPhone-FreeTest
+          path: mobile/WordTap-iPhone-FreeTest.ipa
+          if-no-files-found: error
+          retention-days: 30

@@ -77,3 +77,24 @@ Android preview is an APK, production is an AAB. iOS production needs an Apple D
 ## Known scope
 
 This initial mobile version uses online translation and online cloud saves. Offline downloadable languages, an offline save queue, a fully native practice engine, mobile video player/subtitles and native push reminders are not implemented. Full web practice/OCR run in the in-app web experience; iOS Share Extension/Android PROCESS_TEXT, OAuth and native builds need device validation before launch.
+
+
+## Install the free iPhone test version from Windows
+
+The separate branch `feature/wordtap-ios-free-test` builds an **unsigned physical-device IPA** with the iOS Share Extension/App Group disabled. The regular iOS app and Android branch remain unchanged. The free app uses bundle ID `tech.wordtap.mobile.freetest`, the existing WordTap account/API, and the same translation and vocabulary screens. The GitHub Actions artifact is named `WordTap-iPhone-FreeTest` and contains `WordTap-iPhone-FreeTest.ipa`. It must be signed on your own computer using your own free Apple ID; do not share signing credentials or passwords. It is not installable by simply tapping an unsigned file.
+
+1. On Windows, follow the official [AltStore Classic Windows guide](https://faq.altstore.io/altstore-classic/how-to-install-altstore-windows): install the required Apple software, AltServer and AltStore on your connected iPhone.
+2. Download the GitHub Actions artifact after the device build succeeds. Extract its ZIP, then transfer the IPA into Files/iCloud Drive on your iPhone.
+3. On the iPhone, open AltStore → My Apps → **+** and select the extracted IPA. Use your own Apple ID locally to sign it and enable Developer Mode if prompted.
+4. Sign in to WordTap with an existing test account. Free personal signing normally expires after 7 days: refresh in AltStore before it expires. Apple imposes other free-account device/app limitations; this is personal testing, not App Store distribution.
+5. The free build is explicitly **not** using the paid-provisioning Share Extension. To translate selected text from other apps, create the following Shortcut once.
+
+### Set up Translate with WordTap in Shortcuts (free iPhone build)
+
+1. Open Apple's Shortcuts app and create a new shortcut named **Translate with WordTap**.
+2. In shortcut Details enable **Show in Share Sheet**, and set accepted input to **Text** (not all input types).
+3. Add a **URL Encode** action with **Shortcut Input** as its input.
+4. Add a **URL** action containing `wordtap://translate?text=` followed by the magic variable output from URL Encode, then append `&from=selection`. Add **Open URLs** using this URL.
+5. In a supported app select a word, tap Share, then choose Translate with WordTap. The shortcut opens the app's selection translator, where you can translate, listen and save. This opens the main app rather than displaying the native extension overlay; normal iOS signing can use the native Share Extension instead.
+
+Actual device installation, signing, OAuth and Shortcut behavior still require testing with the user's iPhone. No paid developer credentials are included in this repository.
