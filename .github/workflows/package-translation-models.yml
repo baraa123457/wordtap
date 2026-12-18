@@ -1,0 +1,63 @@
+name: Package WordTap translation models
+on:
+  push:
+    branches: [feat/wordtap-vercel-translation]
+    paths: ['.github/workflows/package-translation-models.yml']
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  package:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    permissions:
+      contents: write
+    defaults:
+      run:
+        working-directory: translation-service
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - run: pip install -r requirements.txt
+      - run: pip install --index-url https://download.pytorch.org/whl/cpu 'torch>=2.6,<3'
+      - run: python prepare_models.py
+      - name: Verify and package both quantized models
+        env:
+          HF_HUB_OFFLINE: '1'
+          TRANSFORMERS_OFFLINE: '1'
+        run: |
+          set -euo pipefail
+          python - <<'PY'
+          from pathlib import Path
+          from engine import TranslationEngine
+          engine = TranslationEngine(Path('models'))
+          for text, src, tgt in [('Hello world', 'en', 'ar'), ('مرحبا بالعالم', 'ar', 'en')]:
+              result=engine.translate(text,src,tgt)
+              assert result and result != text
+              print(f'{src}-{tgt}: {result}')
+          PY
+          mkdir -p packaged
+          for pair in en-ar ar-en; do
+            tar -C models -czf "packaged/wordtap-$pair-int8.tar.gz" "$pair"
+            du -sh "models/$pair" "packaged/wordtap-$pair-int8.tar.gz"
+          done
+          cd packaged
+          sha256sum *.tar.gz | tee SHA256SUMS
+          { echo "## WordTap model package digests"; echo '~~~'; cat SHA256SUMS; echo '~~~'; } >> "$GITHUB_STEP_SUMMARY"
+      - name: Release versioned model artifacts (not a desktop release)
+        uses: softprops/action-gh-release@v2
+        with:
+          tag_name: translation-models-v1
+          target_commitish: ${{ github.sha }}
+          name: WordTap English-Arabic INT8 translation model packs v1
+          prerelease: true
+          make_latest: false
+          draft: false
+          body: "Versioned, pre-converted Apache-2.0 OPUS-MT model packs for the independent WordTap serverless translator. These are server model assets, not desktop installers. Check SHA256SUMS before extracting."
+          files: |
+            translation-service/packaged/wordtap-en-ar-int8.tar.gz
+            translation-service/packaged/wordtap-ar-en-int8.tar.gz
+            translation-service/packaged/SHA256SUMS
+          fail_on_unmatched_files: true
