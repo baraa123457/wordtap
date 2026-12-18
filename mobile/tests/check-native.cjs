@@ -1,0 +1,15 @@
+const assert = require('node:assert/strict');
+const fs = require('node:fs');
+const android = fs.readFileSync('android/app/src/main/AndroidManifest.xml','utf8');
+assert.match(android,/android.intent.action.PROCESS_TEXT/);
+assert.match(android,/android.intent.action.SEND/);
+assert.match(android,/Translate with WordTap/);
+assert.match(android,/android:allowBackup="false"/);
+assert.match(android,/android.permission.SYSTEM_ALERT_WINDOW" tools:node="remove"/);
+assert.ok(fs.existsSync('android/app/src/main/java/tech/wordtap/mobile/ProcessTextActivity.kt'));
+const plist = fs.readFileSync('ios/WordTapShareExtension/Info.plist','utf8');
+assert.match(plist,/NSExtensionActivationSupportsText/);
+assert.match(plist,/com.apple.share-services/);
+for (const path of ['ios/WordTap/WordTap.entitlements','ios/WordTapShareExtension/WordTapShareExtension.entitlements']) assert.match(fs.readFileSync(path,'utf8'),/group.tech.wordtap.mobile/);
+assert.match(fs.readFileSync('ios/WordTap.xcodeproj/project.pbxproj','utf8'),/tech.wordtap.mobile.ShareExtension/);
+console.log('Android text receiver and iOS Share target configuration validated.');
