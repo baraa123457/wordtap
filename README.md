@@ -2,10 +2,16 @@
 
 **Live Website (Vercel):** https://wordtap.vercel.app
 
-Two parts that share one Supabase project:
+WordTap clients and services:
 
 - `extension/` — Chrome extension. Click a subtitle word on YouTube or Netflix to translate it; every word is saved to the signed-in user's account.
-- `web/` — Next.js 15 site (TypeScript, Tailwind v4, Supabase). Accounts, saved words, and Duolingo-style practice.
+- `web/` — Next.js 15 site (TypeScript, Tailwind v4, Supabase). Accounts, saved words, and practice.
+- `desktop-player/` — Electron player with interactive subtitle translation, offline language packs, and queued vocabulary sync.
+- `translation-service/` — authenticated English/Arabic translation pilot.
+- `vlc-companion/` — optional Windows VLC subtitle companion.
+- `player-promo/` — partial promotional-video source, not a runtime application.
+
+Native Android/iOS development is tracked separately in the [mobile pull request](https://github.com/baraa123457/wordtap/pull/12). The bundled offline-player runtime is tracked in [desktop pull request #13](https://github.com/baraa123457/wordtap/pull/13).
 
 ## 1. Supabase
 
@@ -39,11 +45,29 @@ Build note: fonts come from the `@fontsource-variable/readex-pro` package, so th
 
 If you use a custom Supabase domain, add it to `host_permissions` in `extension/manifest.json`.
 
-To offer the extension for download on the site, zip the **configured** `extension/` folder as `web/public/wordtap-extension.zip` (the Extension page links to it). The zip shipped in this project still has the placeholder values in `config.js`; replace it after you fill them in.
+The website automatically builds `web/public/wordtap-extension.zip` from the checked-out
+extension sources before `npm run dev` and `npm run build`. Run
+`npm run pack-extension` in `web/` to regenerate the archive manually on any platform.
+Vercel must include the sibling `extension/` directory in the build. Do not commit the generated ZIP.
+
+## 4. Regression checks
+
+From the repository root:
+
+```bash
+node --test desktop-player/*.test.js tests/*.test.mjs
+(cd translation-service && python -m unittest discover -s tests -v)
+```
+
+These tests mock network and offline model dependencies. A release must still be
+smoke-tested with actual installed language packs and signed-in accounts on
+Windows and macOS. Apply new Supabase migrations in order before testing cloud
+features.
+
 
 ## How it works
 
-**Saving.** Each tap is written to the device first, then sent to Supabase through the `save_word` function. If the user is signed out or offline, the word waits in a queue and is uploaded after the next sign-in or sync. Saving the same word again (any capitalisation) raises its counter instead of adding a duplicate.
+**Saving.** Each tap is written to the device first, then sent to Supabase through the `save_word` function. If a signed-in client loses its connection, pending saves are retained and retried after reconnecting. Saving the same word again (any capitalisation) raises its counter instead of adding a duplicate.
 
 **Practice.** A session picks up to 8 words, due ones first and weakest first. Question types: choose the translation, choose the word, type the answer (small typos and Arabic letter variants are accepted), listen and choose (browser speech, only when the language is known), and one matching round. A missed question comes back once at the end.
 

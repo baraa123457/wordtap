@@ -21,12 +21,15 @@ break). `www.wordtap.tech` 308-redirects to the apex. Two things matter:
 2. The repo root is not linked. Create `.vercel/project.json` with the same
    `projectId` / `orgId` as `web/.vercel/project.json` (avoid `vercel link`,
    which also drops a `.env.local` and edits `.gitignore`), plus a temporary
-   `.vercelignore` that keeps the upload to the web app:
+   `.vercelignore` that keeps the upload to the web app and its extension download source:
 
    ```
    *
    !web
    !web/**
+   !extension
+   !extension/**
+   extension/node_modules
    web/node_modules
    web/.next
    web/test-results
@@ -37,7 +40,12 @@ break). `www.wordtap.tech` 308-redirects to the apex. Two things matter:
 
 ## Before deploying
 
-From `web/`: `npx tsc --noEmit`, `npx eslint . --max-warnings=0`, `npx vitest run`.
+From `web/`: `npm run typecheck`, `npm run lint`, `npm test`, and `npm run build`.
+The build regenerates the extension ZIP from `../extension`; Vercel must include
+source files outside the configured `web` root. Do not commit the generated ZIP.
+
+From the repo root: `node --test desktop-player/*.test.js tests/*.test.mjs` and
+`cd translation-service && python -m unittest discover -s tests -v`.
 
 Gotcha: a plain `vercel deploy` uploads more than 100 MB and fails — always pass
 `--archive=tgz`.

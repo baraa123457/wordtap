@@ -307,7 +307,7 @@ export async function deleteWordByText(text: string, srcLang = "auto"): Promise<
     p_src_lang: srcLang,
   });
   if (rpcError) {
-    const query = supabase.from("words").delete().ilike("text", text.trim());
+    const query = supabase.from("words").delete().eq("text", text.trim());
     if (srcLang && srcLang !== "auto") {
       query.eq("src_lang", srcLang);
     }

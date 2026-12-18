@@ -9,7 +9,8 @@ import {
   useState,
   type ReactNode,
 } from "react";
-import type { User } from "@supabase/supabase-js";
+import type { Session, User } from "@supabase/supabase-js";
+import { setWordsCacheOwner } from "@/lib/words-cache";
 import { getAuthRedirectUrl, getSupabase, isSupabaseConfigured } from "@/lib/supabase";
 
 export type AuthState =
@@ -47,21 +48,29 @@ export function AuthProvider({ children }: { children: ReactNode }) {
 
     const supabase = getSupabase();
     let active = true;
+    let authEventReceived = false;
+
+    const applySession = (session: Session | null) => {
+      // Clear another account's vocabulary before displaying the next account.
+      setWordsCacheOwner(session?.user.id ?? null);
+      setState(session ? { status: "signed-in", user: session.user } : { status: "signed-out" });
+    };
 
     supabase.auth
       .getSession()
       .then(({ data, error }) => {
-        if (!active) return;
+        if (!active || authEventReceived) return;
         if (error) setState({ status: "error", message: error.message });
-        else setState(data.session ? { status: "signed-in", user: data.session.user } : { status: "signed-out" });
+        else applySession(data.session);
       })
       .catch((e: unknown) => {
-        if (active) setState({ status: "error", message: e instanceof Error ? e.message : "Could not reach Supabase." });
+        if (active && !authEventReceived) setState({ status: "error", message: e instanceof Error ? e.message : "Could not reach Supabase." });
       });
 
     const { data: sub } = supabase.auth.onAuthStateChange((_event, session) => {
       if (!active) return;
-      setState(session ? { status: "signed-in", user: session.user } : { status: "signed-out" });
+      authEventReceived = true;
+      applySession(session);
     });
 
     return () => {

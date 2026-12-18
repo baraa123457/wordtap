@@ -47,6 +47,11 @@ Thumbs.db
 # Tesseract trained data cache
 *.traineddata
 
+# Local tooling state and generated extension archive
+web/supabase/.temp/
+.vercel/
+web/public/wordtap-extension.zip
+
 # Native offline runtime build outputs
 desktop-player/offline-runtime-build/
 desktop-player/offline-runtime-dist/

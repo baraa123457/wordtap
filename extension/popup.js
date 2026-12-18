@@ -828,8 +828,6 @@ function render() {
       const targetText = w.text;
       const targetSrc = w.src;
       const targetLang = w.lang;
-      delete words[key];
-      chrome.storage.local.set({ words }, () => { if (chrome.runtime.lastError) console.warn('Save error:', chrome.runtime.lastError.message); });
       safeSendMessage({
         type: "word:delete",
         text: targetText,
@@ -889,9 +887,7 @@ if (cancelClearBtn && clearConfirmBox) {
 
 if (confirmClearBtn && clearConfirmBox) {
   confirmClearBtn.addEventListener("click", () => {
-    chrome.storage.local.set({ words: {} }, () => {
-      if (chrome.runtime.lastError) console.warn('Save error:', chrome.runtime.lastError.message);
-      words = {};
+    safeSendMessage({ type: "words:clear-local" }, () => {
       clearConfirmBox.hidden = true;
     });
   });

@@ -5,6 +5,7 @@ import {
   patchWords,
   peekWords,
   resetWordsCacheForTests,
+  setWordsCacheOwner,
 } from "./words-cache";
 import type { Word } from "./schemas";
 
@@ -107,6 +108,25 @@ describe("words-cache", () => {
 
     invalidateWords();
     expect(peekWords()).toBeNull();
+  });
+
+  it("isolates accounts and rejects a superseded account's cache write", async () => {
+    setWordsCacheOwner("alice");
+    await loadWords(async () => [word("alice-word")]);
+    setWordsCacheOwner("alice");
+    expect(peekWords()?.[0].id).toBe("alice-word");
+
+    invalidateWords();
+    const old = Promise.withResolvers<Word[]>();
+    const pending = loadWords(() => old.promise);
+    setWordsCacheOwner(null);
+    expect(peekWords()).toBeNull();
+
+    setWordsCacheOwner("bob");
+    await loadWords(async () => [word("bob-word")]);
+    old.resolve([word("alice-word")]);
+    await pending;
+    expect(peekWords()?.[0].id).toBe("bob-word");
   });
 
   it("never caches on the server, where the module scope is shared by users", async () => {

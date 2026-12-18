@@ -43,6 +43,15 @@ export function sanitizeNextPath(next: string | null | undefined, fallback = "/d
   if (!trimmed.startsWith("/") || trimmed.startsWith("//") || trimmed.startsWith("/\\")) {
     return fallback;
   }
+  if ([...trimmed].some((char) => char.charCodeAt(0) < 32 || char.charCodeAt(0) === 127 || char === "\\")) return fallback;
+  // URL parsing strips embedded tabs/newlines. A seemingly relative path can
+  // otherwise become protocol-relative when the browser navigates to it.
+  try {
+    const origin = "https://wordtap.invalid";
+    if (new URL(trimmed, origin).origin !== origin) return fallback;
+  } catch {
+    return fallback;
+  }
   return trimmed;
 }
 
