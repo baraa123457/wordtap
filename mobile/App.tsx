@@ -6,7 +6,7 @@ import * as WebBrowser from 'expo-web-browser';
 import * as Speech from 'expo-speech';
 import type { Session } from '@supabase/supabase-js';
 import { mainClient, connectShare, disconnectShare, temporaryClient } from './src/auth';
-import { AUTH_REDIRECT, SITE } from './src/config';
+import { AUTH_REDIRECT, SITE, IOS_SHARE_ENABLED } from './src/config';
 import { DEFAULT_SETTINGS, errorMessage, fetchStats, fetchWords, getSettings, setSettings, saveTranslation, type Settings, type Word } from './src/api';
 import { languageName, parseSelectionUrl, LANGUAGES } from './src/core';
 import Translator from './src/Translator';
@@ -100,7 +100,7 @@ function Home({colors,session,version,openWeb,openPractice,openWords,openTransla
     </View>}
     <Card colors={colors}>
       <Txt color={colors.text} weight="800" size={20}>Translate instantly</Txt>
-      <Txt color={colors.muted}>{Platform.OS==='android'?'Select text in another app and choose Translate with WordTap.':'Select text, tap Share, then choose WordTap.'}</Txt>
+      <Txt color={colors.muted}>{Platform.OS==='android'?'Select text in another app and choose Translate with WordTap.':IOS_SHARE_ENABLED?'Select text, tap Share, then choose WordTap.':'Select text and run your Translate with WordTap shortcut, or paste it here.'}</Txt>
       <Button colors={colors} label="Open translator" onPress={openTranslate}/>
     </Card>
     {session&&<Card colors={colors}><Txt color={colors.text} weight="800" size={19}>Your learning</Txt>
@@ -185,7 +185,7 @@ function Main() {
     try {await setSettings(client,p);setSettingsState(s=>({...s,...p}));setError('');} catch(e){setError(errorMessage(e));}
   }
   async function enableShare(){
-    if(!session||shareTask.current)return;
+    if(!IOS_SHARE_ENABLED||!session||shareTask.current)return;
     setShareBusy(true);setShareNotice('');
     const task=connectShare(session,true);shareTask.current=task;
     try{await task;setShareNotice('Share Extension connected. Select text in another app and choose WordTap.');}
@@ -222,8 +222,8 @@ function Main() {
           <Card colors={colors}><Txt color={colors.text} size={18} weight="800">Appearance</Txt><View style={{flexDirection:'row',gap:8}}>{(['system','light','dark'] as const).map(t=><Pressable key={t} onPress={()=>void patch({theme:t})} style={{padding:12,borderRadius:12,backgroundColor:t===settings.theme?yellow:colors.soft}}><Txt color={t===settings.theme?'#1a1400':colors.text}>{t}</Txt></Pressable>)}</View></Card>
           <Card colors={colors}><Txt color={colors.text} size={18} weight="800">Translation language</Txt><View style={{flexDirection:'row',flexWrap:'wrap',gap:8}}>{LANGUAGES.filter(l=>l[0]!=='auto').map(([code,label])=><Pressable key={code} onPress={()=>void patch({targetLang:code})} style={{padding:10,borderRadius:10,backgroundColor:code===settings.targetLang?yellow:colors.soft}}><Txt color={code===settings.targetLang?'#1a1400':colors.text} size={13}>{label}</Txt></Pressable>)}</View><Txt color={colors.muted} size={13}>Dictionary provider</Txt><View style={{flexDirection:'row',gap:8}}>{(['google','udictionary']as const).map(p=><Pressable key={p} onPress={()=>void patch({translationProvider:p})} style={{padding:10,borderRadius:10,backgroundColor:p===settings.translationProvider?yellow:colors.soft}}><Txt color={p===settings.translationProvider?'#1a1400':colors.text}>{p==='google'?'Google':'U-Dictionary'}</Txt></Pressable>)}</View></Card>
           <Card colors={colors}><Txt color={colors.text} weight="800" size={18}>Translate from other apps</Txt>
-            <Txt color={colors.muted}>{Platform.OS==='android'?'Select a word → menu → Translate with WordTap. If the option is not visible, try Share.':'Select text → Share → WordTap. Connect your account below to save directly in the share sheet.'}</Txt>
-            {Platform.OS==='ios'&&<Button colors={colors} label="Connect Share Extension" onPress={session?()=>void enableShare():signIn} busy={shareBusy}/>}
+            <Txt color={colors.muted}>{Platform.OS==='android'?'Select a word → menu → Translate with WordTap. If the option is not visible, try Share.':IOS_SHARE_ENABLED?'Select text → Share → WordTap. Connect your account below to save directly in the share sheet.':'Free test build: create a Translate with WordTap shortcut (see the GitHub setup guide), then select text → Share → shortcut to open the translator.'}</Txt>
+            {Platform.OS==='ios'&&IOS_SHARE_ENABLED&&<Button colors={colors} label="Connect Share Extension" onPress={session?()=>void enableShare():signIn} busy={shareBusy}/>}
             {!!shareNotice&&<Txt color={colors.muted}>{shareNotice}</Txt>}
           </Card>
           <Card colors={colors}><Txt color={colors.text} weight="800" size={18}>More settings</Txt><Button colors={colors} label="Learning goals & account settings" onPress={()=>openWeb('/settings')} quiet/><Button colors={colors} label="Privacy policy" onPress={()=>void Linking.openURL(SITE+'/privacy')} quiet/></Card>
@@ -237,7 +237,7 @@ function Main() {
     </>}
     <Modal visible={!!selection} animationType="slide" onRequestClose={closeSelection}>
       <SafeAreaView style={{flex:1,backgroundColor:colors.bg}}>
-        {selection&&<><Translator key={selection.id} colors={colors} settings={settings} initialText={selection.text} sourceLabel="Selected text" signedIn={!!session} onClose={closeSelection} onSave={(r,m,c)=>save(r,m,c,'Android text selection')}/>
+        {selection&&<><Translator key={selection.id} colors={colors} settings={settings} initialText={selection.text} sourceLabel="Selected text" signedIn={!!session} onClose={closeSelection} onSave={(r,m,c)=>save(r,m,c,Platform.OS==='ios'?'iOS text shortcut':'Android text selection')}/>
         {!session&&<View style={{padding:18}}><Button colors={colors} label="Sign in to save" onPress={()=>{pendingSelection.current=selection;setSelection(null);signIn();}}/></View>}</>}
       </SafeAreaView>
     </Modal>
