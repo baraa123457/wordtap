@@ -162,7 +162,7 @@ async function lookupEnglishPos(text, language) {
   }
 }
 
-async function translate(text, target, srcLang = "auto", context = "", requestedProvider = null, preload = false, onMeaning = null) {
+async function translate(text, target, srcLang = "auto", context = "", requestedProvider = null, preload = false, onMeaning = null, triedWordTap = false) {
   let provider = requestedProvider;
   if (!provider) {
     const s = await chrome.storage.sync.get({ translationProvider: "google" }).catch(() => ({}));
@@ -217,8 +217,8 @@ async function translate(text, target, srcLang = "auto", context = "", requested
     } catch (error) {
       console.warn("WordTap gateway unavailable; using local provider fallback:", error);
     }
-    try { return await translate(text, target, sl, context, "google", preload, onMeaning); }
-    catch (_) { return translate(text, target, sl, context, "udictionary", preload, onMeaning); }
+    try { return await translate(text, target, sl, context, "google", preload, onMeaning, true); }
+    catch (_) { return translate(text, target, sl, context, "udictionary", preload, onMeaning, true); }
   }
 
   // -------------------------------------------------------------------------
@@ -319,6 +319,7 @@ async function translate(text, target, srcLang = "auto", context = "", requested
 
   let data = null;
   let actualProvider = "google";
+  const canSwitch = provider === "google" && !triedWordTap;
   const clients = ["dict-chrome-ex", "gtx", "webapp"];
 
   for (const client of clients) {
@@ -341,16 +342,14 @@ async function translate(text, target, srcLang = "auto", context = "", requested
         }
         break;
       }
-      if (res.status === 429) {
-        console.warn(`Translation client ${client} returned 429 (rate limited), trying fallback.`);
-      }
+      if (res.status === 429 || res.status === 403) break;
     } catch (netErr) {
       console.warn(`Translation client ${client} network error:`, netErr);
     }
   }
 
-  // If all free client parameters failed or got blocked, fall back to WordTap Backend Gateway
-  if (!data) {
+  // Never send a WordTap fallback back through the same gateway.
+  if (!data && !triedWordTap) {
     try {
       const webUrl = await getWebsiteUrl();
       const s = await chrome.storage.sync.get({ customApiKey: "" }).catch(() => ({}));
@@ -363,12 +362,24 @@ async function translate(text, target, srcLang = "auto", context = "", requested
           src: sl,
           target,
           context,
+          provider: canSwitch ? "wordtap" : undefined,
           apiKey: s.customApiKey || undefined,
         }),
       });
       if (fallbackRes.ok) {
         const fbData = await fallbackRes.json();
-        if (fbData && fbData.translation) {
+        if (typeof fbData?.translation === "string" && fbData.translation.trim()) {
+          // A speculative request must not change the user's provider.
+          if (canSwitch && !preload) {
+            try {
+              const current = await chrome.storage.sync.get({ translationProvider: "google" });
+              if (current.translationProvider === "google") {
+                await chrome.storage.sync.set({ translationProvider: "wordtap" });
+              }
+            } catch (error) {
+              console.warn("Could not save WordTap provider selection:", error);
+            }
+          }
           actualProvider = fbData.provider || "google";
           data = [
             [[fbData.translation]],
@@ -533,7 +544,7 @@ async function translate(text, target, srcLang = "auto", context = "", requested
     provider: actualProvider,
   };
 
-  if (!preload) persistCacheEntry(key, result);
+  if (!preload && actualProvider === provider) persistCacheEntry(key, result);
   return result;
 }
 

@@ -17,6 +17,7 @@ const response = (data, status = 200) => Response.json(data, { status });
 
 async function harness(fetcher = async () => { throw new Error('offline'); }, initial = {}) {
   const values = structuredClone(initial);
+  const syncValues = {};
   const local = {
     async get(keys) {
       if (typeof keys === 'string') return { [keys]: structuredClone(values[keys]) };
@@ -31,7 +32,7 @@ async function harness(fetcher = async () => { throw new Error('offline'); }, in
     CONFIG: { SUPABASE_URL: 'https://example.test', SUPABASE_ANON_KEY: 'public' },
     getWebsiteUrl: async () => 'https://wordtap.test', normalizePdfUrl: v => v,
     chrome: {
-      storage: { local, sync: { get: async defaults => defaults, set: async () => {} }, onChanged: event },
+      storage: { local, sync: { get: async defaults => ({ ...defaults, ...syncValues }), set: async patch => Object.assign(syncValues, patch) }, onChanged: event },
       alarms: { onAlarm: event, get: async () => ({}), create: async () => {} },
       runtime: { onInstalled: event, onStartup: event, onMessage: event },
       tabs: { onUpdated: event }, commands: { onCommand: event },
@@ -42,7 +43,7 @@ async function harness(fetcher = async () => { throw new Error('offline'); }, in
   vm.runInContext(source + '\n;globalThis.testApi = {saveLocal, saveWord, doFlush, getToken, finalizeSignIn, signOut, pullCloudWords, pushEntry, deleteCloudWord, translate};', context);
   // Let the service worker's initial reconnect finish while signed out.
   await new Promise(resolve => setImmediate(resolve));
-  return { api: context.testApi, values, local };
+  return { api: context.testApi, values, local, syncValues };
 }
 
 test('re-saving a deleted word removes the tombstone and preserves subtitle context', async () => {
@@ -176,4 +177,48 @@ test('old WordTap cache cannot return corrupted hello translation after upgrade'
   assert.equal(result.text, 'مرحبا');
   assert.equal(result.provider, 'google');
   assert.equal(calls, 1);
+});
+
+test('Google rate limit retries through WordTap and switches subsequent translations', async () => {
+  const calls = [];
+  const { api, syncValues } = await harness(async (url, opts) => {
+    if (url.includes('translate.googleapis.com')) {
+      calls.push('google');
+      return response({}, 429);
+    }
+    assert.equal(url, 'https://wordtap.test/api/translate');
+    const body = JSON.parse(opts.body);
+    calls.push(body.provider);
+    assert.equal(body.context, 'the river bank');
+    return response({ translation: 'ضفة', provider: 'google', partsOfSpeech: ['noun'] });
+  });
+  const result = await api.translate('bank', 'ar', 'en', 'the river bank');
+  assert.equal(result.text, 'ضفة');
+  assert.equal(result.provider, 'google');
+  assert.equal(syncValues.translationProvider, 'wordtap');
+  await api.translate('river', 'ar', 'en', 'the river bank');
+  assert.deepEqual(calls, ['google', 'wordtap', 'wordtap']);
+});
+
+test('failed gateway and speculative translations never change the selection', async () => {
+  let available = false;
+  const { api, syncValues } = await harness(async url => {
+    if (url.includes('translate.googleapis.com')) return response([], 200);
+    return response({ translation: available ? 'ضفة' : ' ', partsOfSpeech: ['noun'] });
+  });
+  await assert.rejects(api.translate('bank', 'ar', 'en'), /providers failed/);
+  assert.equal(syncValues.translationProvider, undefined);
+  available = true;
+  await api.translate('bank', 'ar', 'en', '', 'google', true);
+  assert.equal(syncValues.translationProvider, undefined);
+});
+
+test('WordTap fallback never retries the same failed gateway', async () => {
+  let gatewayCalls = 0;
+  const { api } = await harness(async url => {
+    if (url.includes('/api/translate')) gatewayCalls++;
+    return response({}, 403);
+  });
+  await assert.rejects(api.translate('hello world', 'ar', 'en', '', 'wordtap'));
+  assert.equal(gatewayCalls, 1);
 });

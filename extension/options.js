@@ -17,6 +17,12 @@
   const resetBtn = document.getElementById("resetBtn");
   const statusMsg = document.getElementById("statusMsg");
 
+  chrome.storage.onChanged.addListener((changes, area) => {
+    if (area === "sync" && changes.translationProvider && providerSelect) {
+      providerSelect.value = changes.translationProvider.newValue || "google";
+    }
+  });
+
   function restoreOptions() {
     chrome.storage.sync.get(DEFAULTS, (items) => {
       if (langSelect) langSelect.value = items.targetLang || "ar";

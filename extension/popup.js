@@ -853,6 +853,9 @@ loadWords();
 
 // Storage change listener
 chrome.storage.onChanged.addListener((changes, area) => {
+  if (area === "sync" && changes.translationProvider && $("translationProvider")) {
+    $("translationProvider").value = changes.translationProvider.newValue || "google";
+  }
   if (area === "local" && changes.words) {
     words = changes.words.newValue || {};
     render();
