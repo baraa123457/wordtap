@@ -198,6 +198,9 @@
   let activeWordData = null;
   let resumeVideoAfterPopover = false;
   let isScrubbing = false;
+  let scrubTarget = 0;
+  let sliderSeekPending = false;
+  let resumeAfterScrub = false;
   let toastTimer = null;
   let userSession = null;
   let systemSuspended = false;
@@ -3264,6 +3267,10 @@
 
   // Video Load Handler - GUARANTEED AUDIO & DOLBY/DTS TRANSCODING
   async function playVideoFile(fileUrl, fileName, subContent = null, filePath = null, initSubDelay = 0, savedTime = 0, subPath = null) {
+    ++liveStreamSeq;
+    clearTimeout(liveStreamDebounceTimer);
+    sliderSeekPending = resumeAfterScrub = isScrubbing = false;
+    scrubberContainer.classList.remove('scrubbing');
     currentMediaTitle = fileName;
     document.title = fileName ? `${fileName} - WordTap Player` : 'WordTap Player';
     currentFilePath = filePath;
@@ -3388,17 +3395,23 @@
     }, 220);
   }
 
-  async function startLiveAudioStream(seekTime = 0, trackIndex = null) {
+  async function startLiveAudioStream(seekTime = 0, trackIndex = null, autoplay = true) {
     if (!currentFilePath || !window.WordTapAPI || !window.WordTapAPI.getAudioStreamUrl) {
       showToast('Please open a media file first');
       return;
     }
     const seq = ++liveStreamSeq;
+    function resumeSliderVideo() {
+      if (seq !== liveStreamSeq || !resumeAfterScrub) return;
+      resumeAfterScrub = false;
+      video.play().catch(() => {});
+    }
     const wasAlreadyTranscoded = isAudioTranscoded;
     liveAudioResyncing = true;
     if (liveResyncSafetyTimer) clearTimeout(liveResyncSafetyTimer);
     liveResyncSafetyTimer = setTimeout(() => {
       if (seq === liveStreamSeq) liveAudioResyncing = false;
+      resumeSliderVideo();
     }, 2500);
 
     try {
@@ -3446,6 +3459,10 @@
             clearTimeout(liveResyncSafetyTimer);
             liveResyncSafetyTimer = null;
           }
+          if (resumeAfterScrub) {
+            resumeSliderVideo();
+            return;
+          }
           if (isAudioTranscoded && !video.seeking) {
             const elapsed = compatibleAudio.currentTime || 0;
             const expectedVideoTime = Math.max(0, audioStreamStartTime + elapsed + (audioDelayMs / 1000));
@@ -3462,6 +3479,7 @@
         compatibleAudio.onerror = (e) => {
           if (seq !== liveStreamSeq) return;
           liveAudioResyncing = false;
+          resumeSliderVideo();
           console.warn('[WordTap Audio] compatibleAudio error event:', e);
           if (isAudioTranscoded && !video.paused && currentFilePath) {
             setTimeout(() => {
@@ -3472,6 +3490,11 @@
           }
         };
 
+        if (!autoplay && video.paused) {
+          liveAudioResyncing = false;
+          clearTimeout(liveResyncSafetyTimer);
+          return;
+        }
         const p = compatibleAudio.play();
         if (p !== undefined) {
           p.catch((err) => {
@@ -3490,6 +3513,7 @@
       }
     } catch (err) {
       if (seq === liveStreamSeq) liveAudioResyncing = false;
+      resumeSliderVideo();
       console.error('Live audio stream error:', err);
       showToast('Audio error: ' + err.message);
     }
@@ -4791,6 +4815,17 @@
     });
 
     video.addEventListener('seeked', () => {
+      if (isScrubbing || video.seeking) return;
+      if (sliderSeekPending) {
+        sliderSeekPending = false;
+        if (isAudioTranscoded && currentFilePath) {
+          startLiveAudioStream(video.currentTime, activeAudioTrackIndex, resumeAfterScrub);
+        } else if (resumeAfterScrub) {
+          resumeAfterScrub = false;
+          video.play().catch(() => {});
+        }
+        return;
+      }
       if (!isScrubbing && !liveAudioResyncing && isAudioTranscoded && currentFilePath) {
         const audioElapsed = compatibleAudio ? (compatibleAudio.currentTime || 0) : 0;
         const currentAudioTime = audioStreamStartTime + audioElapsed + (audioDelayMs / 1000);
@@ -4857,7 +4892,7 @@
     });
 
     // Scrubber Seeking
-    function seekFromEvent(e) {
+    function previewScrub(e) {
       const rect = scrubberContainer.getBoundingClientRect();
       if (!rect.width) return;
       const pos = Math.max(0, Math.min(1, (e.clientX - rect.left) / rect.width));
@@ -4871,26 +4906,37 @@
         timeTooltip.style.left = `${pos * rect.width}px`;
         timeTooltip.textContent = formatTime(targetTime);
         timeTooltip.style.opacity = '1';
-        video.currentTime = targetTime;
+        scrubTarget = targetTime;
       }
     }
 
     scrubberContainer.addEventListener('mousedown', (e) => {
-      if (e.button !== 0) return;
+      if (e.button !== 0 || !Number.isFinite(video.duration) || !video.duration) return;
+      resumeAfterScrub = resumeAfterScrub || !video.paused;
+      scrubTarget = video.currentTime;
+      video.pause();
+      if (isAudioTranscoded) {
+        ++liveStreamSeq;
+        clearTimeout(liveStreamDebounceTimer);
+        liveStreamDebounceTimer = null;
+        liveAudioResyncing = false;
+        compatibleAudio.pause();
+      }
       e.preventDefault();
       isScrubbing = true;
       scrubberContainer.classList.add('scrubbing');
-      seekFromEvent(e);
+      previewScrub(e);
     });
 
     window.addEventListener('mousemove', (e) => {
       if (isScrubbing) {
-        seekFromEvent(e);
+        previewScrub(e);
       }
     });
 
-    window.addEventListener('mouseup', (e) => {
+    function finishScrub(e) {
       if (isScrubbing) {
+        if (e.type === 'mouseup') previewScrub(e);
         isScrubbing = false;
         scrubberContainer.classList.remove('scrubbing');
         const rect = scrubberContainer.getBoundingClientRect();
@@ -4898,12 +4944,13 @@
         if (!overScrubber) {
           timeTooltip.style.opacity = '0';
         }
-        if (isAudioTranscoded && currentFilePath) {
-          startLiveAudioStream(video.currentTime);
-        }
+        sliderSeekPending = true;
+        video.currentTime = scrubTarget;
         resetControlsTimeout();
       }
-    });
+    }
+    window.addEventListener('mouseup', finishScrub);
+    window.addEventListener('blur', finishScrub);
 
     // Scrubber Tooltip Hover
     scrubberContainer.addEventListener('mousemove', (e) => {
