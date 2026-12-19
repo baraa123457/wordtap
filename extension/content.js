@@ -212,12 +212,13 @@
   const shadow = host.attachShadow({ mode: "open" });
   shadow.innerHTML = `
     <style>
-      .tip{position:fixed;display:none;flex-direction:column;gap:6px;min-width:210px;max-width:min(340px, calc(100vw - 16px));padding:10px 13px;
+      .tip{position:fixed;display:none;flex-direction:column;gap:6px;box-sizing:border-box;width:max-content;min-width:min(210px, calc(100vw - 16px));max-width:min(368px, calc(100vw - 16px));overflow:auto;padding:10px 13px;
         background:rgba(14, 16, 34, 0.95);backdrop-filter:blur(20px);-webkit-backdrop-filter:blur(20px);color:#ffffff;direction:ltr;
         border-radius:16px;font:13px/1.4 -apple-system,BlinkMacSystemFont,"SF Pro Text","Readex Pro",system-ui,sans-serif;
         box-shadow:0 16px 40px rgba(0,0,0,.6), 0 2px 6px rgba(0,0,0,.3);border:1px solid rgba(255,255,255,0.14);pointer-events:auto;user-select:text;
         animation:tipFadeIn 0.12s ease-out}
       @keyframes tipFadeIn{from{opacity:0;transform:translateY(4px)}to{opacity:1;transform:translateY(0)}}
+      .tip > *{flex-shrink:0}
       .orig-line{display:flex;flex-wrap:wrap;align-items:center;gap:4px 6px;padding-right:28px}
       .orig{color:#ffffff;font-size:15px;font-weight:700;line-height:1.35;word-break:break-word;cursor:pointer;border-bottom:1px dashed transparent;padding-bottom:0;transition:border-color .15s}
       .orig:hover{border-bottom-color:rgba(250,204,59,0.6)}
@@ -671,6 +672,7 @@
     saveTrBtn.style.display = "none";
     trEl.style.display = "";
     editTrBtn.style.display = "";
+    cancelAnimationFrame(placementFrame);
     tip.style.display = "none";
     delete tip.dataset.hovered;
     delete tip.dataset.editing;
@@ -1036,6 +1038,38 @@
     continuous: "continuous · مستمر",
   };
 
+  let placementFrame;
+  function positionSubtitleTip(x, y) {
+    cancelAnimationFrame(placementFrame);
+    let top = y - 14, bottom = y + 14;
+    const range = document.createRange();
+    const groupSelector = ".ytp-caption-window-container,.caption-window,.player-timedtext,.wordtap-native-cue,.vjs-text-track-display,.atvwebplayersdk-captions-text,.dss-subtitle-renderer-cue,.c-video-captions-container,.shaka-text-container,.jw-text-track-cue";
+    function place() {
+      if (tip.style.display === "none") return;
+      const element = tipCaption?.element;
+      if (element?.isConnected) {
+        const group = element.closest(groupSelector) || element;
+        // Measure the text, since some players use a full-video overlay.
+        range.selectNodeContents(group);
+        const bounds = range.getBoundingClientRect();
+        if (bounds.height && bounds.width) {
+          top = bounds.top;
+          bottom = bounds.bottom;
+        }
+      }
+      const above = top - 20;
+      const below = innerHeight - bottom - 20;
+      const useAbove = above >= 100 || above >= below;
+      tip.style.maxHeight = Math.max(50, useAbove ? above : below) + "px";
+      tip.style.bottom = useAbove ? (innerHeight - top + 12) + "px" : "auto";
+      tip.style.top = useAbove ? "auto" : (bottom + 12) + "px";
+      const width = tip.offsetWidth;
+      tip.style.left = Math.max(8, Math.min(x - width / 2, innerWidth - width - 8)) + "px";
+      placementFrame = requestAnimationFrame(place);
+    }
+    place();
+  }
+
   function showTip(x, y, original, translated, rtl, note, warn, srcLang, pos, alternatives, willSave, correction) {
     mount();
     currentOrigText = original;
@@ -1156,12 +1190,7 @@
     saveBtn.classList.remove("saved");
     saveBtn.textContent = "+ Save to My Words";
     tip.style.display = "flex";
-    const r = tip.getBoundingClientRect();
-    const left = Math.min(Math.max(8, x - r.width / 2), window.innerWidth - r.width - 8);
-    let top = y - r.height - 14;
-    if (top < 8) top = y + 28;
-    tip.style.left = left + "px";
-    tip.style.top = top + "px";
+    positionSubtitleTip(x, y);
 
     if (!tipHoverWired) {
       tipHoverWired = true;

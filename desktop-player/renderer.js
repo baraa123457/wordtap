@@ -1913,6 +1913,34 @@
     popoverHideTimer = setTimeout(checkSubtitle, delayMs);
   }
 
+  let popoverFrame;
+  function positionWordPopover(element) {
+    cancelAnimationFrame(popoverFrame);
+    const wrapper = document.getElementById('video-wrapper');
+    let anchor = element.getBoundingClientRect();
+    let bounds = anchor;
+    wordPopover.style.maxWidth = 'calc(100% - 16px)';
+    wordPopover.style.overflowY = 'auto';
+    function place() {
+      if (!wordPopover.classList.contains('visible')) return;
+      const frame = wrapper.getBoundingClientRect();
+      if (element.isConnected) anchor = element.getBoundingClientRect();
+      const captions = subtitleContainer.getBoundingClientRect();
+      if (captions.height && captions.width) bounds = captions;
+      const above = bounds.top - frame.top - 20;
+      const below = frame.bottom - bounds.bottom - 20;
+      const useAbove = above >= 100 || above >= below;
+      const center = anchor.left + anchor.width / 2 - frame.left;
+      wordPopover.style.left = Math.max(8, Math.min(center - wordPopover.offsetWidth / 2,
+        frame.width - wordPopover.offsetWidth - 8)) + 'px';
+      wordPopover.style.maxHeight = Math.max(50, useAbove ? above : below) + 'px';
+      wordPopover.style.bottom = useAbove ? (frame.bottom - bounds.top + 12) + 'px' : 'auto';
+      wordPopover.style.top = useAbove ? 'auto' : (bounds.bottom - frame.top + 12) + 'px';
+      popoverFrame = requestAnimationFrame(place);
+    }
+    place();
+  }
+
   // Word Click Handler - Options Respecting & Extension Match
   async function onWordClick(element, cue, overridePhrase = null) {
     // Film pause behavior: only pause if user enabled "pauseOnClick" (default: false -> film does NOT stop)
@@ -1975,33 +2003,8 @@
     clearTimeout(popoverHideTimer);
     updatePopoverFooter();
 
-    // Precise placement above subtitle line: never cover the subtitle text!
-    const rect = element.getBoundingClientRect();
-    const subLine = element.closest('.subtitle-line') || element;
-    const subLineRect = subLine.getBoundingClientRect();
-    const popoverWidth = 320;
-    const wrapper = document.getElementById('video-wrapper');
-    const wrapperRect = wrapper ? wrapper.getBoundingClientRect() : { left: 0, top: 0, width: window.innerWidth, height: window.innerHeight, bottom: window.innerHeight };
-
-    let left = (rect.left - wrapperRect.left) + (rect.width / 2) - (popoverWidth / 2);
-    if (left < 16) left = 16;
-    if (left + popoverWidth > wrapperRect.width - 16) left = wrapperRect.width - popoverWidth - 16;
-
-    const clearance = 18; // 18px generous air gap directly above the subtitle text
-    const bottomOffset = (wrapperRect.bottom - subLineRect.top) + clearance;
-
-    // In the standard case (subtitles at bottom/lower half), anchor by bottom so it expands upward without covering subtitles
-    if (subLineRect.top > wrapperRect.top + 260) {
-      wordPopover.style.top = 'auto';
-      wordPopover.style.bottom = `${bottomOffset}px`;
-    } else {
-      // Subtitles are near the very top of the screen; place below
-      wordPopover.style.bottom = 'auto';
-      wordPopover.style.top = `${(subLineRect.bottom - wrapperRect.top) + clearance}px`;
-    }
-
-    wordPopover.style.left = `${left}px`;
     wordPopover.classList.add('visible');
+    positionWordPopover(element);
 
     // DO NOT auto-speak the English word - user requested silence on click.
     // Pronunciation is available on demand by clicking the speaker icon button.
@@ -2145,6 +2148,7 @@
 
   // Close Popover
   function closePopover(resume = false) {
+    cancelAnimationFrame(popoverFrame);
     clearTimeout(popoverHideTimer);
     delete wordPopover.dataset.hovered;
     if (wordPopover.classList.contains('visible')) {
