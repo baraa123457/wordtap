@@ -55,6 +55,8 @@ with tempfile.TemporaryDirectory(prefix="WordTap clean install – ") as home:
     assert call("status", "en", "ar")["ready"]
     for text in ("hello", "I am watching a film."):
         assert re.search(r"[\u0600-\u06ff]", call("translate","ar","en",text)["translation"])
+    batch = call("translate","ar","en","hello\nworld\nmountain")["translation"].splitlines()
+    assert len(batch) == 3 and all(re.search(r"[\u0600-\u06ff]", word) for word in batch)
     english = call("translate","en","ar","مرحبا بالعالم")["translation"]
     assert re.search(r"[A-Za-z]", english)
     # Test/repair of healthy models must not try to download anything.

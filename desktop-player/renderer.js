@@ -219,7 +219,6 @@
   let offlinePackDownloading = false;
   let offlineStatusRequest = 0;
   let offlineInstallError = '';
-  let readyOfflinePair = '';
   async function updateOfflinePackStatus() {
     if (!offlinePackButton || offlinePackDownloading) return;
     const request = ++offlineStatusRequest;
@@ -239,7 +238,6 @@
       ready:false, code:'engine_failed', error:'Cannot contact the offline engine.'
     }));
     if (request !== offlineStatusRequest || language !== targetLang || source !== sourceLang || offlinePackDownloading) return;
-    readyOfflinePair = result.ready ? source + '|' + language : '';
     offlinePackButton.disabled = navigator.onLine === false || result.code === 'runtime_missing';
     offlinePackButton.textContent = result.ready ? 'Test / repair' : result.code === 'pack_missing' ? 'Download pack' : 'Repair pack';
     if (result.code === 'runtime_missing') offlinePackButton.textContent = 'Update required';
@@ -1063,6 +1061,7 @@
         e.stopPropagation();
         hideLoginGate();
         updateAccountUI();
+        localPlayback = true;
         showToast('Running in Offline Mode');
       });
     }
@@ -1831,59 +1830,92 @@
     return values.every(Boolean) ? values : [];
   }
 
+  let localPlayback = false;
+  let previewBatch = null;
+  let previewScope = '';
+  let batchLimit = 10;
+  const retryAfter = new Map();
+
+  function useLocalTranslation() {
+    return navigator.onLine === false || (localPlayback && !userSession);
+  }
+
   async function prepareNextMinute() {
     if (!video || video.paused || video.ended || video.seeking || !subtitlesVisible ||
-        !cues.length || document.hidden || previewBusy || Date.now() < previewAfter) return;
+        !cues.length || document.hidden || previewBusy) return;
     const time = video.currentTime - subtitleDelayMs / 1000;
     const source = sourceLang, target = targetLang || 'ar', provider = translationProvider;
     if (source === target || !Number.isFinite(time)) return;
-    const offline = navigator.onLine === false;
-    if (offline && readyOfflinePair !== source + '|' + target) return;
-    const prefix = provider === 'google' ? '' : provider === 'wordtap' ? 'wordtap-quality-v2|' : provider + '|';
+    const offline = useLocalTranslation();
+    if (offline && (source === 'auto' || offlinePackDownloading)) return;
+    const scope = JSON.stringify([source, target, provider, offline]);
     const track = cues;
-    if (previewTrack !== track) {
+    if (previewTrack !== track || previewScope !== scope) {
       previewTrack = track;
+      previewScope = scope;
       previewWords.clear();
+      retryAfter.clear();
+      previewAfter = 0;
+      batchLimit = 10;
     }
-    if (activeWordData && !activeWordData.settled) return;
-    const key = word => previewKey(word, source, target, provider);
-    const single = offline || provider === 'udictionary';
+    if (Date.now() < previewAfter || (activeWordData && !activeWordData.settled)) return;
+    const key = word => previewKey(word, source, target, offline ? 'offline' : provider);
+    const prefix = provider === 'google' ? '' : provider === 'wordtap' ? 'wordtap-quality-v2|' : provider + '|';
     const words = upcomingWords(track, time, word =>
-      previewWords.has(key(word)) || translationCache.has(prefix + source + '|' + target + '|' + word), single ? 1 : 10);
+      previewWords.has(key(word)) || retryAfter.get(key(word)) > Date.now() ||
+      translationCache.has(prefix + source + '|' + target + '|' + word),
+      offline ? (batchLimit === 10 ? 24 : batchLimit) : provider === 'udictionary' ? 1 : batchLimit);
     if (!words.length) return;
     previewBusy = true;
-    previewAfter = Date.now() + (offline ? 250 : 2200);
+    previewAfter = Date.now() + (offline ? 250 : 1500);
+    const pending = { keys: new Set(words.map(key)), track };
+    previewBatch = pending;
     try {
-      let output;
-      if (offline) {
-        const result = await window.WordTapAPI.translateOffline(words[0], target, source);
-        if (result?.ok) output = result.translation;
-      } else {
-        const text = words.length === 1 ? words[0] : words.map((w, i) => (i + 1) + '. ' + w).join('\n');
-        const response = await fetch(WEBSITE_URL + '/api/translate', {
-          method: 'POST', headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify({ text, src: source, target, provider, context: words.join(' '), forceExact: true }),
-          signal: AbortSignal.timeout(6000),
-        });
-        if (response.ok) output = (await response.json()).translation;
-      }
+      // The bundled model treats each newline as an independent segment.
+      // One local process loads the model once for the entire batch.
+      const text = offline || words.length === 1 ? words.join('\n') :
+        words.map((w, i) => (i + 1) + '. ' + w).join('\n');
+      pending.task = offline
+        ? window.WordTapAPI.translateOffline(text, target, source)
+        : window.WordTapAPI.translateOnline({ text, src: source, target, provider, context: words.join(' '), preview: true });
+      const result = await pending.task;
       if (track !== cues || !subtitlesVisible) return;
-      const values = splitPreviews(output, words.length);
-      if (!values.length) {
-        previewAfter = Date.now() + 15000;
+      const output = result?.translation;
+      if (!output || (offline && !result.ok)) throw new Error('Preview unavailable');
+      const values = offline ? output.split(/\r?\n/).map(s => s.trim()) : splitPreviews(output, words.length);
+      if (values.length !== words.length || !values.every(Boolean)) {
+        // Retry smaller groups if a provider dropped or merged lines.
+        batchLimit = Math.max(1, Math.floor(words.length / 2));
+        previewAfter = Date.now() + 1000;
         return;
       }
       words.forEach((word, i) => {
         previewWords.set(key(word), values[i]);
         if (previewWords.size > 2000) previewWords.delete(previewWords.keys().next().value);
+        if (activeWordData?.previewKey === key(word) && !activeWordData.settled) {
+          popoverTranslationAr.textContent = values[i];
+        }
       });
+      batchLimit = Math.min(10, batchLimit * 2);
     } catch {
-      previewAfter = Date.now() + 15000;
+      for (const word of words) retryAfter.set(key(word), Date.now() + 30000);
+      previewAfter = Date.now() + (offline ? 15000 : 4000);
     } finally {
+      previewBatch = null;
       previewBusy = false;
     }
   }
   setInterval(prepareNextMinute, 500);
+
+  async function localWord(text, target, source) {
+    const key = previewKey(text, source, target, 'offline');
+    if (previewBatch?.track === cues && previewBatch.keys.has(key)) {
+      await previewBatch.task.catch(() => {});
+    }
+    const translation = previewTrack === cues && previewWords.get(key);
+    if (translation) return { ok: true, translation };
+    return window.WordTapAPI.translateOffline(text, target, source);
+  }
 
   const AUTO_CLOSE_DELAY_MS = 1000;
 
@@ -1972,9 +2004,10 @@
     const requestWord = activeWordData;
     popoverWordText.textContent = rawWord;
     popoverWordPos.textContent = '...';
-    const preview = previewTrack === cues && previewWords.get(
-      previewKey(rawWord.trim(), sourceLang, targetLang || 'ar', translationProvider)
-    );
+    const offlineClick = useLocalTranslation();
+    requestWord.previewKey = previewKey(rawWord.trim(), sourceLang, targetLang || 'ar',
+      offlineClick ? 'offline' : translationProvider);
+    const preview = previewTrack === cues && previewWords.get(requestWord.previewKey);
     popoverTranslationAr.textContent = preview || 'جاري الترجمة...';
     const escapedRaw = rawWord.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
     const highlightRegex = overridePhrase
@@ -2041,33 +2074,23 @@
     let actualProvider = 'google';
 
     // Shared WordTap cache and provider fallback first
-    if (!fetchSuccess && navigator.onLine !== false) {
+    if (!fetchSuccess && !offlineClick) {
       try {
-        const fbRes = await fetch(`${WEBSITE_URL}/api/translate`, {
-          method: 'POST',
-          headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify({
-            text: rawWord.trim(),
-            target: langToUse,
-            src: sourceToUse,
-            context: '', provider: providerToUse,
-          }),
-          signal: AbortSignal.timeout(providerToUse === 'wordtap' ? 35000 : 8000),
+        const fbData = await window.WordTapAPI.translateOnline({
+          text: rawWord.trim(), target: langToUse, src: sourceToUse,
+          context: contextSentence.slice(0, 2000), provider: providerToUse,
         });
-        if (fbRes.ok) {
-          const fbData = await fbRes.json();
-          if (fbData && fbData.translation) {
-            translation = fbData.translation;
-            actualProvider = fbData.provider || 'google';
-            pos = fbData.primaryPartOfSpeech || 'word';
-            if (sourceToUse === 'auto' && fbData.detectedSrcLang) requestWord.src = fbData.detectedSrcLang;
-            fetchSuccess = true;
-          }
+        if (fbData?.translation) {
+          translation = fbData.translation;
+          actualProvider = fbData.provider || 'google';
+          pos = fbData.primaryPartOfSpeech || 'word';
+          if (sourceToUse === 'auto' && fbData.detectedSrcLang) requestWord.src = fbData.detectedSrcLang;
+          fetchSuccess = true;
         }
       } catch (_) {}
     }
 
-    for (const client of (navigator.onLine === false || fetchSuccess ? [] : clients)) {
+    for (const client of (offlineClick || fetchSuccess ? [] : clients)) {
       try {
         const res = await fetch(
           `https://translate.googleapis.com/translate_a/single?client=${client}&sl=${encodeURIComponent(sourceToUse)}&tl=${encodeURIComponent(langToUse)}&dt=t&dt=bd&dt=qca&dt=at&q=${encodeURIComponent(rawWord.trim())}`,
@@ -2097,7 +2120,7 @@
     let offlineFailure = '';
     if (!fetchSuccess && activeWordData === requestWord) {
       if (!preview) popoverTranslationAr.textContent = 'Translating on this device...';
-      const local = await window.WordTapAPI.translateOffline(rawWord, langToUse, sourceToUse).catch(() => null);
+      const local = await localWord(rawWord, langToUse, sourceToUse).catch(() => null);
       if (local?.ok && local.translation) { translation = local.translation; fetchSuccess = true; offlineResult = true; }
       else { offlineFailure = local?.error || 'Offline translation engine could not respond. Please retry.'; }
     }

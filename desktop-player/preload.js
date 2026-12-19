@@ -23,6 +23,7 @@ contextBridge.exposeInMainWorld('WordTapAPI', {
   readSubtitleFile: (filePath) => ipcRenderer.invoke('fs:read-subtitle', filePath),
   offlineStatus: (target, source) => ipcRenderer.invoke('offline:status', target, source),
   installOfflinePack: (target, source) => ipcRenderer.invoke('offline:install', target, source),
+  translateOnline: request => ipcRenderer.invoke('subtitle:online', request),
   translateOffline: (text, target, source) => ipcRenderer.invoke('offline:translate', {text, target, source}),
   getSavedWords: () => ipcRenderer.invoke('storage:get-words'),
   saveWord: (entry) => ipcRenderer.invoke('storage:save-word', entry),

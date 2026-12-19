@@ -729,6 +729,24 @@ secureHandle('fs:read-subtitle', async (_event, filePath) => {
   return null;
 });
 
+// The file:// renderer cannot submit cross-origin JSON to WordTap directly.
+// Keep the destination and request shape fixed in the trusted main process.
+secureHandle('subtitle:online', async (_event, input = {}) => {
+  const { text, src, target, provider, context = '', preview = false } = input;
+  if (typeof text !== 'string' || !text.trim() || text.length > 2000 ||
+      typeof context !== 'string' || context.length > 2000 ||
+      ![src, target].every(code => typeof code === 'string' && /^[a-z-]{2,12}$/i.test(code)) ||
+      !['wordtap', 'google', 'udictionary'].includes(provider)) return null;
+  const response = await fetch('https://wordtap.tech/api/translate', {
+    method: 'POST', redirect: 'error', headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ text, src, target, provider, context, forceExact: preview === true }),
+    signal: AbortSignal.timeout(preview ? 6500 : 8000),
+  });
+  if (!response.ok) return null;
+  const data = await response.json();
+  return typeof data?.translation === 'string' && data.translation.trim() ? data : null;
+});
+
 secureHandle('offline:status', (_event, target, source) => offlineTranslator.status(target, source));
 secureHandle('offline:install', (_event, target, source) => offlineTranslator.install(target, source));
 secureHandle('offline:translate', (_event, {text, target, source} = {}) => offlineTranslator.translate(text, target, source));

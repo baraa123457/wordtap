@@ -16,10 +16,11 @@ function player() {
     activeWordData: null, subtitlesVisible: true, popoverFooterText: {}, popoverHideTimer: null,
     wordPopover: { dataset: {} }, setInterval() {}, clearTimeout() { env.timer = null; },
     setTimeout(fn, delay) { env.timer = {fn, delay}; }, closePopover() { env.closed = true; },
-    async fetch(url, opts) {
-      calls.push(JSON.parse(opts.body));
-      return {ok: true, json: async () => ({translation: '1. مرحبا\n2. عالم'})};
-    },
+    userSession: null, offlinePackDownloading: false,
+    window: {WordTapAPI: { async translateOnline(opts) {
+      calls.push(opts);
+      return {translation: '1. مرحبا\n2. عالم'};
+    } } },
   };
   vm.runInNewContext(source.slice(source.indexOf('// Smart subtitle previews:'), source.indexOf('// Word Click Handler - Options')), env);
   return { env, calls };
@@ -79,4 +80,49 @@ test('short cue still gets a second and pausing or hovering keeps the popup open
   env.schedulePopoverClose();
   env.timer.fn();
   assert.equal(env.closed, true);
+});
+
+test('offline preload shares a real multiline request with a click, without an Options visit', async () => {
+  const {env, calls} = player();
+  env.navigator.onLine = false;
+  let n = 0, release;
+  env.window.WordTapAPI.translateOffline = (text, target, source) => {
+    n++;
+    assert.equal(text, 'hello\nworld');
+    assert.equal(target, 'ar');
+    assert.equal(source, 'en');
+    return new Promise(resolve => { release = resolve; });
+  };
+  const batch = env.prepareNextMinute();
+  const click = env.localWord('world', 'ar', 'en');
+  release({ok:true, translation:'مرحبا\nعالم'});
+  await batch;
+  assert.equal((await click).translation, 'عالم');
+  assert.equal((await env.localWord('hello', 'ar', 'en')).translation, 'مرحبا');
+  assert.equal(n, 1);
+  assert.equal(calls.length, 0);
+});
+
+test('manual offline mode never sends captions online even with a network connection', async () => {
+  const {env, calls} = player();
+  vm.runInContext('localPlayback = true', env);
+  env.window.WordTapAPI.translateOffline = async () => ({ok:true, translation:'مرحبا\nعالم'});
+  await env.prepareNextMinute();
+  assert.equal(calls.length, 0);
+  assert.equal(vm.runInContext('previewWords.size', env), 2);
+});
+
+test('online previews are consumed by the word key and bad batches retry with smaller groups', async () => {
+  const {env} = player();
+  env.window.WordTapAPI.translateOnline = async () => ({translation:'unmatched'});
+  await env.prepareNextMinute();
+  assert.equal(vm.runInContext('previewWords.size', env), 0);
+  assert.equal(vm.runInContext('batchLimit', env), 1);
+  vm.runInContext('previewAfter = 0', env);
+  env.window.WordTapAPI.translateOnline = async request => {
+    assert.equal(request.text, 'hello');
+    return {translation:'مرحبا'};
+  };
+  await env.prepareNextMinute();
+  assert.equal(vm.runInContext("previewWords.get(previewKey('Hello', sourceLang, targetLang, translationProvider))", env), 'مرحبا');
 });
