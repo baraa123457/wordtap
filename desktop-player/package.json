@@ -1,6 +1,6 @@
 {
   "name": "wordtap-player",
-  "version": "1.0.24",
+  "version": "1.0.25",
   "description": "WordTap Desktop Video Player with Interactive Subtitles and Word Sync",
   "main": "main.js",
   "scripts": {
@@ -60,6 +60,7 @@
     ],
     "files": [
       "main.js",
+      "updates.js",
       "offline-translation.js",
       "preload.js",
       "renderer.js",
@@ -112,6 +113,7 @@
       "icon": "icon.ico"
     },
     "nsis": {
+      "include": "updates.nsh",
       "oneClick": false,
       "allowToChangeInstallationDirectory": true,
       "createDesktopShortcut": true,

@@ -543,6 +543,10 @@ function createWindow() {
 app.whenReady().then(() => {
   startAudioServer();
   createWindow();
+  const checkUpdates = app.isPackaged && gotTheLock
+    ? require('./updates').startUpdates({app, dialog, shell, getWindow: () => mainWindow})
+    : null;
+  secureHandle('app:check-updates', () => checkUpdates ? checkUpdates() : false);
 
   const sendPowerSuspendState = (suspended) => {
     if (mainWindow && !mainWindow.isDestroyed() && mainWindow.webContents) {

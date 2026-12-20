@@ -4095,6 +4095,10 @@
 
     // Help Menu Actions
     bindMenuItem('menu-item-help-shortcuts', () => helpModal.classList.add('open'));
+    window.WordTapAPI.onUpdateStatus?.(message => showToast(message));
+    bindMenuItem('menu-item-updates', async () => {
+      if (await window.WordTapAPI.checkUpdates() === false) showToast('Updates require an installed build');
+    });
     bindMenuItem('menu-item-help-web', () => window.WordTapAPI.openExternal(WEBSITE_URL));
 
     // Subtitle Sync
