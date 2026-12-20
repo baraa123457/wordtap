@@ -1,6 +1,7 @@
 const { contextBridge, ipcRenderer, webUtils } = require('electron');
 
 contextBridge.exposeInMainWorld('WordTapAPI', {
+  chooseVideoDecoder: () => ipcRenderer.invoke('app:video-decoding'),
   checkUpdates: () => ipcRenderer.invoke('app:check-updates'),
   onUpdateStatus: callback => ipcRenderer.on('app:update-status', (_event, message) => callback(message)),
   getPathForFile: (file) => {

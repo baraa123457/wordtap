@@ -89,10 +89,7 @@ app.commandLine.appendSwitch('disable-backgrounding-occluded-windows');
 app.commandLine.appendSwitch('disable-background-timer-throttling');
 app.commandLine.appendSwitch('disable-features', 'PreloadMediaEngagementData');
 app.commandLine.appendSwitch('enable-features', 'PlatformHEVCDecoderSupport');
-app.commandLine.appendSwitch('enable-accelerated-video-decode');
-app.commandLine.appendSwitch('enable-zero-copy');
-app.commandLine.appendSwitch('ignore-gpu-blocklist');
-app.commandLine.appendSwitch('enable-gpu-rasterization');
+// Let Chromium select compatible drivers, rasterization and texture transport.
 
 function setupApplicationMenu() {
   if (process.platform !== 'darwin') {
@@ -177,6 +174,42 @@ if (!fs.existsSync(DATA_DIR)) {
 }
 const SAVED_WORDS_FILE = path.join(DATA_DIR, 'saved_words.json');
 const CONFIG_FILE = path.join(DATA_DIR, 'config.json');
+
+// Decoder selection is process-wide and must happen before Electron is ready.
+const softwareFlag = path.join(DATA_DIR, 'software-decoding');
+const softwareAtStartup = fs.existsSync(softwareFlag);
+if (softwareAtStartup) {
+  app.commandLine.appendSwitch('disable-accelerated-video-decode');
+} else if (!app.commandLine.hasSwitch('disable-accelerated-video-decode')) {
+  app.commandLine.appendSwitch('enable-accelerated-video-decode');
+}
+
+async function chooseVideoDecoder() {
+  const softwareNext = fs.existsSync(softwareFlag);
+  const gpu = app.getGPUFeatureStatus().video_decode;
+  const status = app.commandLine.hasSwitch('disable-accelerated-video-decode')
+    ? 'Hardware decoding is disabled.'
+    : /^enabled/.test(gpu) ? 'Hardware decoding is available for supported videos.'
+    : !gpu || gpu === 'undefined' ? 'GPU availability is still being checked.'
+    : 'Hardware decoding is unavailable. WordTap will use software decoding.';
+  const mode = softwareNext ? 'Software' : 'Automatic';
+  const {response} = await dialog.showMessageBox(mainWindow, {
+    type: 'info', title: 'Video Decoding', message: status,
+    detail: 'Automatic uses the GPU when supported and falls back to the CPU. Choose Software if you see playback glitches.\n\n' +
+      (softwareNext === softwareAtStartup ? 'Selected mode: ' : 'After restart: ') + mode,
+    buttons: ['Automatic', 'Software', 'Cancel'], defaultId: softwareNext ? 1 : 0, cancelId: 2
+  });
+  if (response === 2 || (response === 1) === softwareNext) return;
+  try {
+    if (response === 1) fs.writeFileSync(softwareFlag, '1');
+    else fs.rmSync(softwareFlag, {force:true});
+    return (response === 1) === softwareAtStartup ? 'Pending change canceled' :
+      'Video decoding will change after restarting WordTap';
+  } catch {
+    return 'Could not save video decoding preference';
+  }
+}
+
 const offlineRuntime = app.isPackaged
   ? path.join(process.resourcesPath, 'offline-runtime')
   : path.join(__dirname, 'offline-runtime-dist', 'wordtap-offline');
@@ -1205,6 +1238,7 @@ secureHandle('auth:import-session-key', async (_event, keyString) => {
  }
  });
 
+secureHandle('app:video-decoding', chooseVideoDecoder);
 secureHandle('app:quit', async () => {
   app.quit();
 });

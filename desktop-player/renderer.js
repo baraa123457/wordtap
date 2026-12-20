@@ -4038,6 +4038,10 @@
     bindMenuItem('menu-item-vol-down', () => adjustVolume(-0.05));
 
     // Video Menu Actions (Aspect Ratio & Fullscreen)
+    bindMenuItem('menu-item-decoding', async () => {
+      const message = await window.WordTapAPI.chooseVideoDecoder();
+      if (message) showToast(message);
+    });
     bindMenuItem('menu-item-fullscreen', toggleFullscreen);
     bindMenuItem('menu-item-aspect-cycle', cycleAspectRatio);
     bindMenuItem('menu-item-aspect-auto', () => setAspectRatio('auto', 'Default (Auto)'));
