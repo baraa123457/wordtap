@@ -798,7 +798,7 @@
   // Active Precision Audio-Video Lip-Sync Engine with Auto-Recovery
   let consecutiveLargeDrift = 0;
   function syncAudioWithVideo() {
-    if (!isAudioTranscoded || !compatibleAudio || !compatibleAudio.src || isScrubbing || liveAudioResyncing || video.seeking) {
+    if (!isAudioTranscoded || !compatibleAudio || !compatibleAudio.src || isScrubbing || sliderSeekPending || liveAudioResyncing || video.seeking) {
       consecutiveLargeDrift = 0;
       return;
     }
@@ -820,12 +820,13 @@
     const currentVideoTime = video.currentTime;
     const drift = currentVideoTime - currentAudioTime; // Positive: video ahead. Negative: audio ahead.
 
-    if (Math.abs(drift) > 1.2) {
+    if (Math.abs(drift) > 1.2 && currentVideoTime >= audioDelayMs / 1000) {
       consecutiveLargeDrift++;
       if (consecutiveLargeDrift >= 3) {
         consecutiveLargeDrift = 0;
-        video.currentTime = Math.max(0, currentAudioTime);
         compatibleAudio.playbackRate = video.playbackRate;
+        holdForSeek(true);
+        startLiveAudioStream(currentVideoTime, activeAudioTrackIndex, true);
       }
     } else if (Math.abs(drift) > 0.4) {
       consecutiveLargeDrift = 0;
@@ -854,6 +855,16 @@
   }
 
   function togglePlay() {
+    if (sliderSeekPending || (liveAudioResyncing && resumeAfterScrub)) {
+      resumeAfterScrub = !resumeAfterScrub;
+      if (!resumeAfterScrub && !sliderSeekPending) {
+        ++liveStreamSeq;
+        liveAudioResyncing = false;
+        compatibleAudio.pause();
+        compatibleAudio.removeAttribute('src');
+      }
+      return;
+    }
     if (wordPopover && wordPopover.classList.contains('visible')) {
       closePopover(true);
       return;
@@ -872,7 +883,6 @@
           if (Math.abs(video.currentTime - currentAudioTime) > 0.4) {
             startLiveAudioStream(video.currentTime);
           } else {
-            video.currentTime = Math.max(0, currentAudioTime);
             compatibleAudio.play().catch(() => {});
             video.play().catch(() => {});
           }
@@ -894,22 +904,14 @@
     updateVolumeDisplay();
     if (currentCue) {
       const target = Math.max(0, currentCue.start + (subtitleDelayMs / 1000));
-      video.currentTime = target;
-      if (isAudioTranscoded && currentFilePath) {
-        startLiveAudioStream(target);
-      }
-      video.play().catch(() => {});
+      seekPlayback(target, true);
       showToast('Replaying line');
     } else if (cues.length > 0) {
       const cur = video.currentTime - (subtitleDelayMs / 1000);
       const prevCue = cues.findLast(c => c.start <= cur);
       if (prevCue) {
         const target = Math.max(0, prevCue.start + (subtitleDelayMs / 1000));
-        video.currentTime = target;
-        if (isAudioTranscoded && currentFilePath) {
-          startLiveAudioStream(target);
-        }
-        video.play().catch(() => {});
+        seekPlayback(target, true);
         showToast('Replaying line');
       }
     }
@@ -3281,6 +3283,7 @@
     if (nativePlayback) window.WordTapAPI.nativeControl(key,value).catch(()=>{});
   }
   function returnToPlayer(replacing = false, reason = '') {
+    cancelSteps();
     ++nativeGeneration;
     const state = nativePlayback;
     if (!state) return;
@@ -3320,9 +3323,9 @@
         playing: !video.paused || !!video.error, speed: video.playbackRate,
         transcoded: isAudioTranscoded, ended: false, seeking: false
       };
+      cancelSteps();
       video.pause();
       ++liveStreamSeq;
-      clearTimeout(liveStreamDebounceTimer);
       clearTimeout(liveResyncSafetyTimer);
       liveAudioResyncing = isAudioTranscoded = false;
       compatibleAudio?.pause();
@@ -3372,12 +3375,13 @@
       state.playing = !value;
       emit(value ? 'pause' : 'play');
     }
-    if (type === 'time-pos') {
+    if (type === 'time-pos' && !state.seeking) {
       state.time = value;
       emit('timeupdate');
     }
-    if (type === 'seeked') {
+    if (type === 'seeked' && state.seeking) {
       state.seeking = false;
+      emit('timeupdate');
       emit('seeked');
     }
     if (type === 'eof-reached') {
@@ -3388,8 +3392,8 @@
   });
 
   async function playVideoFile(fileUrl, fileName, subContent = null, filePath = null, initSubDelay = 0, savedTime = 0, subPath = null) {
+    cancelSteps();
     ++liveStreamSeq;
-    clearTimeout(liveStreamDebounceTimer);
     sliderSeekPending = resumeAfterScrub = isScrubbing = false;
     scrubberContainer.classList.remove('scrubbing');
     returnToPlayer(true);
@@ -3500,21 +3504,57 @@
 
   // Real-Time On-Demand Audio Streaming Engine (FFmpeg live MP3 stream with Active Lip-Sync & Voice Protection)
   let liveStreamSeq = 0;
-  let liveStreamDebounceTimer = null;
   let liveResyncSafetyTimer = null;
 
-  function scheduleLiveAudioResync(seekTime) {
-    if (!isAudioTranscoded || !currentFilePath) return;
-    liveAudioResyncing = true;
-    audioStreamStartTime = Math.max(0, seekTime);
-    if (compatibleAudio && !compatibleAudio.paused) {
-      try { compatibleAudio.pause(); } catch {}
+  // Keep the video clock authoritative. Never rewind it to meet a late audio stream.
+  let pendingStepTarget = null;
+  let stepTimer = null;
+  function cancelSteps() {
+    clearTimeout(stepTimer);
+    stepTimer = null;
+    pendingStepTarget = null;
+  }
+
+  function holdForSeek(play) {
+    resumeAfterScrub = play;
+    video.pause();
+    if (!isAudioTranscoded) return;
+    ++liveStreamSeq;
+    clearTimeout(liveResyncSafetyTimer);
+    liveAudioResyncing = false;
+    compatibleAudio.pause();
+  }
+
+  function seekPlayback(target, play = resumeAfterScrub || !video.paused) {
+    cancelSteps();
+    if (!Number.isFinite(target) || isScrubbing) return;
+    const time = Math.max(0, Math.min(target, video.duration || Infinity));
+    if (isAudioTranscoded && currentFilePath) {
+      holdForSeek(play);
+      sliderSeekPending = true;
     }
-    if (liveStreamDebounceTimer) clearTimeout(liveStreamDebounceTimer);
-    liveStreamDebounceTimer = setTimeout(() => {
-      liveStreamDebounceTimer = null;
-      startLiveAudioStream(audioStreamStartTime, activeAudioTrackIndex);
-    }, 220);
+    video.currentTime = time;
+    if (!sliderSeekPending && play && video.paused) video.play().catch(() => {});
+  }
+
+  function stepPlayback(delta, repeat = false) {
+    if (isScrubbing) return;
+    const base = pendingStepTarget ?? video.currentTime;
+    const target = Math.max(0, Math.min(video.duration || Infinity, base + delta));
+    cancelSteps();
+    if (!repeat) return seekPlayback(target);
+    pendingStepTarget = target;
+    stepTimer = setTimeout(() => seekPlayback(target), 85);
+  }
+
+  function stopPlayback() {
+    cancelSteps();
+    video.pause();
+    subtitleDelayMs = audioDelayMs = 0;
+    sendNative('audio-delay',0);
+    updateSyncDelayUI();
+    seekPlayback(0,false);
+    showToast('Stop (Sync reset to 0ms)');
   }
 
   async function startLiveAudioStream(seekTime = 0, trackIndex = null, autoplay = true) {
@@ -3541,7 +3581,7 @@
       ensureAudioNodes();
       resumeAudioContext();
 
-      const targetTime = Math.max(0, seekTime);
+      const targetTime = Math.max(0, seekTime - audioDelayMs / 1000);
       audioStreamStartTime = targetTime;
 
       if (trackIndex !== null && typeof trackIndex === 'number') {
@@ -3560,6 +3600,7 @@
 
       if (seq !== liveStreamSeq) return;
 
+      if (!streamUrl) throw Error('Audio stream unavailable');
       if (streamUrl) {
         // Video element must stay muted so its unsupported audio track doesn't clash
         video.muted = true;
@@ -3573,7 +3614,7 @@
         compatibleAudio.muted = userMuted;
         updateVolumeDisplay();
 
-        // Hardware-lock event: Align video frame only if drift > 0.35s to avoid repeat-seek stutter
+        // Resume at the selected frame when the new audio stream is ready.
         const onAudioPlaying = () => {
           compatibleAudio.removeEventListener('playing', onAudioPlaying);
           if (seq !== liveStreamSeq) return;
@@ -3586,12 +3627,7 @@
             resumeSliderVideo();
             return;
           }
-          if (isAudioTranscoded && !video.seeking) {
-            const elapsed = compatibleAudio.currentTime || 0;
-            const expectedVideoTime = Math.max(0, audioStreamStartTime + elapsed + (audioDelayMs / 1000));
-            if (Math.abs(video.currentTime - expectedVideoTime) > 0.8) {
-              video.currentTime = expectedVideoTime;
-            }
+          if (autoplay && isAudioTranscoded && !video.seeking) {
             if (video.paused) {
               video.play().catch(() => {});
             }
@@ -3636,6 +3672,7 @@
       }
     } catch (err) {
       if (seq === liveStreamSeq) liveAudioResyncing = false;
+      if (seq !== liveStreamSeq) return;
       resumeSliderVideo();
       console.error('Live audio stream error:', err);
       showToast('Audio error: ' + err.message);
@@ -4120,24 +4157,15 @@
 
     bindMenuItem('menu-item-play', togglePlay);
     bindMenuItem('menu-item-stop', () => {
-      video.pause();
-      video.currentTime = 0;
-      subtitleDelayMs = 0;
-      audioDelayMs = 0;
-      updateSyncDelayUI();
-      if (isAudioTranscoded && compatibleAudio) {
-        compatibleAudio.pause();
-        compatibleAudio.currentTime = 0;
-      }
-      showToast('Stop (Sync reset to 0ms)');
+      stopPlayback();
     });
     bindMenuItem('menu-item-replay', replayCurrentLine);
     bindMenuItem('menu-item-fwd', () => {
-      video.currentTime = Math.min(video.duration || 0, video.currentTime + 5);
+      stepPlayback(5);
       showToast('+00:05');
     });
     bindMenuItem('menu-item-back', () => {
-      video.currentTime = Math.max(0, video.currentTime - 5);
+      stepPlayback(-5);
       showToast('-00:05');
     });
     bindMenuItem('menu-item-speed', () => {
@@ -4633,16 +4661,7 @@
 
     btnPlayPause.addEventListener('click', togglePlay);
     btnStop.addEventListener('click', () => {
-      video.pause();
-      video.currentTime = 0;
-      subtitleDelayMs = 0;
-      audioDelayMs = 0;
-      updateSyncDelayUI();
-      if (isAudioTranscoded && compatibleAudio) {
-        compatibleAudio.pause();
-        compatibleAudio.removeAttribute('src');
-      }
-      showToast('Stop (Sync reset to 0ms)');
+      stopPlayback();
     });
 
     // YouTube-Style Hold-to-2x Speed on Left Mouse Press & Hold
@@ -4821,23 +4840,14 @@
         switch (action) {
           case 'play-pause': togglePlay(); break;
           case 'stop':
-            video.pause();
-            video.currentTime = 0;
-            subtitleDelayMs = 0;
-            audioDelayMs = 0;
-            updateSyncDelayUI();
-            if (isAudioTranscoded && compatibleAudio) {
-              compatibleAudio.pause();
-              compatibleAudio.currentTime = 0;
-            }
-            showToast('Stop (Sync reset to 0ms)');
+            stopPlayback();
             break;
           case 'prev':
-            video.currentTime = Math.max(0, video.currentTime - 5);
+            stepPlayback(-5);
             showToast('-00:05');
             break;
           case 'next':
-            video.currentTime = Math.min(video.duration || 0, video.currentTime + 5);
+            stepPlayback(5);
             showToast('+00:05');
             break;
           case 'mute': toggleMute(); break;
@@ -4962,7 +4972,8 @@
         const audioElapsed = compatibleAudio ? (compatibleAudio.currentTime || 0) : 0;
         const currentAudioTime = audioStreamStartTime + audioElapsed + (audioDelayMs / 1000);
         if (Math.abs(video.currentTime - currentAudioTime) > 0.4) {
-          scheduleLiveAudioResync(video.currentTime);
+          holdForSeek(!video.paused);
+          startLiveAudioStream(video.currentTime, activeAudioTrackIndex, resumeAfterScrub);
         } else {
           syncAudioWithVideo();
         }
@@ -5044,16 +5055,9 @@
 
     scrubberContainer.addEventListener('mousedown', (e) => {
       if (e.button !== 0 || !Number.isFinite(video.duration) || !video.duration) return;
-      resumeAfterScrub = resumeAfterScrub || !video.paused;
+      cancelSteps();
       scrubTarget = video.currentTime;
-      video.pause();
-      if (isAudioTranscoded) {
-        ++liveStreamSeq;
-        clearTimeout(liveStreamDebounceTimer);
-        liveStreamDebounceTimer = null;
-        liveAudioResyncing = false;
-        compatibleAudio.pause();
-      }
+      holdForSeek(resumeAfterScrub || !video.paused);
       e.preventDefault();
       isScrubbing = true;
       scrubberContainer.classList.add('scrubbing');
@@ -5105,22 +5109,14 @@
     function replayCurrentLine() {
       if (currentCue) {
         const target = Math.max(0, currentCue.start + (subtitleDelayMs / 1000));
-        video.currentTime = target;
-        if (isAudioTranscoded && currentFilePath) {
-          startLiveAudioStream(target);
-        }
-        video.play().catch(() => {});
+        seekPlayback(target, true);
         showToast('Replaying line');
       } else if (cues.length > 0) {
         const cur = video.currentTime - (subtitleDelayMs / 1000);
         const prevCue = cues.findLast(c => c.start <= cur);
         if (prevCue) {
           const target = Math.max(0, prevCue.start + (subtitleDelayMs / 1000));
-          video.currentTime = target;
-          if (isAudioTranscoded && currentFilePath) {
-            startLiveAudioStream(target);
-          }
-          video.play().catch(() => {});
+          seekPlayback(target, true);
           showToast('Replaying line');
         }
       }
@@ -5130,14 +5126,12 @@
     // Seek buttons (-5s, +5s)
     btnSeekBack.addEventListener('click', () => {
       const target = Math.max(0, video.currentTime - 5);
-      video.currentTime = target;
-      if (isAudioTranscoded && currentFilePath) startLiveAudioStream(target);
+      seekPlayback(target);
       showToast('-00:05');
     });
     btnSeekFwd.addEventListener('click', () => {
       const target = Math.min(video.duration || 0, video.currentTime + 5);
-      video.currentTime = target;
-      if (isAudioTranscoded && currentFilePath) startLiveAudioStream(target);
+      seekPlayback(target);
       showToast('+00:05');
     });
 
@@ -5315,10 +5309,6 @@
     });
 
     // Keyboard Shortcuts
-    let pendingArrowSeekTarget = null;
-    let pendingArrowSeekResetTimer = null;
-    let pendingArrowSeekApplyTimer = null;
-    let lastArrowSeekApplyTime = 0;
     window.addEventListener('keydown', (e) => {
       if (e.target.tagName === 'INPUT' || e.target.tagName === 'TEXTAREA' || e.target.tagName === 'SELECT') {
         if (e.code === 'Escape') {
@@ -5437,31 +5427,7 @@
       } else if (e.code === 'ArrowLeft' || e.code === 'ArrowRight') {
         e.preventDefault();
         const delta = e.code === 'ArrowRight' ? 5 : -5;
-        const dur = video.duration || 0;
-        const base = pendingArrowSeekTarget !== null ? pendingArrowSeekTarget : (video.currentTime || 0);
-        const target = Math.max(0, dur > 0 ? Math.min(dur, base + delta) : base + delta);
-        pendingArrowSeekTarget = target;
-        if (pendingArrowSeekResetTimer) clearTimeout(pendingArrowSeekResetTimer);
-        pendingArrowSeekResetTimer = setTimeout(() => {
-          pendingArrowSeekTarget = null;
-          pendingArrowSeekResetTimer = null;
-        }, 350);
-
-        const now = Date.now();
-        if (!e.repeat || now - lastArrowSeekApplyTime >= 110) {
-          lastArrowSeekApplyTime = now;
-          if (isAudioTranscoded && currentFilePath) scheduleLiveAudioResync(target);
-          video.currentTime = target;
-        } else {
-          if (pendingArrowSeekApplyTimer) clearTimeout(pendingArrowSeekApplyTimer);
-          pendingArrowSeekApplyTimer = setTimeout(() => {
-            pendingArrowSeekApplyTimer = null;
-            if (pendingArrowSeekTarget !== null) {
-              if (isAudioTranscoded && currentFilePath) scheduleLiveAudioResync(pendingArrowSeekTarget);
-              video.currentTime = pendingArrowSeekTarget;
-            }
-          }, 110);
-        }
+        stepPlayback(delta, e.repeat);
         showToast(delta > 0 ? '+00:05' : '-00:05');
       } else if (e.code === 'ArrowUp') {
         adjustVolume(0.05);
@@ -5509,5 +5475,5 @@
 
   setupAuthGate();
   init();
-  window.WordTapPlaybackTools.mount({video, getFileKey: () => currentFilePath, getCue: () => currentCue && ({start: currentCue.start + subtitleDelayMs / 1000, end: currentCue.end + subtitleDelayMs / 1000}), seek: t => { if (isAudioTranscoded && currentFilePath) scheduleLiveAudioResync(t); video.currentTime = t; }, setSpeed: setPlaybackSpeed, setEqualizer, pickFiles: () => window.WordTapAPI.openPlaylist(), playFile: res => playVideoFile(res.fileUrl, res.fileName, res.subContent, res.filePath, res.subtitleDelayMs || 0, res.savedTime || 0, res.subFile), formatTime, toast: showToast, closeMenus: closeAllMenus});
+  window.WordTapPlaybackTools.mount({video, getFileKey: () => currentFilePath, getCue: () => currentCue && ({start: currentCue.start + subtitleDelayMs / 1000, end: currentCue.end + subtitleDelayMs / 1000}), seek: t => seekPlayback(t), setSpeed: setPlaybackSpeed, setEqualizer, pickFiles: () => window.WordTapAPI.openPlaylist(), playFile: res => playVideoFile(res.fileUrl, res.fileName, res.subContent, res.filePath, res.subtitleDelayMs || 0, res.savedTime || 0, res.subFile), formatTime, toast: showToast, closeMenus: closeAllMenus});
 })();
