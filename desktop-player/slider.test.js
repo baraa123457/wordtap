@@ -16,7 +16,7 @@ for (const separate of [false,true]) for (const paused of [true,false]) {
       async play(){this.paused=false}, get currentTime(){return seeks.at(-1)||0},
       set currentTime(t){seeks.push(t)}};
     const audio = {...emitter, pause:noop, paused:true, async play(){this.paused=false}};
-    const context = {video,compatibleAudio:audio,window:{...emitter,WordTapAPI:{
+    const context = {nativePlayback:null,video,compatibleAudio:audio,window:{...emitter,WordTapAPI:{
       getAudioStreamUrl: async args => {streams.push(args.startTime);return 'audio'}
     }},scrubberContainer:{...emitter,classList:{add:noop,remove:noop},getBoundingClientRect:()=>({left:0,width:100})},
       scrubberPlayed:{style:{}},scrubberThumb:{style:{}},timeTooltip:{style:{}},currentTimeEl:{},

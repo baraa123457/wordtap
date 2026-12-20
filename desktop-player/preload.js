@@ -1,6 +1,10 @@
 const { contextBridge, ipcRenderer, webUtils } = require('electron');
 
 contextBridge.exposeInMainWorld('WordTapAPI', {
+  prepareNative: () => ipcRenderer.invoke('native:prepare'),
+  startNative: options => ipcRenderer.invoke('native:start',options),
+  nativeControl: (key,value) => ipcRenderer.invoke('native:control',key,value),
+  onNativeState: callback => ipcRenderer.on('native:state',(_event,msg)=>callback(msg)),
   chooseVideoDecoder: () => ipcRenderer.invoke('app:video-decoding'),
   checkUpdates: () => ipcRenderer.invoke('app:check-updates'),
   onUpdateStatus: callback => ipcRenderer.on('app:update-status', (_event, message) => callback(message)),

@@ -568,7 +568,10 @@ function createWindow() {
   mainWindow.webContents.session.setPermissionRequestHandler((_contents, _permission, callback) => callback(false));
   mainWindow.loadFile('index.html');
 
+  mainWindow.webContents.on('render-process-gone', stopNative);
+  mainWindow.webContents.on('did-start-loading', stopNative);
   mainWindow.on('closed', () => {
+    stopNative();
     mainWindow = null;
   });
 }
@@ -1237,6 +1240,50 @@ secureHandle('auth:import-session-key', async (_event, keyString) => {
  throw new Error('Could not parse sign-in key: ' + (err.message || 'Invalid format'));
  }
  });
+
+// Native playback only accepts files already approved by the desktop file picker.
+const nativePlayer = require('./native-player');
+let nativeSession, installingPlayer, nativeBinary;
+function stopNative() {
+  const prior = nativeSession;
+  nativeSession = null;
+  prior?.close();
+}
+app.on('before-quit', stopNative);
+secureHandle('native:prepare', async () => {
+  installingPlayer ||= nativePlayer.resolvePlayer(DATA_DIR, dialog, mainWindow)
+    .finally(() => { installingPlayer = null; });
+  try {
+    nativeBinary = await installingPlayer;
+    return {ok: !!nativeBinary};
+  } catch (error) {
+    console.warn('mpv setup:', error.message);
+    return {error: process.platform === 'win32' ? 'mpv download or verification failed. Please retry.' : 'Install mpv from mpv.io first.'};
+  }
+});
+secureHandle('native:start', (event, options) => {
+  const file = canonicalFile(options.file);
+  if (!nativeBinary || !file || !mediaAllowed(file) || !Number.isSafeInteger(options.id)) return false;
+  stopNative();
+  const id = options.id;
+  const subtitle = options.subtitle && subtitleAllowed(options.subtitle) ? canonicalFile(options.subtitle) : null;
+  const session = nativePlayer.launch(nativeBinary, file, {
+    start: Number.isFinite(options.start) ? Math.max(0, options.start) : 0,
+    paused: !!options.paused, software: app.commandLine.hasSwitch('disable-accelerated-video-decode'),
+    volume: options.volume, speed: options.speed, mute: options.mute, subtitle,
+    'sub-delay': options.subtitleDelay, 'audio-delay': options.audioDelay
+  }, msg => {
+    if (nativeSession !== session || event.sender.isDestroyed()) return;
+    if (msg.type === 'closed') nativeSession = null;
+    event.sender.send('native:state', {...msg,id});
+  });
+  nativeSession = session;
+  return true;
+});
+secureHandle('native:control', (_event, key, value) => {
+  if (key === 'close') stopNative();
+  else nativeSession?.send(key,value);
+});
 
 secureHandle('app:video-decoding', chooseVideoDecoder);
 secureHandle('app:quit', async () => {

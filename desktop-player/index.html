@@ -111,6 +111,9 @@
           <div class="vlc-menu-dropdown" data-menu="video">
             <button class="vlc-menu-btn menu-header-btn">Video</button>
             <div class="vlc-dropdown-list">
+              <button class="vlc-dropdown-item" id="menu-item-native">
+                <span id="native-label">Play in mpv…</span>
+              </button>
               <button class="vlc-dropdown-item" id="menu-item-decoding">
                 <span>Video Decoding…</span>
               </button>
@@ -385,6 +388,7 @@
 
     <!-- Video Canvas Wrapper -->
     <main id="video-wrapper">
+      <button id="native-return" hidden style="position:absolute;top:36%;left:50%;transform:translateX(-50%);border:1px solid #49526a;border-radius:12px;padding:14px 20px;color:white;background:#151b2b;cursor:pointer;z-index:3">Playing in mpv · Return to WordTap</button>
       <video id="main-video" preload="auto" playsinline></video>
       <!-- Dedicated Transcoded Audio Channel for 100% Codec Compatibility (Dolby Digital AC3 / DTS) -->
       <audio id="compatible-audio" preload="auto"></audio>

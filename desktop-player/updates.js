@@ -42,9 +42,9 @@ function verified(file, asset) {
   } catch { return false; }
 }
 
-async function download(dir, asset, request) {
+async function download(dir, asset, request, filename = installer) {
   fs.mkdirSync(dir, {recursive:true});
-  const file = path.join(dir, installer);
+  const file = path.join(dir, filename);
   if (verified(file, asset)) return file;
   const tmp = file + '.part';
   fs.rmSync(tmp, {force:true});

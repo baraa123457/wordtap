@@ -729,6 +729,8 @@
 
     // Direct Native Audio Routing with Gain Amplification up to 150%
     const isMuted = userMuted || userVolume === 0;
+    sendNative('volume',Math.round(userVolume*100));
+    sendNative('mute',isMuted);
     const targetGain = isMuted ? 0 : volumeGain(userVolume);
     if (outputLimiter) {
       outputLimiter.threshold.value = userVolume > 1 ? -2 : 0;
@@ -845,6 +847,7 @@
 
   function adjustAudioDelay(deltaMs) {
     audioDelayMs += deltaMs;
+    sendNative('audio-delay',audioDelayMs/1000);
     const sign = audioDelayMs > 0 ? '+' : '';
     showToast(`Audio delay: ${sign}${audioDelayMs} ms`);
     syncAudioWithVideo();
@@ -3237,6 +3240,7 @@
 
   // Subtitle Synchronization Adjustment
   function updateSyncDelayUI() {
+    sendNative('sub-delay',subtitleDelayMs/1000);
     const sign = subtitleDelayMs > 0 ? '+' : '';
     syncDelayText.textContent = `${sign}${subtitleDelayMs}ms`;
   }
@@ -3257,6 +3261,7 @@
   }
 
   function resetAudioDelay() {
+    sendNative('audio-delay',0);
     audioDelayMs = 0;
     syncAudioWithVideo();
     showToast('Audio sync reset to 0ms');
@@ -3266,11 +3271,128 @@
   let detectedAudioTracks = [];
 
   // Video Load Handler - GUARANTEED AUDIO & DOLBY/DTS TRANSCODING
+  // Temporarily adapt the playback clock so the existing subtitle, history and
+  // translation listeners receive events from mpv without decoding a second copy.
+  let nativePlayback = null;
+  let nativeGeneration = 0;
+  let nativePreparing = false;
+  const nativeButton = document.getElementById('native-return');
+  function sendNative(key, value) {
+    if (nativePlayback) window.WordTapAPI.nativeControl(key,value).catch(()=>{});
+  }
+  function returnToPlayer(replacing = false, reason = '') {
+    ++nativeGeneration;
+    const state = nativePlayback;
+    if (!state) return;
+    sendNative('close');
+    nativePlayback = null;
+    for (const key of state.keys) delete video[key];
+    nativeButton.hidden = true;
+    video.style.visibility = '';
+    document.getElementById('native-label').textContent = 'Play in mpv…';
+    isScrubbing = sliderSeekPending = resumeAfterScrub = false;
+    scrubberContainer.classList.remove('scrubbing');
+    isAudioTranscoded = state.transcoded;
+    if (replacing) return;
+    video.playbackRate = state.speed;
+    const target = state.ended ? 0 : state.time;
+    try { video.currentTime = target; } catch {}
+    updateVolumeDisplay();
+    if (isAudioTranscoded) startLiveAudioStream(target,activeAudioTrackIndex,state.playing);
+    else if (state.playing) video.play().catch(()=>{});
+    if (!state.playing) video.dispatchEvent(new Event('pause'));
+    showToast(reason || 'Returned to WordTap');
+  }
+
+  async function toggleNativePlayback() {
+    if (nativePlayback) return returnToPlayer();
+    if (nativePreparing) return;
+    if (!currentFilePath) return showToast('Open a video first');
+    nativePreparing = true;
+    const id = ++nativeGeneration;
+    try {
+      showToast('Preparing mpv…');
+      const result = await window.WordTapAPI.prepareNative();
+      if (id !== nativeGeneration) return;
+      if (!result.ok) return showToast(result.error || 'Native playback canceled');
+      const state = {
+        id, time: video.currentTime || 0, duration: video.duration || 0,
+        playing: !video.paused || !!video.error, speed: video.playbackRate,
+        transcoded: isAudioTranscoded, ended: false, seeking: false
+      };
+      video.pause();
+      ++liveStreamSeq;
+      clearTimeout(liveStreamDebounceTimer);
+      clearTimeout(liveResyncSafetyTimer);
+      liveAudioResyncing = isAudioTranscoded = false;
+      compatibleAudio?.pause();
+      const props = {
+        currentTime:{get:()=>state.time,set:t=>{
+          if (!Number.isFinite(t)) return;
+          state.time = Math.max(0,t);
+          state.seeking = true;
+          state.ended = false;
+          sendNative('seek',state.time);
+        }},
+        paused:{get:()=>!state.playing}, duration:{get:()=>state.duration},
+        seeking:{get:()=>state.seeking}, ended:{get:()=>state.ended},
+        playbackRate:{get:()=>state.speed,set:s=>{state.speed=s;sendNative('speed',s)}},
+        play:{value:async()=>{if(state.ended) video.currentTime=0;sendNative('pause',false)}},
+        pause:{value:()=>sendNative('pause',true)}
+      };
+      state.keys = Object.keys(props);
+      for (const descriptor of Object.values(props)) descriptor.configurable = true;
+      nativePlayback = state;
+      Object.defineProperties(video,props);
+      video.style.visibility = 'hidden';
+      nativeButton.hidden = false;
+      document.getElementById('native-label').textContent = 'Return to WordTap';
+      const started = await window.WordTapAPI.startNative({
+        id, file:currentFilePath, subtitle:currentSubPath, start:state.time, paused:!state.playing,
+        speed:state.speed, volume:Math.round(userVolume*100), mute:userMuted,
+        subtitleDelay:subtitleDelayMs/1000, audioDelay:audioDelayMs/1000
+      });
+      if (!started && nativePlayback === state) returnToPlayer(false,'Could not start mpv');
+    } catch (error) {
+      if (id !== nativeGeneration) return;
+      if (nativePlayback) returnToPlayer(false,'Could not start mpv');
+      else showToast('Could not prepare mpv');
+    } finally { nativePreparing = false; }
+  }
+  nativeButton.addEventListener('click',e=>{e.stopPropagation();returnToPlayer()});
+  window.WordTapAPI.onNativeState?.(({id,type,value,error})=>{
+    const state = nativePlayback;
+    if (!state || state.id !== id) return;
+    const emit = name => video.dispatchEvent(new Event(name));
+    if (type === 'closed') return returnToPlayer(false,error);
+    if (type === 'ready') showToast('mpv connected · Click subtitles here to translate');
+    if (type === 'duration') state.duration = value;
+    if (type === 'speed') state.speed = value;
+    if (type === 'pause') {
+      state.playing = !value;
+      emit(value ? 'pause' : 'play');
+    }
+    if (type === 'time-pos') {
+      state.time = value;
+      emit('timeupdate');
+    }
+    if (type === 'seeked') {
+      state.seeking = false;
+      emit('seeked');
+    }
+    if (type === 'eof-reached') {
+      state.ended = value;
+      if (value && video.loop) {video.currentTime=0;video.play()}
+      else if (value) emit('ended');
+    }
+  });
+
   async function playVideoFile(fileUrl, fileName, subContent = null, filePath = null, initSubDelay = 0, savedTime = 0, subPath = null) {
     ++liveStreamSeq;
     clearTimeout(liveStreamDebounceTimer);
     sliderSeekPending = resumeAfterScrub = isScrubbing = false;
     scrubberContainer.classList.remove('scrubbing');
+    returnToPlayer(true);
     currentMediaTitle = fileName;
     document.title = fileName ? `${fileName} - WordTap Player` : 'WordTap Player';
     currentFilePath = filePath;
@@ -3396,6 +3518,7 @@
   }
 
   async function startLiveAudioStream(seekTime = 0, trackIndex = null, autoplay = true) {
+    if (nativePlayback) return showToast('Use the mpv window to change audio tracks');
     if (!currentFilePath || !window.WordTapAPI || !window.WordTapAPI.getAudioStreamUrl) {
       showToast('Please open a media file first');
       return;
@@ -4038,6 +4161,7 @@
     bindMenuItem('menu-item-vol-down', () => adjustVolume(-0.05));
 
     // Video Menu Actions (Aspect Ratio & Fullscreen)
+    bindMenuItem('menu-item-native', toggleNativePlayback);
     bindMenuItem('menu-item-decoding', async () => {
       const message = await window.WordTapAPI.chooseVideoDecoder();
       if (message) showToast(message);
