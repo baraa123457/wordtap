@@ -104,6 +104,14 @@ const findInput        = $("findInput");
 const findPrevBtn      = $("findPrevBtn");
 const findNextBtn      = $("findNextBtn");
 const findMatchCount   = $("findMatchCount");
+// Keep the document and all loading/error overlays below the wrapped toolbar.
+const toolbar = document.querySelector(".viewer-header");
+function updateToolbarHeight() {
+  document.documentElement.style.setProperty("--header-height", toolbar.offsetHeight + "px");
+}
+updateToolbarHeight();
+new ResizeObserver(updateToolbarHeight).observe(toolbar);
+
 const ocrToolBtn       = $("ocrToolBtn");
 const openOriginalBtn  = $("openOriginalBtn");
 const loadingOverlay   = $("loadingOverlay");

@@ -170,7 +170,8 @@ html, body {
   top: 0;
   left: 0;
   right: 0;
-  height: var(--header-height);
+  min-height: 50px;
+  flex-wrap: wrap;
   background: var(--surface-translucent);
   backdrop-filter: blur(24px) saturate(190%);
   -webkit-backdrop-filter: blur(24px) saturate(190%);
@@ -179,9 +180,9 @@ html, body {
   display: flex;
   align-items: center;
   justify-content: space-between;
-  padding: 0 14px;
+  padding: 7px 14px;
   z-index: 1000;
-  gap: 12px;
+  gap: 6px 12px;
   user-select: none;
   transition: background-color 0.2s ease, border-color 0.2s ease;
 }
@@ -193,8 +194,8 @@ html, body {
 }
 
 .header-left {
-  flex: 1;
-  min-width: 0;
+  flex: 1 1 0;
+  min-width: max-content;
 }
 
 .header-center {
@@ -202,8 +203,7 @@ html, body {
 }
 
 .header-right {
-  flex: 1;
-  min-width: 0;
+  flex: 0 0 auto;
   justify-content: flex-end;
 }
 
@@ -409,7 +409,7 @@ html, body {
   border-radius: 9px;
   padding: 2px 4px 2px 8px;
   gap: 3px;
-  transition: all 0.15s ease;
+  transition: border-color 0.15s, box-shadow 0.15s, background-color 0.15s;
 }
 .find-box-wrap:focus-within {
   border-color: var(--subtitle);
@@ -803,59 +803,48 @@ body[data-dark-page="true"] .pdfViewer .canvasWrapper {
    Responsive Breakpoints & Progressive Disclosure (Apple HIG / UI-UX Pro Max)
    ========================================================================== */
 
-/* Laptop / Intermediate (1080px and below) */
-@media (max-width: 1080px) {
-  .doc-badge {
-    max-width: 150px;
-  }
-  .find-input {
-    width: 105px;
-  }
+/* Keep navigation centered on wide screens without reserving empty space
+   at the expense of the search and zoom controls in split-screen windows. */
+@media (min-width: 1260px) {
+  .header-right { flex: 1 1 0; min-width: max-content; }
 }
 
-/* Split-screen & Tablets (860px and below) */
-@media (max-width: 860px) {
-  .viewer-header {
-    padding: 0 10px;
-    gap: 8px;
-  }
-  .doc-badge, .doc-divider {
-    display: none;
-  }
-  .find-input {
-    width: 85px;
-  }
-  .ocr-text {
-    display: none;
-  }
-  .ocr-tool-btn {
-    padding: 0 8px;
-  }
+.viewer-header button { transition-property: background-color, border-color, color, transform, box-shadow; }
+.find-count:empty { display: none; }
+.find-input { min-width: 0; }
+.header-right > button, .find-btn { flex-shrink: 0; }
+
+@media (max-width: 1140px) {
+  .doc-badge, .doc-divider { display: none; }
+  .find-input { width: clamp(95px, 12vw, 125px); }
 }
 
-/* Compact Half-Screen (680px and below) */
-@media (max-width: 680px) {
-  .brand-title {
-    display: none;
-  }
-  .header-left {
-    flex: initial;
-  }
-  .page-num-input {
-    width: 32px;
-  }
-  .scale-select {
-    padding-left: 6px;
-    padding-right: 18px;
-    font-size: 11px;
-  }
-  .find-box-wrap {
-    padding: 2px 4px;
-  }
-  .find-input {
-    width: 60px;
-  }
-  .theme-toggle-btn, .open-original-btn {
-    display: none;
-  }
+@media (max-width: 920px) {
+  .viewer-header { padding-inline: 10px; column-gap: 8px; }
+  .header-right { gap: 5px; }
+  .ocr-text { display: none; }
+  .ocr-tool-btn { padding: 0 8px; }
+}
+
+@media (max-width: 810px) {
+  .header-right { flex: 1 0 100%; gap: 8px; }
+  .find-box-wrap { flex: 1; min-width: 0; }
+  .find-input { flex: 1; width: 0; }
+}
+
+@media (max-width: 460px) {
+  .viewer-header { padding-inline: 6px; justify-content: center; }
+  .brand-title { display: none; }
+  .header-center, .header-right { gap: 4px; }
+  .page-num-input { width: 32px; }
+  .scale-select { padding: 0 17px 0 5px; font-size: 11px; }
+  .find-box-wrap { padding: 2px 4px; }
+}
+
+@media (max-width: 390px) {
+  .header-left { display: none; }
+  .header-right { flex-wrap: wrap; justify-content: center; }
+  .find-box-wrap { flex: 1 0 100%; }
+  .ocr-text { display: inline; }
+  .segment-btn { width: 24px; }
 }
