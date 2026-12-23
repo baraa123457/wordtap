@@ -280,3 +280,30 @@ test('dashboard opens the selected word once and reports tab creation failures',
   tabs.create = async () => { throw new Error('Tab unavailable'); };
   assert.equal((await open('without')).ok, false);
 });
+
+test('OCR persists the exact language pair and reports rejected or offline saves separately', async () => {
+  let mode = 'offline';
+  const sent = [];
+  const { local, handleMessage, values } = await harness(async (url, opts) => {
+    if (mode === 'offline') throw Error('offline');
+    if (mode === 'reject') return response({ message:'bad translation' },422);
+    sent.push(JSON.parse(opts.body));
+    return response({});
+  });
+  const phrase = { text:'INTERVAL ESTIMATION', translation:'تقدير الفاصل الزمني', src:'en', lang:'ar', ocr:true };
+  const save = () => new Promise(resolve=>handleMessage({type:'ocr:save',entry:phrase},{},resolve));
+  assert.equal((await save()).cloud,'signed-out');
+  await local.set({session:user('alice'),lastUserId:'alice',words:{
+    'en|de|interval estimation':{...phrase,lang:'de',pending:0,translation:'Intervallschätzung'}
+  }});
+  assert.equal((await save()).cloud,'queued');
+  assert.equal(values.words['en|ar|interval estimation'].translation,phrase.translation);
+  mode = 'reject';
+  assert.equal((await save()).ok,false);
+  mode = 'ok';
+  assert.equal((await save()).cloud,'synced');
+  assert.equal(sent.at(-1).p_text,phrase.text);
+  assert.equal(sent.at(-1).p_translation,phrase.translation);
+  assert.equal(values.words['en|ar|interval estimation'].pending,0);
+  assert.equal(values.words['en|de|interval estimation'].translation,'Intervallschätzung');
+});

@@ -336,7 +336,7 @@
         }
       }
       safeSendMessage({ type: "words:save-batch", words: e.data.words });
-      if (lastEntry && isWordSaved(lastEntry.text)) {
+      if (lastEntry && !lastEntry.ocr && isWordSaved(lastEntry.text)) {
         setSaveBtnState(true);
       }
     } else if (e.data.type === "wordtap:word-deleted" && e.data.text) {
@@ -360,7 +360,7 @@
         }
       }
       safeSendMessage({ type: "words:save-batch", words: e.detail.words });
-      if (lastEntry && isWordSaved(lastEntry.text)) {
+      if (lastEntry && !lastEntry.ocr && isWordSaved(lastEntry.text)) {
         setSaveBtnState(true);
       }
     }
@@ -1190,6 +1190,7 @@
 
   let tipToken = 0;
   let lastEntry = null;
+  let ocrSaveAttempt = 0;
   let lastText = "";
   let pendingTranslation = null;
   let debounceTimer = null;
@@ -1683,7 +1684,8 @@
           trEl.textContent = alt;
           if (lastEntry) {
             lastEntry.translation = alt;
-            if (saveBtn.hidden || saveBtn.classList.contains("saved")) {
+            if (lastEntry.ocr || saveBtn.hidden || saveBtn.classList.contains("saved")) {
+              if (lastEntry.ocr) { ++ocrSaveAttempt; setStatus("", false); }
               setSaveBtnState(false);
               saveBtn.hidden = false;
             }
@@ -1703,6 +1705,7 @@
     altsEl.dir = trEl.dir;                    // chips flow from the same side as the translation
     updateLongMode(entry && entry.text, translated);
     lastEntry = entry;
+    if (typeof extras.correction !== "string") extras.correction = null;
     renderTranslationExtras(rect, extras);
 
     // Always record to translation history
@@ -1713,6 +1716,16 @@
       (settings.saveWords === true &&
         settings.translateSaveMode !== "manual" &&
         settings.translateSaveMode !== "subtitles_only");
+
+    // OCR can match a stale cache entry or the same text in another language.
+    // Always let the background worker persist the actual source/target pair.
+    if (entry.ocr) {
+      saveBtn.hidden = false;
+      setSaveBtnState(false);
+      if (willSave) saveOcrEntry(entry);
+      positionCard(rect);
+      return;
+    }
 
     const alreadySaved = isWordSaved(entry.text);
 
@@ -1745,6 +1758,37 @@
     }
 
     positionCard(rect);
+  }
+
+  function saveOcrEntry(entry) {
+    const token = tipToken;
+    const translation = entry.translation;
+    const attempt = ++ocrSaveAttempt;
+    saveBtn.hidden = false;
+    setSaveBtnState(false);
+    saveBtn.disabled = true;
+    saveBtn.textContent = "Saving…";
+    setStatus("Saving…", false);
+    const finish = saved => {
+      if (token !== tipToken || entry !== lastEntry || attempt !== ocrSaveAttempt ||
+          translation !== entry.translation) return;
+      clearTimeout(timer);
+      if (saved?.ok && saved.cloud === "synced") {
+        savedWordsSet.add(normWord(entry.text));
+        setSaveBtnState(true);
+        setStatus(SAVE_NOTES.synced.text, false);
+      } else {
+        setSaveBtnState(false);
+        saveBtn.textContent = "Retry";
+        const message = saved?.ok && saved.cloud === "queued" ? "Saved on this device · Cloud sync pending"
+          : saved?.ok && saved.cloud === "local" ? "Saved on this device only"
+          : saved?.error || "Save not confirmed · Retry or reload this page";
+        setStatus(message, true);
+        saveBtn.title = message;
+      }
+    };
+    const timer = setTimeout(() => finish(null), 15000);
+    safeSendMessage({ type: "ocr:save", entry }, finish);
   }
 
   function doSave(entry) {
@@ -1852,6 +1896,7 @@
   // ── Event Handlers ────────────────────────────────────────────────────────
   saveBtn.addEventListener("click", () => {
     if (!lastEntry || saveBtn.disabled || saveBtn.classList.contains("saved")) return;
+    if (lastEntry.ocr) return saveOcrEntry(lastEntry);
     saveBtn.disabled = true;
     saveBtn.innerHTML = `Saving…`;
     setStatus("Saving…", false);
@@ -1957,6 +2002,7 @@
       trEl.textContent = newTr;
       lastEntry.translation = newTr;
       safeSendMessage({ type: "history:add", entry: lastEntry });
+      if (lastEntry.ocr) return saveOcrEntry(lastEntry);
       setStatus("Saving…", false);
       safeSendMessage({ type: "save", entry: lastEntry }, (saved) => {
         if (!isContextValid()) return;
@@ -2361,6 +2407,7 @@
       const pdfSource = window.__WORDTAP_PDF_SOURCE__;
 
       const entry = {
+        ocr: true,
         text: cleanText,
         translation: ocrRes.translation,
         lang: targetLang,
@@ -2389,7 +2436,7 @@
       resumeVideos();
       showLoadingCard(rect, exact);
       safeSendMessage({ type: "translate", text: exact, target: targetLang, srcLang: "auto" }, result => {
-        finishOcr(result && { ...result, text: exact });
+        finishOcr(result && { ...result, translation: result.translation || result.text, text: exact });
       });
       return;
     }

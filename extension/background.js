@@ -615,13 +615,17 @@ function enqueue(fn) {
 const readWords = async () => (await chrome.storage.local.get({ words: {} })).words;
 const pendingOf = (w) => (typeof w.pending === "number" ? w.pending : w.count || 1);
 
+function storageKeyForWord(e) {
+  const src = (e.src && e.src !== "auto") ? e.src.toLowerCase() : "auto";
+  return src + "|" + e.lang + "|" + e.text.toLowerCase();
+}
+
 function saveLocal(e, userId) {
   return enqueue(async () => {
     const { session, words = {}, deleted = [] } = await chrome.storage.local.get({ session: null, words: {}, deleted: [] });
     if (session?.owned !== true || session.user_id !== userId) throw new HttpError(401, "Account changed");
     const wordText = cleanWordText(e.text).toLowerCase();
-    const srcCode = (e.src && e.src !== "auto") ? e.src.toLowerCase() : "auto";
-    const key = srcCode + "|" + e.lang + "|" + e.text.toLowerCase();
+    const key = storageKeyForWord(e);
     const now = Date.now();
     const prev = words[key];
     words[key] = prev
@@ -1094,7 +1098,7 @@ async function postUserWordClip(wordText, clip, token) {
 }
 
 /** Called after every save. Reports where the word ended up. */
-async function saveWord(entry) {
+async function saveWord(entry, verifyEntry = false) {
   if (!entry || !entry.text || !isValidWordToSave(entry.text)) {
     return { ok: false, error: "Invalid word" };
   }
@@ -1122,7 +1126,19 @@ async function saveWord(entry) {
     // A run that started before this tap won't include it; run once more if needed.
     if ((await pendingTotal()) > 0) await flush();
   } catch (_) {
-    return { ok: true, cloud: "queued" };
+    if (!verifyEntry) return { ok: true, cloud: "queued" };
+  }
+  if (verifyEntry) {
+    // A different pending word must not obscure this particular save.
+    const data = await chrome.storage.local.get({ session: null, words: {} });
+    if (!data.session?.owned || data.session.user_id !== session.user_id)
+      return { ok: false, error: "Account changed · Please sign in again" };
+    const row = data.words[storageKeyForWord(entry)];
+    if (!row || row.translation !== entry.translation)
+      return { ok: false, error: "Could not confirm this translation" };
+    if (row.rejected)
+      return { ok: false, error: "WordTap rejected this entry · Edit or retry" };
+    return { ok: true, cloud: pendingOf(row) > 0 ? "queued" : "synced" };
   }
   return { ok: true, cloud: (await pendingTotal()) === 0 ? "synced" : "queued" };
 }
@@ -2127,6 +2143,8 @@ chrome.runtime.onMessage.addListener((msg, sender, sendResponse) => {
           return { ok: true, url: target.href };
         }),
       );
+    case "ocr:save":
+      return reply(saveWord(msg.entry, true));
     case "save":
     case "words:save":
       return reply(saveWord(msg.entry));
