@@ -2338,6 +2338,37 @@
     const w = Math.min(img.naturalWidth, Math.ceil(rect.right * sx)) - x;
     const h = Math.min(img.naturalHeight, Math.ceil(rect.bottom * sy)) - y;
     if (w <= 0 || h <= 0) throw new Error("Empty crop");
+    return prepareOcrImage(w, h, (ctx, width, height) => {
+      ctx.drawImage(img, x, y, w, h, 12, 12, width, height);
+    });
+  }
+
+  // Reader pages are already decoded by PDF.js. Map CSS pixels to each page's
+  // backing store independently, including fractional zoom and page gaps.
+  function cropPdfSelection(rect) {
+    const pieces = [];
+    for (const canvas of document.querySelectorAll("#viewer .page .canvasWrapper > canvas")) {
+      const box = canvas.getBoundingClientRect();
+      if (!canvas.width || !canvas.height || !box.width || !box.height) continue;
+      const left = Math.max(rect.left, box.left), top = Math.max(rect.top, box.top);
+      const w = Math.min(rect.right, box.right) - left;
+      const h = Math.min(rect.bottom, box.bottom) - top;
+      if (w <= 0 || h <= 0) continue;
+      const sx = canvas.width / box.width, sy = canvas.height / box.height;
+      pieces.push({ canvas, x: (left - box.left) * sx, y: (top - box.top) * sy,
+        sw: w * sx, sh: h * sy, dx: left - rect.left, dy: top - rect.top, w, h });
+    }
+    if (!pieces.length) return null;
+    return prepareOcrImage(rect.width, rect.height, (ctx, width, height) => {
+      const sx = width / rect.width, sy = height / rect.height;
+      for (const p of pieces) {
+        ctx.drawImage(p.canvas, p.x, p.y, p.sw, p.sh,
+          12 + p.dx * sx, 12 + p.dy * sy, p.w * sx, p.h * sy);
+      }
+    });
+  }
+
+  function prepareOcrImage(w, h, draw) {
     const scale = Math.min(3, 3200 / Math.max(w, h), Math.sqrt(2400000 / (w * h)));
     const width = Math.ceil(w * scale), height = Math.ceil(h * scale);
     const canvas = document.createElement("canvas");
@@ -2347,7 +2378,7 @@
     ctx.fillStyle = "white";
     ctx.fillRect(0, 0, canvas.width, canvas.height);
     ctx.imageSmoothingQuality = "high";
-    ctx.drawImage(img, x, y, w, h, 12, 12, width, height);
+    draw(ctx, width, height);
     const pixels = ctx.getImageData(12, 12, width, height);
     const data = pixels.data;
     let sum = 0;
@@ -2428,6 +2459,22 @@
           correction: ocrRes.correction,
         },
       );
+    }
+
+    if (window.__WORDTAP_PDF_SOURCE__?.isPdf) {
+      resumeVideos();
+      showLoadingCard(rect, "Scanning text...");
+      try {
+        const image = cropPdfSelection(rect);
+        if (!image) {
+          finishOcr({ error: "Select an area on a loaded PDF page." });
+          return;
+        }
+        safeSendMessage({ type: "ocr:process", image, target: targetLang, srcLang: sourceLang }, finishOcr);
+      } catch (_) {
+        finishOcr({ error: "Could not read the PDF page. Wait for it to load and try again." });
+      }
+      return;
     }
 
     let exact = "";

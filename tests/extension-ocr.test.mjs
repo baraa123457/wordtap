@@ -24,3 +24,44 @@ test('OCR box follows viewport coordinates on scaled, shifted and scrolled pages
     }
   }
 });
+
+test('Reader OCR uses the PDF page pixels at zoom, including a gap between pages', () => {
+  const section = source.slice(source.indexOf('  function cropPdfSelection'), source.indexOf('  function prepareOcrImage'));
+  const calls = [];
+  const page = top => ({width:800,height:1000,getBoundingClientRect:()=>({
+    top, bottom:top+500, left:-50, right:350, width:400,height:500
+  })});
+  const pages = [page(-400),page(110),page(620)];
+  const context = {
+    document:{querySelectorAll:()=>pages},
+    prepareOcrImage(w,h,paint) {
+      paint({drawImage:(canvas,...args)=>calls.push([pages.indexOf(canvas),...args])},w*3,h*3);
+      return 'crop';
+    }
+  };
+  vm.runInNewContext(section,context);
+  assert.equal(context.cropPdfSelection({left:10,top:80,right:60,bottom:130,width:50,height:50}),'crop');
+  assert.deepEqual(calls,[[0,120,960,100,40,12,12,150,60],[1,120,0,100,40,12,102,150,60]]);
+  assert.equal(context.cropPdfSelection({left:400,top:100,right:450,bottom:150,width:50,height:50}),null);
+});
+
+test('scanned PDF selections bypass captureVisibleTab and preserve the OCR result for saving', () => {
+  const section = source.slice(source.indexOf('  function executeCropAndOcr'),source.indexOf('  function startOcrSnip'));
+  const requests = [];
+  let result;
+  const context = {
+    window:{__WORDTAP_PDF_SOURCE__:{isPdf:true,title:'scan.pdf',url:'scan.pdf'}},
+    tipToken:1,hideAll(){},isContextValid:()=>true,selectionSourceUrl:()=>'',detectContextLanguage:()=>'en',
+    settings:{targetLang:'ar'},showLoadingCard(){},cropPdfSelection:()=> 'page pixels',
+    origEl:{classList:{add(){}}},speakBtn:{},posBadge:{style:{}},vformBadge:{style:{}},RTL_LANGS:['ar'],
+    safeSendMessage(msg,cb){requests.push(msg.type);assert.equal(msg.image,'page pixels');
+      cb({ok:true,text:'inferior',translation:'أدنى',src:'en'});},
+    finaliseCard(_rect,_translation,_rtl,entry){result=entry}
+  };
+  vm.runInNewContext(section,context);
+  context.executeCropAndOcr({});
+  assert.deepEqual(requests,['ocr:process']);
+  assert.equal(result.ocr,true);
+  assert.equal(result.source,'pdf');
+  assert.equal(result.translation,'أدنى');
+});
