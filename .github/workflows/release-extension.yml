@@ -1,0 +1,46 @@
+name: Release WordTap Extension
+
+on:
+  push:
+    branches: [main]
+    paths:
+      - extension/manifest.json
+      - .github/workflows/release-extension.yml
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+concurrency: extension-release
+
+jobs:
+  publish:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - name: Test extension
+        run: node --test tests/extension-background.test.mjs
+      - name: Package and publish extension
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          version=$(node -p "require('./extension/manifest.json').version")
+          [[ "$version" =~ ^[0-9]+(\.[0-9]+){1,3}$ ]]
+          tag="extension-v$version"
+          if gh release view "$tag" >/dev/null 2>&1; then
+            echo "$tag already published"
+            exit 0
+          fi
+          file="WordTap-Extension-$version.zip"
+          git archive --format=zip --output="$file" HEAD:extension
+          unzip -tq "$file"
+          test "$(unzip -p "$file" manifest.json | jq -r .version)" = "$version"
+          gh release create "$tag" "$file" --target "$GITHUB_SHA" --latest=false \
+            --title "WordTap Browser Extension v$version" \
+            --notes "Download **$file** under Assets and extract it. In Chrome, open chrome://extensions, enable Developer mode, choose Load unpacked and select the extracted folder containing manifest.json.
+
+          **Updating an existing installation?** Extract the ZIP over your existing extension folder, then click Reload on the WordTap card in chrome://extensions."
