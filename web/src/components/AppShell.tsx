@@ -66,14 +66,14 @@ export function AppShell({ children }: { children: ReactNode }) {
     <div className="flex min-h-dvh w-full flex-col">
       {/* Apple Floating Liquid Glass Header with Safe Area support */}
       <header className="sticky top-0 z-40 w-full apple-glass transition-colors pt-safe">
-        <div className="mx-auto flex w-full max-w-5xl flex-wrap items-center justify-between gap-x-3 gap-y-2 px-3.5 sm:px-6 lg:flex-nowrap lg:py-2.5">
+        <div className="mx-auto flex w-full max-w-5xl flex-wrap items-center justify-between gap-x-3 gap-y-2 px-3.5 sm:px-6 min-[58rem]:flex-nowrap min-[58rem]:py-2.5">
           {/* Logo (Left) */}
           <div className="order-1 flex items-center shrink-0">
             <Logo href={logoHref} />
           </div>
 
           {/* User Controls (Row 1 Right on mobile/tablet, Far Right on desktop) */}
-          <div className="order-2 flex items-center gap-1.5 sm:gap-2 xl:gap-2.5 shrink-0 lg:order-3">
+          <div className="order-2 flex items-center gap-1.5 sm:gap-2 xl:gap-2.5 shrink-0 min-[58rem]:order-3">
             <ThemeToggle />
             {isSignedIn && email ? (
               <div ref={userMenuRef} className="relative">
@@ -135,7 +135,7 @@ export function AppShell({ children }: { children: ReactNode }) {
           {/* Segmented Navigation Capsule (Row 2 on mobile/tablet, Center on wide desktop) */}
           <nav
             aria-label="Main Navigation"
-            className="order-3 flex w-full min-w-0 justify-center py-0.5 lg:order-2 lg:flex-1 lg:py-0"
+            className="order-3 flex w-full min-w-0 justify-center py-0.5 min-[58rem]:order-2 min-[58rem]:flex-1 min-[58rem]:py-0"
           >
             <div className="apple-segmented-container app-nav-pill">
               {navLinks.map((link, index) => {
