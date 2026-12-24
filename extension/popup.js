@@ -3,6 +3,49 @@ import { CONFIG, getWebsiteUrl, normalizePdfUrl } from "./config.js";
 const RTL = ["ar", "fa", "ur", "he"];
 const $ = (id) => document.getElementById(id);
 
+function setupExtensionUpdate() {
+  const button = $("checkExtensionUpdate");
+  const panel = $("extensionUpdatePanel");
+  const status = $("extensionUpdateStatus");
+  const link = $("extensionDownload");
+  const current = chrome.runtime.getManifest().version;
+  button.title = "Check for updates · WordTap " + current;
+  $("dismissUpdate").addEventListener("click", () => {
+    panel.hidden = true;
+    button.focus();
+  });
+  button.addEventListener("click", async () => {
+    if (button.disabled) return;
+    button.disabled = true;
+    panel.hidden = false;
+    link.hidden = true;
+    status.textContent = "Checking for updates…";
+    try {
+      const response = await fetch("https://raw.githubusercontent.com/baraa123457/wordtap/main/extension/manifest.json", {
+        cache: "no-store", signal: AbortSignal.timeout(10000), credentials: "omit"
+      });
+      if (!response.ok) throw Error("No version information");
+      const {version} = await response.json();
+      if (!/^\d+(?:\.\d+){0,3}$/.test(version)) throw Error("Invalid version");
+      const installed = current.split(".").map(Number);
+      const latest = version.split(".").map(Number);
+      const difference = [0,1,2,3].map(i => (latest[i] || 0) - (installed[i] || 0)).find(Boolean);
+      if (difference > 0) {
+        status.textContent = "WordTap " + version + " available. Extract the ZIP over your extension folder, then click Reload in chrome://extensions.";
+        link.hidden = false;
+      } else {
+        status.textContent = "WordTap " + current + " is up to date.";
+      }
+    } catch {
+      status.textContent = "Couldn’t check for updates. Try again or download the latest ZIP.";
+      link.hidden = false;
+    } finally {
+      button.disabled = false;
+    }
+  });
+}
+setupExtensionUpdate();
+
 function safeSendMessage(msg, callback) {
   try {
     if (!chrome?.runtime?.id) { if (callback) callback(null); return; }

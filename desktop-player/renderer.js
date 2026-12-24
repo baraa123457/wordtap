@@ -4252,9 +4252,22 @@
     // Help Menu Actions
     bindMenuItem('menu-item-help-shortcuts', () => helpModal.classList.add('open'));
     window.WordTapAPI.onUpdateStatus?.(message => showToast(message));
-    bindMenuItem('menu-item-updates', async () => {
-      if (await window.WordTapAPI.checkUpdates() === false) showToast('Updates require an installed build');
-    });
+    const updateButton = document.getElementById('btn-update');
+    async function checkPlayerUpdates() {
+      if (updateButton.disabled) return;
+      updateButton.disabled = true;
+      updateButton.querySelector('span').textContent = 'Checking…';
+      try {
+        if (await window.WordTapAPI.checkUpdates() === false) showToast('Updates require an installed build');
+      } catch {
+        showToast('Could not check for updates. Please try again.');
+      } finally {
+        updateButton.disabled = false;
+        updateButton.querySelector('span').textContent = 'Update';
+      }
+    }
+    bindMenuItem('btn-update', checkPlayerUpdates);
+    bindMenuItem('menu-item-updates', checkPlayerUpdates);
     bindMenuItem('menu-item-help-web', () => window.WordTapAPI.openExternal(WEBSITE_URL));
 
     // Subtitle Sync

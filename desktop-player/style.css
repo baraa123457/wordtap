@@ -1233,6 +1233,19 @@ body {
 }
 
 /* Right Status Pills */
+#btn-update { white-space: nowrap; }
+#btn-update:disabled { opacity: .65; cursor: progress; }
+@media (max-width: 1100px) {
+  #btn-update span { display: none; }
+  #btn-update { padding-inline: 6px; }
+  #top-vlc-menu .menu-right { gap: 4px; }
+  #account-label { max-width: 86px; text-overflow: ellipsis; overflow: hidden; white-space: nowrap; }
+}
+@media (max-width: 1040px) {
+  .sync-delay-badge > span:first-child, #top-vlc-menu .vlc-brand-title { display: none; }
+  #top-vlc-menu .menu-header-btn { padding-inline: 5px; }
+}
+
 .menu-right {
   display: flex;
   align-items: center;
