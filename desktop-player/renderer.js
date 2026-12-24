@@ -372,6 +372,9 @@
   }
 
   // Theme Management (Dark Cinema / Daylight Light Mode)
+  const caption = document.getElementById('window-caption');
+  if (window.WordTapAPI?.windowsCaption) caption.hidden = false;
+
   function applyTheme(themeName, showToastFeedback = false) {
     currentTheme = themeName || 'dark';
     let effective = currentTheme;
@@ -380,6 +383,9 @@
       effective = prefersDark ? 'dark' : 'light';
     }
 
+    if (window.WordTapAPI?.windowsCaption) {
+      window.WordTapAPI.setCaptionTheme(effective).catch(console.warn);
+    }
     if (effective === 'light') {
       document.documentElement.setAttribute('data-theme', 'light');
       document.body.classList.add('light-theme');
@@ -3399,6 +3405,7 @@
     returnToPlayer(true);
     currentMediaTitle = fileName;
     document.title = fileName ? `${fileName} - WordTap Player` : 'WordTap Player';
+    caption.querySelector('span').textContent = document.title;
     currentFilePath = filePath;
     currentSubPath = subPath || null;
     isAudioTranscoded = false;

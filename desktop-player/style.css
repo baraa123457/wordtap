@@ -955,6 +955,25 @@ body {
 /* ==========================================================================
    Main Application Container
    ========================================================================== */
+#app-container:not(.is-fullscreen) #window-caption:not([hidden]) {
+  display: flex;
+  align-items: center;
+  flex: 0 0 32px;
+  gap: 9px;
+  padding: 0 150px 0 14px;
+  background: var(--bar);
+  color: var(--ink);
+  font: 500 12px var(--font-sans);
+  -webkit-app-region: drag;
+  user-select: none;
+}
+#window-caption { display: none; }
+#window-caption span {
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
 #app-container {
   position: relative;
   width: 100%;

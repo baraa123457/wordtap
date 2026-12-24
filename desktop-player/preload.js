@@ -37,6 +37,8 @@ contextBridge.exposeInMainWorld('WordTapAPI', {
   updateSavedWord: (oldText, updates) => ipcRenderer.invoke('storage:update-word', { oldText, updates }),
   deleteSavedWord: (wordText) => ipcRenderer.invoke('storage:delete-word', wordText),
   getConfig: () => ipcRenderer.invoke('storage:get-config'),
+  windowsCaption: process.platform === 'win32',
+  setCaptionTheme: theme => ipcRenderer.invoke('window:caption-theme', theme),
   saveConfig: (config) => ipcRenderer.invoke('storage:save-config', config),
   openExternal: (url) => ipcRenderer.invoke('shell:open-external', url),
   toggleFullscreen: () => ipcRenderer.invoke('window:toggle-fullscreen'),

@@ -519,8 +519,25 @@ function writeJsonFile(filePath, data) {
   }
 }
 
+function captionColors(light) {
+  return light ? { color: '#ffffff', symbolColor: '#12152e' }
+               : { color: '#141731', symbolColor: '#eef1ff' };
+}
+
+secureHandle('window:caption-theme', (_event, theme) => {
+  if (process.platform === 'win32' && mainWindow && !mainWindow.isDestroyed()) {
+    mainWindow.setTitleBarOverlay(captionColors(theme === 'light'));
+  }
+});
+
 function createWindow() {
+  const theme = readJsonFile(CONFIG_FILE, {}).theme;
+  const light = theme === 'light' || (theme === 'system' && !require('electron').nativeTheme.shouldUseDarkColors);
   mainWindow = new BrowserWindow({
+    ...(process.platform === 'win32' && {
+      titleBarStyle: 'hidden',
+      titleBarOverlay: { ...captionColors(light), height: 32 }
+    }),
     width: 1280,
     height: 820,
     minWidth: 860,
