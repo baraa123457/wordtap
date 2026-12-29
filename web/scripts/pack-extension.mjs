@@ -1,5 +1,5 @@
 /** Build the download from the same extension sources that are in this checkout. */
-import { copyFile, readdir, readFile, mkdir, rename, rm, writeFile } from "node:fs/promises";
+import { access, copyFile, readdir, readFile, mkdir, rename, rm, writeFile } from "node:fs/promises";
 import { dirname, join, relative, resolve, sep } from "node:path";
 import { fileURLToPath } from "node:url";
 import { zipSync } from "fflate";
@@ -24,7 +24,19 @@ async function visit(directory) {
   }
 }
 
-await visit(root);
+try {
+  await access(root);
+  await visit(root);
+} catch (error) {
+  // Vercel uploads only the web/ app. The extension ZIP is generated locally
+  // before deployment and is already present in public/.
+  if (error?.code === "ENOENT") {
+    await access(destination);
+    console.log("Using the prebuilt WordTap Extension ZIP (extension sources are not in this deployment archive).");
+    process.exit(0);
+  }
+  throw error;
+}
 const manifest = JSON.parse(new TextDecoder().decode(entries["manifest.json"]?.[0]));
 for (const name of [manifest.background?.service_worker, manifest.action?.default_popup,
   ...manifest.content_scripts.flatMap(item => item.js || [])]) {
