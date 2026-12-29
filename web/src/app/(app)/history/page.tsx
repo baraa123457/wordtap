@@ -214,19 +214,21 @@ export default function HistoryPage() {
       {/* Search & Source Filter Tabs */}
       <div className="flex flex-col sm:flex-row gap-3 min-w-0 max-w-full">
         <div className="relative flex-1 min-w-0">
-          <svg
-            aria-hidden="true"
-            className="absolute start-3.5 top-1/2 h-4 w-4 -translate-y-1/2 text-muted pointer-events-none"
-            viewBox="0 0 24 24"
-            fill="none"
-            stroke="currentColor"
-            strokeWidth="2.5"
-            strokeLinecap="round"
-            strokeLinejoin="round"
-          >
-            <circle cx="11" cy="11" r="8" />
-            <path d="m21 21-4.3-4.3" />
-          </svg>
+          <span className="pointer-events-none absolute inset-y-0 start-3.5 flex items-center text-muted">
+            <svg
+              aria-hidden="true"
+              className="h-4 w-4"
+              viewBox="0 0 24 24"
+              fill="none"
+              stroke="currentColor"
+              strokeWidth="2.5"
+              strokeLinecap="round"
+              strokeLinejoin="round"
+            >
+              <circle cx="11" cy="11" r="8" />
+              <path d="m21 21-4.3-4.3" />
+            </svg>
+          </span>
           <input
             type="text"
             aria-label="Search translation history"
