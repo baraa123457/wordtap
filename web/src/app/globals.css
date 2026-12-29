@@ -49,7 +49,11 @@
 }
 
 .wordmark-text {
-  text-shadow: 0 1px 1px rgba(18, 21, 46, 0.18);
+  text-shadow: 0 1px 2px rgba(18, 21, 46, 0.28);
+}
+
+.logo-mark {
+  filter: drop-shadow(0 1px 2px rgba(18, 21, 46, 0.3));
 }
 
 /* WordTap Dark Mode: Dark Cinema Theater (Deep Midnight Navy, NOT dead black) */
@@ -82,7 +86,12 @@ html.dark,
 
 html.dark .wordmark-text,
 :root[data-theme="dark"] .wordmark-text {
-  text-shadow: 0 1px 2px rgba(238, 241, 255, 0.2);
+  text-shadow: 0 1px 3px rgba(238, 241, 255, 0.28);
+}
+
+html.dark .logo-mark,
+:root[data-theme="dark"] .logo-mark {
+  filter: drop-shadow(0 1px 3px rgba(238, 241, 255, 0.28));
 }
 
 @media (prefers-color-scheme: dark) {
@@ -110,6 +119,14 @@ html.dark .wordmark-text,
     --bad: #f87171;
     --bad-soft: #450a0a;
     --bad-ink: #fca5a5;
+  }
+
+  :root:not([data-theme="light"]):not(.light) .wordmark-text {
+    text-shadow: 0 1px 3px rgba(238, 241, 255, 0.28);
+  }
+
+  :root:not([data-theme="light"]):not(.light) .logo-mark {
+    filter: drop-shadow(0 1px 3px rgba(238, 241, 255, 0.28));
   }
 }
 
