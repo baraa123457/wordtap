@@ -116,8 +116,9 @@ describe("WordTap translation pilot", () => {
   });
 
   it("does not mix cache keys across case, direction or model version", () => {
+    expect(wordTapCacheKey("hello", pair)).toBe(JSON.stringify(["wordtap", "quality-v3", "opus-int8-v2", "en", "ar", "hello"]));
     expect(wordTapCacheKey("hello", pair, { ...env, WORDTAP_TRANSLATION_CACHE_VERSION: "opus-int8-v1" }))
-      .not.toBe(JSON.stringify(["wordtap", "opus-int8-v1", "en", "ar", "hello"]));
+      .not.toBe(JSON.stringify(["wordtap", "quality-v2", "opus-int8-v1", "en", "ar", "hello"]));
     expect(wordTapCacheKey("US", pair, env)).not.toBe(wordTapCacheKey("us", pair, env));
     expect(wordTapCacheKey("Hello", pair, env)).not.toBe(wordTapCacheKey("Hello", pair, {
       ...env, WORDTAP_TRANSLATION_CACHE_VERSION: "v2",

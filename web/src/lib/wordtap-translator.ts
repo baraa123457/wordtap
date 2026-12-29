@@ -114,7 +114,7 @@ function engineConfig(pair: WordTapPair, env: EngineEnv) {
 
 export function wordTapCacheKey(text: string, pair: WordTapPair, env: EngineEnv = process.env): string {
   // Case-sensitive and separate from Google; changing the deployed model can bump the version.
-  return JSON.stringify(["wordtap", "quality-v2", env.WORDTAP_TRANSLATION_CACHE_VERSION || "opus-int8-v1",
+  return JSON.stringify(["wordtap", "quality-v3", env.WORDTAP_TRANSLATION_CACHE_VERSION || "opus-int8-v2",
     pair.source, pair.target, text.trim()]);
 }
 
