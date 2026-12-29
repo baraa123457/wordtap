@@ -13,7 +13,6 @@ import { trackEvent } from "@/lib/analytics";
 import { effectiveStats, localDateString } from "@/lib/dates";
 import { formatDueIn, isDue } from "@/lib/format";
 import { deriveWordLearningStatus } from "@/lib/fsrs";
-import { countDueForReview } from "@/lib/review-scheduler";
 import { isDrillWord } from "@/lib/drill";
 import { fetchRecentReviewHistory, type ReviewHistoryRow } from "@/lib/learn-api";
 import { getStoredSettings, saveStoredSettings } from "@/lib/settings";
@@ -24,6 +23,7 @@ import { MasteryDots } from "@/components/MasteryDots";
 import { ColdFireIcon, FireIcon } from "@/components/Icons";
 import { TranslatorCard } from "@/components/TranslatorCard";
 import { OnboardingChecklist } from "@/components/OnboardingChecklist";
+import { ActivityCalendar } from "@/components/ActivityCalendar";
 
 type DashboardData = {
   words: Word[];
@@ -81,7 +81,7 @@ function GoalDropdown({
         aria-haspopup="listbox"
         aria-expanded={open}
         aria-label="Change daily goal"
-        className="inline-flex items-center gap-1.5 rounded-lg border border-line bg-surface px-2.5 py-1 text-xs font-semibold text-ink shadow-2xs transition-all hover:border-subtitle focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-subtitle cursor-pointer"
+        className="inline-flex items-center gap-1.5 rounded-lg border border-line bg-surface px-2.5 py-1 text-xs font-semibold text-ink shadow-2xs transition-[color,background-color,border-color,opacity,transform,scale] hover:border-subtitle focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-subtitle cursor-pointer"
       >
         <span>{value} XP</span>
         <svg
@@ -117,7 +117,7 @@ function GoalDropdown({
                   onChange(g);
                   setOpen(false);
                 }}
-                className={`flex w-full items-center justify-between rounded-xl px-3 py-1.5 text-xs font-semibold transition-all cursor-pointer ${
+                className={`flex w-full items-center justify-between rounded-xl px-3 py-1.5 text-xs font-semibold transition-[color,background-color,border-color,opacity,transform,scale] cursor-pointer ${
                   isSelected
                     ? "bg-subtitle text-subtitle-ink shadow-xs"
                     : "text-muted hover:text-ink hover:bg-black/5 dark:hover:bg-white/10"
@@ -138,6 +138,21 @@ function GoalDropdown({
 
 export default function DashboardPage() {
   const { state, reload, setData } = useLoad(loadDashboard);
+  const revealRoot = useRef<HTMLDivElement>(null);
+  const [activityExpanded, setActivityExpanded] = useState(false);
+  useEffect(() => {
+    const root = revealRoot.current;
+    if (!root || window.matchMedia("(prefers-reduced-motion: reduce)").matches) return;
+    const observer = new IntersectionObserver((entries) => {
+      entries.forEach((entry) => {
+        if (!entry.isIntersecting) return;
+        entry.target.classList.add("is-visible");
+        observer.unobserve(entry.target);
+      });
+    }, { threshold: 0.08, rootMargin: "0px 0px -24px 0px" });
+    root.querySelectorAll<HTMLElement>("[data-scroll-reveal]").forEach((section) => observer.observe(section));
+    return () => observer.disconnect();
+  }, [state.status]);
   const [goalError, setGoalError] = useState<string | null>(null);
   // Word sent from the browser extension (/dashboard?q=word): translate it right away.
   const [incomingWord, setIncomingWord] = useState("");
@@ -231,7 +246,6 @@ export default function DashboardPage() {
   const dailyReviewsGoal = stats.daily_reviews_goal ?? storedSettings.dailyReviewsGoal ?? 20;
 
   const dueCount = words.filter((w) => isDue(w.next_review, now)).length;
-  const reviewDueCount = countDueForReview(words, now);
   const statusCounts = { new: 0, learning: 0, review: 0, mastered: 0 };
   for (const w of words) {
     const st = deriveWordLearningStatus(w);
@@ -318,12 +332,12 @@ export default function DashboardPage() {
   }
 
   return (
-    <div className="grid min-w-0 max-w-full gap-6">
+    <div ref={revealRoot} className="grid min-w-0 max-w-full gap-6">
       {/* 0. Onboarding Checklist for Activation */}
       <OnboardingChecklist words={words} />
 
       {/* 1. Today's Practice Card - FIRST for habit reinforcement */}
-      <section aria-labelledby="today" className="apple-card w-full min-w-0 transition-all">
+      <section aria-labelledby="today" data-scroll-reveal className="apple-card w-full min-w-0 transition-[color,background-color,border-color,opacity,transform,scale]">
         {/* Top bar */}
         <div className="flex flex-wrap items-center justify-between gap-2 rounded-t-[inherit] border-b border-line/60 bg-black/[0.02] dark:bg-white/[0.03] px-4 sm:px-5 py-3">
           <div className="flex items-center gap-2 sm:gap-2.5">
@@ -393,21 +407,10 @@ export default function DashboardPage() {
             </p>
           </div>
 
-          <div className="w-full sm:w-auto shrink-0 flex flex-wrap items-center justify-start sm:justify-end gap-2">
-            {words.length > 0 ? (
-              <Link
-                href="/review"
-                className="btn w-full sm:w-auto text-center justify-center min-h-11 px-4 text-sm font-bold border border-emerald-500/35 bg-emerald-500/10 text-emerald-700 dark:text-emerald-400 hover:bg-emerald-500/20 inline-flex items-center gap-2 transition-all"
-              >
-                <span>Review</span>
-                <span className="rounded-full bg-emerald-500/20 px-2 py-0.5 text-[11px] font-extrabold tabular-nums">
-                  {reviewDueCount} due today
-                </span>
-              </Link>
-            ) : null}
+          <div className="w-full sm:w-auto shrink-0 flex flex-col items-center gap-1.5">
             <Link
               href={words.length === 0 ? "/extension" : "/practice"}
-              className="btn btn-primary w-full sm:w-auto text-center justify-center min-h-11 px-6 text-sm sm:text-base font-bold shadow-md sm:hover:scale-[1.02] active:scale-95 transition-all"
+              className="btn btn-primary w-full sm:w-auto text-center justify-center min-h-11 px-7 text-sm sm:text-base font-bold border-b-[3px] border-[var(--subtitle-edge)] shadow-md sm:hover:scale-[1.02] active:scale-95 transition-[color,background-color,border-color,opacity,transform,scale]"
             >
               {words.length === 0
                 ? "Get extension"
@@ -415,6 +418,14 @@ export default function DashboardPage() {
                 ? "Start practice"
                 : "Practice anyway"}
             </Link>
+            {words.length > 0 ? (
+              <Link
+                href="/decks"
+                className="text-xs font-medium text-muted underline underline-offset-4 hover:text-ink transition-colors"
+              >
+                or review by deck
+              </Link>
+            ) : null}
           </div>
         </div>
 
@@ -439,7 +450,7 @@ export default function DashboardPage() {
             className="order-3 col-span-2 sm:order-2 sm:col-span-1 sm:flex-1 sm:max-w-48 h-2 w-full overflow-hidden rounded-full bg-black/10 dark:bg-white/10"
           >
             <span
-              className="block h-full bg-subtitle rounded-full transition-all duration-300"
+              className="block h-full bg-subtitle rounded-full transition-[color,background-color,border-color,opacity,transform,scale] duration-300"
               style={{ width: `${goalPct}%` }}
             />
           </span>
@@ -535,7 +546,7 @@ export default function DashboardPage() {
                       key={n}
                       type="button"
                       onClick={() => void changeSessionGoals(n, dailyReviewsGoal)}
-                      className={`rounded-lg px-2.5 py-1 text-xs font-bold tabular-nums transition-all cursor-pointer ${
+                      className={`rounded-lg px-2.5 py-1 text-xs font-bold tabular-nums transition-[color,background-color,border-color,opacity,transform,scale] cursor-pointer ${
                         dailyNewGoal === n
                           ? "bg-subtitle text-subtitle-ink shadow-2xs"
                           : "bg-surface border border-line text-muted hover:text-ink"
@@ -555,7 +566,7 @@ export default function DashboardPage() {
                       key={r}
                       type="button"
                       onClick={() => void changeSessionGoals(dailyNewGoal, r)}
-                      className={`rounded-lg px-2.5 py-1 text-xs font-bold tabular-nums transition-all cursor-pointer ${
+                      className={`rounded-lg px-2.5 py-1 text-xs font-bold tabular-nums transition-[color,background-color,border-color,opacity,transform,scale] cursor-pointer ${
                         dailyReviewsGoal === r
                           ? "bg-subtitle text-subtitle-ink shadow-2xs"
                           : "bg-surface border border-line text-muted hover:text-ink"
@@ -569,13 +580,13 @@ export default function DashboardPage() {
             </div>
           </section>
 
-          <section aria-label="Weekly learning activity" className="apple-card p-5 grid gap-3 min-w-0">
+          <section aria-label="Weekly learning activity" data-scroll-reveal className="apple-card p-5 grid gap-3 min-w-0">
             <div className="flex items-center justify-between gap-2">
               <div>
                 <h2 className="text-sm font-bold text-ink">Weekly Activity</h2>
                 <p className="text-xs text-muted">Reviews &amp; exercises completed over the last 7 days</p>
               </div>
-              <span className="text-xs font-bold text-ink tabular-nums">
+              <span className="text-xs font-bold text-ink tabular-nums shrink-0">
                 {weeklyActivity.reduce((s, d) => s + d.count, 0)} total
               </span>
             </div>
@@ -593,7 +604,7 @@ export default function DashboardPage() {
                       <div
                         title={`${day.label}: ${day.count} reviews`}
                         style={{ height: `${heightPct}%` }}
-                        className={`w-full max-w-7 rounded-t-lg transition-all ${
+                        className={`w-full max-w-7 rounded-t-lg transition-[color,background-color,border-color,opacity,transform,scale] ${
                           day.count > 0
                             ? isToday
                               ? "bg-subtitle"
@@ -609,14 +620,20 @@ export default function DashboardPage() {
                 );
               })}
             </div>
+            <button type="button" aria-expanded={activityExpanded} aria-controls={activityExpanded ? "learning-activity-calendar" : undefined} onClick={() => setActivityExpanded((open) => !open)} className="justify-self-end inline-flex min-h-10 items-center gap-2 rounded-full border border-line bg-surface px-4 text-sm font-semibold text-ink transition-colors hover:border-subtitle focus-visible:outline-2 focus-visible:outline-subtitle cursor-pointer">
+              {activityExpanded ? "Show fewer days" : "Show all days"}
+              <span aria-hidden className={`inline-block text-subtitle transition-transform ${activityExpanded ? "rotate-180" : ""}`}>⌄</span>
+            </button>
           </section>
         </div>
       ) : null}
 
+      {words.length > 0 && activityExpanded && <ActivityCalendar today={now} words={words} />}
+
       {/* Mastery Breakdown & Tricky Words */}
       {words.length > 0 ? (
         <div className="grid gap-4 lg:grid-cols-[1.2fr_1fr] min-w-0">
-          <section aria-label="Mastery breakdown" className="apple-card p-5 grid gap-3 min-w-0">
+          <section aria-label="Mastery breakdown" data-scroll-reveal className="apple-card p-5 grid gap-3 min-w-0">
             <div className="flex flex-wrap items-center justify-between gap-2">
               <div>
                 <h2 className="text-sm font-bold text-ink">Learning Progress Over Time</h2>
@@ -637,28 +654,28 @@ export default function DashboardPage() {
             <div className="h-2.5 w-full rounded-full overflow-hidden bg-black/5 dark:bg-white/10 flex">
               {statusCounts.mastered > 0 ? (
                 <div
-                  className="bg-ok h-full transition-all"
+                  className="bg-ok h-full transition-[color,background-color,border-color,opacity,transform,scale]"
                   style={{ width: `${Math.round((statusCounts.mastered / words.length) * 100)}%` }}
                   title={`${statusCounts.mastered} mastered`}
                 />
               ) : null}
               {statusCounts.review > 0 ? (
                 <div
-                  className="bg-blue-500 h-full transition-all"
+                  className="bg-blue-500 h-full transition-[color,background-color,border-color,opacity,transform,scale]"
                   style={{ width: `${Math.round((statusCounts.review / words.length) * 100)}%` }}
                   title={`${statusCounts.review} in review`}
                 />
               ) : null}
               {statusCounts.learning > 0 ? (
                 <div
-                  className="bg-subtitle h-full transition-all"
+                  className="bg-subtitle h-full transition-[color,background-color,border-color,opacity,transform,scale]"
                   style={{ width: `${Math.round((statusCounts.learning / words.length) * 100)}%` }}
                   title={`${statusCounts.learning} learning`}
                 />
               ) : null}
               {newCount > 0 ? (
                 <div
-                  className="bg-muted/35 h-full transition-all"
+                  className="bg-muted/35 h-full transition-[color,background-color,border-color,opacity,transform,scale]"
                   style={{ width: `${Math.round((newCount / words.length) * 100)}%` }}
                   title={`${newCount} new`}
                 />
@@ -685,7 +702,7 @@ export default function DashboardPage() {
             </div>
           </section>
 
-          <section aria-label="Tricky words" className="apple-card p-5 grid gap-3 min-w-0">
+          <section aria-label="Tricky words" data-scroll-reveal className="apple-card p-5 grid gap-3 min-w-0">
             <div className="flex items-center justify-between gap-2">
               <div>
                 <h2 className="text-sm font-bold text-ink">Tricky words</h2>
@@ -783,3 +800,4 @@ function Stat({
     </div>
   );
 }
+

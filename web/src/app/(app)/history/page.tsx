@@ -7,10 +7,11 @@ import {
   getHistory,
   markHistoryItemSaved,
   removeHistoryItem,
+  updateHistoryItem,
   type HistoryItem,
   type HistorySource,
 } from "@/lib/history";
-import { addCustomWord, fetchWords } from "@/lib/api";
+import { addCustomWord, fetchWords, updateWordDetails } from "@/lib/api";
 import { canSpeak, speak } from "@/lib/speech";
 import { SpeakerIcon } from "@/components/Icons";
 import { SegmentedControl } from "@/components/SegmentedControl";
@@ -48,7 +49,9 @@ export default function HistoryPage() {
   const [sourceFilter, setSourceFilter] = useState<"all" | HistorySource>("all");
   const [savingIds, setSavingIds] = useState<Record<string, boolean>>({});
   const [savedSuccessIds, setSavedSuccessIds] = useState<Record<string, boolean>>({});
-  const [copiedId, setCopiedId] = useState<string | null>(null);
+  const [edit, setEdit] = useState<{ id: string; text: string; translation: string } | null>(null);
+  const [editing, setEditing] = useState(false);
+  const [editError, setEditError] = useState("");
   const [confirmClear, setConfirmClear] = useState(false);
   const [savedWordKeys, setSavedWordKeys] = useState<Set<string>>(new Set());
 
@@ -135,12 +138,28 @@ export default function HistoryPage() {
     }
   }
 
-  async function handleCopy(item: HistoryItem) {
+  async function handleEdit(item: HistoryItem) {
+    if (!edit || editing || !edit.text.trim() || !edit.translation.trim()) return;
+    setEditing(true);
+    setEditError("");
     try {
-      await navigator.clipboard.writeText(`${item.text} - ${item.translation}`);
-      setCopiedId(item.id);
-      setTimeout(() => setCopiedId(null), 1500);
-    } catch {}
+      const updates = { text: edit.text.trim(), translation: edit.translation.trim() };
+      const words = await fetchWords();
+      const saved = words.find((word) => word.text.trim().toLowerCase() === item.text.trim().toLowerCase() && (word.src_lang || "auto").toLowerCase() === (item.src_lang || "auto").toLowerCase());
+      if (saved) await updateWordDetails(saved.id, updates, saved);
+      updateHistoryItem(item.id, updates);
+      if (saved) setSavedWordKeys((prev) => {
+        const next = new Set(prev);
+        next.delete(`${item.text.toLowerCase().trim()}|${(item.src_lang || "auto").toLowerCase()}`);
+        next.add(`${updates.text.toLowerCase()}|${(item.src_lang || "auto").toLowerCase()}`);
+        return next;
+      });
+      setEdit(null);
+    } catch {
+      setEditError("Could not save changes. Please try again.");
+    } finally {
+      setEditing(false);
+    }
   }
 
   return (
@@ -197,7 +216,7 @@ export default function HistoryPage() {
         <div className="relative flex-1 min-w-0">
           <svg
             aria-hidden="true"
-            className="absolute left-3.5 top-1/2 -translate-y-1/2 w-4 h-4 text-muted pointer-events-none"
+            className="absolute inset-y-0 start-3.5 my-auto h-4 w-4 text-muted pointer-events-none"
             viewBox="0 0 24 24"
             fill="none"
             stroke="currentColor"
@@ -284,7 +303,7 @@ export default function HistoryPage() {
                 `${item.text.toLowerCase().trim()}|${(item.src_lang || "auto").toLowerCase()}`
               );
             const isSaving = Boolean(savingIds[item.id]);
-            const isCopied = copiedId === item.id;
+            const isEditing = edit?.id === item.id;
             const sourceInfo = SOURCE_LABELS[item.source] || {
               label: item.source,
             };
@@ -294,6 +313,21 @@ export default function HistoryPage() {
                 key={item.id}
                 className="p-4 sm:p-5 flex flex-col sm:flex-row sm:items-center justify-between gap-4 hover:bg-black/[0.015] dark:hover:bg-white/[0.015] transition-colors"
               >
+                {isEditing && edit ? (
+                  <form className="flex-1 min-w-0 space-y-2" onSubmit={(event) => { event.preventDefault(); void handleEdit(item); }}>
+                    <label className="block text-xs text-muted">Word
+                      <input autoFocus required dir="auto" className="field" value={edit.text} onChange={(event) => setEdit({ ...edit, text: event.target.value })} disabled={editing} />
+                    </label>
+                    <label className="block text-xs text-muted">Translation
+                      <input required dir="auto" className="field" value={edit.translation} onChange={(event) => setEdit({ ...edit, translation: event.target.value })} disabled={editing} />
+                    </label>
+                    {editError && <p role="alert" className="text-sm text-bad">{editError}</p>}
+                    <div className="flex gap-2">
+                      <button type="submit" className="btn btn-primary" disabled={editing || !edit.text.trim() || !edit.translation.trim()}>{editing ? "Saving..." : "Save changes"}</button>
+                      <button type="button" className="btn btn-quiet" disabled={editing} onClick={() => setEdit(null)}>Cancel</button>
+                    </div>
+                  </form>
+                ) : (<>
                 {/* Word & Translation Info */}
                 <div className="min-w-0 flex-1 space-y-1">
                   <div className="flex flex-wrap items-center gap-2">
@@ -344,30 +378,15 @@ export default function HistoryPage() {
 
                 {/* Actions Toolbar */}
                 <div className="flex flex-wrap items-center gap-2 shrink-0 self-end sm:self-center">
-                  {/* Copy Button */}
-                  <button
-                    type="button"
-                    onClick={() => handleCopy(item)}
-                    title={isCopied ? "Copied!" : "Copy translation"}
-                    aria-label={isCopied ? "Copied translation" : `Copy translation for ${item.text}`}
-                    className="min-h-10 min-w-10 inline-flex items-center justify-center rounded-lg border border-line bg-surface hover:bg-black/5 dark:hover:bg-white/10 text-muted hover:text-ink transition-all text-xs"
-                  >
-                    {isCopied ? (
-                      <span className="font-bold text-amber-700 dark:text-subtitle">✓</span>
-                    ) : (
-                      <svg
-                        className="w-4 h-4"
-                        viewBox="0 0 24 24"
-                        fill="none"
-                        stroke="currentColor"
-                        strokeWidth="2"
-                        strokeLinecap="round"
-                        strokeLinejoin="round"
-                      >
-                        <rect width="14" height="14" x="8" y="8" rx="2" ry="2" />
-                        <path d="M4 16c-1.1 0-2-.9-2-2V4c0-1.1.9-2 2-2h10c1.1 0 2 .9 2 2" />
-                      </svg>
-                    )}
+                  <button type="button"
+                    disabled={editing}
+                    onClick={() => { setEdit({ id: item.id, text: item.text, translation: item.translation }); setEditError(""); }}
+                    title="Edit translation"
+                    aria-label={`Edit ${item.text}`}
+                    className="min-h-10 min-w-10 inline-flex items-center justify-center rounded-lg border border-line bg-surface hover:bg-black/5 dark:hover:bg-white/10 text-muted hover:text-ink transition-[color,background-color,border-color,opacity,transform,scale]">
+                    <svg className="w-4 h-4" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
+                      <path d="m16 3 5 5M4 20l4-1L21 6a2 2 0 0 0-3-3L5 16z" />
+                    </svg>
                   </button>
 
                   {/* Save to My Words Button / Icon */}
@@ -427,6 +446,7 @@ export default function HistoryPage() {
                     </svg>
                   </button>
                 </div>
+                </>)}
               </li>
             );
           })}
@@ -435,3 +455,4 @@ export default function HistoryPage() {
     </div>
   );
 }
+

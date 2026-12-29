@@ -85,7 +85,7 @@ export function SegmentedControl({
   // Base layout styles
   const containerClasses = fill
     ? `grid grid-flow-col auto-cols-fr w-full gap-1 p-1 rounded-full border border-line bg-black/[0.04] dark:bg-white/[0.06] ${className}`
-    : `inline-flex w-fit max-w-full overflow-x-auto gap-1 p-1 rounded-full border border-line bg-black/[0.04] dark:bg-white/[0.06] no-scrollbar ${className}`;
+    : `apple-segmented-scroll inline-flex w-fit max-w-full overflow-x-auto overflow-y-hidden overscroll-x-contain gap-1 p-1 rounded-full border border-line bg-black/[0.04] dark:bg-white/[0.06] no-scrollbar ${className}`;
 
   return (
     <div
@@ -93,17 +93,17 @@ export function SegmentedControl({
       role="radiogroup"
       aria-label={ariaLabel}
       className={containerClasses}
-      style={{ scrollPaddingInline: "2rem" }}
+      style={{ scrollPaddingInline: "1rem", scrollbarWidth: "none" }}
     >
       {options.map((option, index) => {
         const isSelected = option.value === value;
         const itemClasses = fill
-          ? `min-w-0 truncate px-3.5 min-h-11 text-[length:var(--text-control)] font-semibold rounded-full flex items-center justify-center transition-all cursor-pointer select-none ${
+          ? `min-w-0 truncate px-3.5 min-h-11 text-[length:var(--text-control)] font-semibold rounded-full flex items-center justify-center transition-[color,background-color,border-color,opacity,transform,scale] cursor-pointer select-none ${
               isSelected
                 ? "bg-surface text-ink shadow-sm border border-line"
                 : "text-muted hover:text-ink hover:bg-black/5 dark:hover:bg-white/5 border border-transparent"
             }`
-          : `flex-none whitespace-nowrap px-3.5 min-h-11 text-[length:var(--text-control)] font-semibold rounded-full flex items-center justify-center transition-all cursor-pointer select-none ${
+          : `flex-none whitespace-nowrap px-3.5 min-h-11 text-[length:var(--text-control)] font-semibold rounded-full flex items-center justify-center transition-[color,background-color,border-color,opacity,transform,scale] cursor-pointer select-none ${
               isSelected
                 ? "bg-surface text-ink shadow-sm border border-line"
                 : "text-muted hover:text-ink hover:bg-black/5 dark:hover:bg-white/5 border border-transparent"
@@ -141,3 +141,4 @@ export function SegmentedControl({
     </div>
   );
 }
+

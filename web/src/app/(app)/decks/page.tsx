@@ -1,3 +1,6 @@
+Warning: truncated output (original token count: 16212)
+Total output lines: 1408
+
 "use client";
 
 import { useEffect, useMemo, useState } from "react";
@@ -524,7 +527,7 @@ export default function DecksPage() {
       ) : null}
 
       {/* Filter and Search Bar */}
-      <div className="flex flex-col sm:flex-row items-stretch sm:items-center justify-between gap-3">
+      <div className="flex min-w-0 flex-col sm:flex-row items-stretch sm:items-center justify-between gap-3">
         {/* Media Category Pills */}
         <SegmentedControl
             ariaLabel="Filter media decks"
@@ -589,16 +592,16 @@ export default function DecksPage() {
             ]}
           />
         {/* Search Input with Clear Button */}
-        <div className="relative w-full sm:w-72">
+        <div className="relative h-11 w-full shrink-0 sm:w-72">
           <input
             type="search"
             value={searchQuery}
             onChange={(e) => setSearchQuery(e.target.value)}
             placeholder="Search decks or words…"
-            className="field w-full py-2 ps-9 pe-8 text-xs sm:text-sm rounded-xl border border-line bg-surface/70 focus:bg-surface transition-all"
+            className="field h-full w-full py-0 ps-9 pe-8 text-xs sm:text-sm rounded-xl border border-line bg-surface/70 focus:bg-surface transition-colors"
             aria-label="Search decks"
           />
-          <span className="absolute start-3 top-1/2 -translate-y-1/2 text-muted pointer-events-none">
+          <span className="absolute inset-y-0 start-3 flex items-center text-muted pointer-events-none">
             <SearchIcon size={14} />
           </span>
           {searchQuery ? (
@@ -650,7 +653,7 @@ export default function DecksPage() {
             {filteredMediaDecks.map((deck) => (
               <div
                 key={deck.id}
-                className="apple-card relative flex flex-col justify-between overflow-hidden p-5 sm:p-6 transition-all hover:border-subtitle/50 shadow-xs"
+                className="apple-card relative flex flex-col justify-between overflow-hidden p-5 sm:p-6 transition-[color,background-color,border-color,opacity,transform,scale] hover:border-subtitle/50 shadow-xs"
               >
                 {/* Top decorative gradient glow */}
                 <div
@@ -688,7 +691,7 @@ export default function DecksPage() {
                           e.stopPropagation();
                           handleSpeak(w.text, ("src_lang" in w ? (w.src_lang as string) : "en") || "en");
                         }}
-                        className={`inline-flex items-center gap-1.5 rounded-lg border border-line/80 bg-surface/90 hover:bg-surface-elevated hover:border-subtitle/50 px-2.5 py-1 text-xs font-semibold text-ink cursor-pointer transition-all active:scale-95 ${
+                        className={`inline-flex items-center gap-1.5 rounded-lg border border-line/80 bg-surface/90 hover:bg-surface-elevated hover:border-subtitle/50 px-2.5 py-1 text-xs font-semibold text-ink cursor-pointer transition-[color,background-color,border-color,opacity,transform,scale] active:scale-95 ${
                           speakingWord === w.text ? "ring-2 ring-subtitle/60 border-subtitle bg-subtitle/10" : ""
                         }`}
                         title={`Click to listen: "${w.text}"`}
@@ -772,26 +775,7 @@ export default function DecksPage() {
               No words saved from shows or books yet
             </h3>
             <p className="max-w-md text-xs sm:text-sm text-muted mt-2 mb-6 leading-relaxed">
-              Watch videos in <strong>WordTap VLC Player</strong>, Netflix, or YouTube — or read a PDF in WordTap Reader — and click any word. Its deck will automatically appear right here!
-            </p>
-          </div>
-        )
-      )}
-
-      {/* Inspect Deck Modal (Apple Design Liquid Glass & Accessible Modality) */}
-      {inspectingDeck ? (
-        <div
-          role="dialog"
-          aria-modal="true"
-          aria-labelledby="modal-deck-title"
-          aria-describedby="modal-deck-subtitle"
-          className="fixed inset-0 z-50 flex items-center justify-center bg-black/60 p-4 backdrop-blur-md animate-in fade-in duration-200"
-          onClick={() => setInspectingDeck(null)}
-        >
-          <div
-            className="apple-card relative flex max-h-[85vh] w-full max-w-2xl flex-col overflow-hidden p-5 sm:p-7 shadow-2xl border border-line/80 dark:border-white/10"
-            onClick={(e) => e.stopPropagation()}
-          >
+              Watch videos in <strong>WordTap VLC Player</strong>, Netflix, or YouTube — or read a PDF in WordTap Reader — and c…212 tokens truncated…>
             {/* Modal Header */}
             <div className="flex items-start justify-between gap-3 border-b border-line pb-4">
               <div className="space-y-1">
@@ -877,7 +861,7 @@ export default function DecksPage() {
                         type="button"
                         disabled={isBusy}
                         onClick={() => handlePracticeSingleWord(w)}
-                        className="btn btn-primary min-h-11 px-3.5 py-1 text-[length:var(--text-control)] font-bold rounded-lg transition-all cursor-pointer inline-flex items-center gap-1.5 disabled:opacity-50"
+                        className="btn btn-primary min-h-11 px-3.5 py-1 text-[length:var(--text-control)] font-bold rounded-lg transition-[color,background-color,border-color,opacity,transform,scale] cursor-pointer inline-flex items-center gap-1.5 disabled:opacity-50"
                         title={`Practice "${w.text}"`}
                       >
                         <PlayIcon size={11} />
@@ -897,7 +881,7 @@ export default function DecksPage() {
                                 setEditWordTranslation(w.translation || "");
                               }
                             }}
-                            className={`btn min-h-11 px-3.5 py-1 text-[length:var(--text-control)] font-medium rounded-lg transition-all cursor-pointer inline-flex items-center gap-1.5 disabled:opacity-50 ${
+                            className={`btn min-h-11 px-3.5 py-1 text-[length:var(--text-control)] font-medium rounded-lg transition-[color,background-color,border-color,opacity,transform,scale] cursor-pointer inline-flex items-center gap-1.5 disabled:opacity-50 ${
                               isEditing
                                 ? "bg-subtitle text-subtitle-ink font-semibold shadow-xs"
                                 : "btn-quiet text-muted hover:text-ink hover:bg-black/5 dark:hover:bg-white/10"
@@ -915,7 +899,7 @@ export default function DecksPage() {
                             type="button"
                             disabled={isBusy}
                             onClick={() => void handleDeleteInspectWord(w as Word)}
-                            className="btn btn-quiet min-h-11 min-w-11 px-3 py-1 text-[length:var(--text-control)] font-medium text-muted hover:text-bad hover:bg-bad/10 rounded-lg transition-all cursor-pointer inline-flex items-center justify-center gap-1.5 disabled:opacity-50"
+                            className="btn btn-quiet min-h-11 min-w-11 px-3 py-1 text-[length:var(--text-control)] font-medium text-muted hover:text-bad hover:bg-bad/10 rounded-lg transition-[color,background-color,border-color,opacity,transform,scale] cursor-pointer inline-flex items-center justify-center gap-1.5 disabled:opacity-50"
                             title={`Remove “${w.text}”`}
                             aria-label={`Delete “${w.text}”`}
                           >
@@ -1091,7 +1075,7 @@ export default function DecksPage() {
                   setPrimaryMode("easy");
                   setOverrideKeys(new Set());
                 }}
-                className={`flex flex-col items-start gap-1.5 p-4 rounded-2xl border text-start transition-all cursor-pointer ${
+                className={`flex flex-col items-start gap-1.5 p-4 rounded-2xl border text-start transition-[color,background-color,border-color,opacity,transform,scale] cursor-pointer ${
                   primaryMode === "easy"
                     ? "border-subtitle bg-subtitle/10 ring-2 ring-subtitle shadow-xs"
                     : "border-line bg-surface hover:border-subtitle/40"
@@ -1118,7 +1102,7 @@ export default function DecksPage() {
                   setPrimaryMode("hard");
                   setOverrideKeys(new Set());
                 }}
-                className={`flex flex-col items-start gap-1.5 p-4 rounded-2xl border text-start transition-all cursor-pointer ${
+                className={`flex flex-col items-start gap-1.5 p-4 rounded-2xl border text-start transition-[color,background-color,border-color,opacity,transform,scale] cursor-pointer ${
                   primaryMode === "hard"
                     ? "border-subtitle bg-subtitle/10 ring-2 ring-subtitle shadow-xs"
                     : "border-line bg-surface hover:border-subtitle/40"
@@ -1334,14 +1318,38 @@ export default function DecksPage() {
                 promptMode="translation"
                 onClose={() => setPracticeQueue([])}
                 onPracticeHard={(hardWords) => {
-                  setPracticeQueue((prev) => [
-                    {
-                      mode: "hard",
-                      words: hardWords,
-                      allDeckWords: prev[0]?.allDeckWords,
-                    },
-                    ...prev.slice(1),
-                  ]);
+                  setPracticeQueue((prev) => {
+                    const current = prev[0];
+                    if (!current) return prev;
+
+                    const hardIds = new Set(hardWords.map((word) => word.id));
+                    const remainingEasyWords = prev
+                      .slice(1)
+                      .filter((step) => step.mode === "easy")
+                      .flatMap((step) => step.words)
+                      .filter((word) => !hardIds.has(word.id));
+                    const easyQueue: typeof prev = [];
+                    for (let i = 0; i < remainingEasyWords.length; i += 5) {
+                      easyQueue.push({
+                        mode: "easy",
+                        words: remainingEasyWords.slice(i, i + 5),
+                        allDeckWords: current.allDeckWords,
+                      });
+                    }
+
+                    const hardQueue = hardWords.length > 0
+                      ? [{
+                          mode: "hard" as const,
+                          words: hardWords,
+                          allDeckWords: current.allDeckWords,
+                        }]
+                      : [];
+                    const remainingHardQueue = prev
+                      .slice(1)
+                      .filter((step) => step.mode === "hard");
+
+                    return [...hardQueue, ...easyQueue, ...remainingHardQueue];
+                  });
                 }}
                 onReload={advancePracticeQueue}
               />
@@ -1349,6 +1357,7 @@ export default function DecksPage() {
               <InteractiveLearningSession
                 key={`hard-${practiceQueue.length}-${practiceQueue[0].words.length}`}
                 words={practiceQueue[0].words}
+                practiceSelectedWords
                 onReload={advancePracticeQueue}
               />
             )}
@@ -1380,3 +1389,4 @@ export default function DecksPage() {
     </div>
   );
 }
+
