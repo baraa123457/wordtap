@@ -158,6 +158,7 @@ export default function SettingsPage() {
       if (!cloud) return;
       const localPatch: Partial<UserSettings> = {};
       if (cloud.theme && getStoredSettings().theme === "system" && !localStorage.getItem("wordtap_theme")) localPatch.theme = cloud.theme;
+      if (cloud.translationProvider && ["wordtap", "google", "udictionary"].includes(cloud.translationProvider)) localPatch.translationProvider = cloud.translationProvider;
       if (cloud.targetLang) localPatch.targetLang = cloud.targetLang;
       if (cloud.translateSaveMode) localPatch.translateSaveMode = cloud.translateSaveMode;
       if (Object.keys(localPatch).length > 0) {
@@ -178,6 +179,7 @@ export default function SettingsPage() {
     const updated = saveStoredSettings(partial);
     setSettings(updated);
     const cloudPatch: CloudUserSettings = {};
+    if (partial.translationProvider !== undefined) cloudPatch.translationProvider = partial.translationProvider;
     if (partial.targetLang !== undefined) cloudPatch.targetLang = partial.targetLang;
     if (partial.translateSaveMode !== undefined) cloudPatch.translateSaveMode = partial.translateSaveMode;
     if (Object.keys(cloudPatch).length > 0) {
@@ -1472,3 +1474,4 @@ export default function SettingsPage() {
     </div>
   );
 }
+

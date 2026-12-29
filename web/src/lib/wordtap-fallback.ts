@@ -3,18 +3,13 @@ import { usableWordTapOutput, wordTapPair, type WordTapPair } from "./wordtap-tr
 type Translation = Record<string, unknown> & { translation: string; provider: string };
 type Alternative = "google" | "udictionary";
 
-/** Use WordTap inference for supported text, including single words. Contextual
- * selections keep dictionary lookup because the native model does not receive
- * the surrounding sentence. Never disguise a fallback. */
+/** Prefer native inference for explicit WordTap selections, including subtitle words.
+ * Dictionary fallback can use the surrounding context when native inference fails. */
 export async function resolveWordTapSelection(
   text: string, src: string, target: string,
   native: (pair: WordTapPair) => Promise<Translation | null>,
   alternative: (provider: Alternative) => Promise<Translation | null>,
-  context = "",
 ): Promise<Translation | null> {
-  if (context.trim() && context.trim() !== text.trim()) {
-    return await alternative("google") || await alternative("udictionary");
-  }
   const validatedNative = async (direction: WordTapPair) => {
     const result = await native(direction);
     return result && usableWordTapOutput(text, direction, result.translation) ? result : null;

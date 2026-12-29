@@ -8,6 +8,7 @@ const env = {
   WORDTAP_TRANSLATION_MODE: "prefer-phrases",
 };
 const pair = { source: "en", target: "ar" } as const;
+const arabicToEnglish = { source: "ar", target: "en" } as const;
 
 describe("WordTap translation pilot", () => {
   it("supports only English and Arabic", () => {
@@ -60,7 +61,7 @@ describe("WordTap translation pilot", () => {
 
   it("calls the private service with a server-only token", async () => {
     const fetcher = vi.fn(async () => Response.json({
-      translation: "مرحبا", source: "en", target: "ar", engine: "opus-mt-int8",
+      translation: "مرحبا.", source: "en", target: "ar", engine: "opus-mt-int8",
     }));
     const response = await translateWithWordTap("Hello", pair, env, fetcher);
     expect(response?.provider).toBe("wordtap");
@@ -68,6 +69,18 @@ describe("WordTap translation pilot", () => {
     expect(fetcher).toHaveBeenCalledWith("https://translate.example.test/translate", expect.objectContaining({
       method: "POST", redirect: "error", cache: "no-store",
       headers: { "Content-Type": "application/json", Authorization: `Bearer ${env.WORDTAP_TRANSLATION_TOKEN}` },
+      body: JSON.stringify({ text: "Hello.", source: "en", target: "ar" }),
+    }));
+  });
+
+  it("normalizes common Egyptian 'where are you' spelling before WordTap inference", async () => {
+    const fetcher = vi.fn(async () => Response.json({
+      translation: "Where are you?", source: "ar", target: "en", engine: "opus-mt-int8",
+    }));
+    const response = await translateWithWordTap("انت فين", arabicToEnglish, env, fetcher);
+    expect(response).toMatchObject({ text: "انت فين", translation: "Where are you?", provider: "wordtap" });
+    expect(fetcher).toHaveBeenCalledWith("https://translate.example.test/translate", expect.objectContaining({
+      body: JSON.stringify({ text: "أين أنت؟", source: "ar", target: "en" }),
     }));
   });
 
@@ -88,13 +101,14 @@ describe("WordTap translation pilot", () => {
 
   it("routes Vercel production to direction-specific Python functions with a derived token", async () => {
     const fetcher = vi.fn(async () => Response.json({
-      translation: "مرحبا", source: "en", target: "ar", engine: "opus-mt-int8",
+      translation: "مرحبا.", source: "en", target: "ar", engine: "opus-mt-int8",
     }));
     const nativeEnv = { VERCEL_ENV: "production", CRON_SECRET: "fixture-cron-secret" };
     const expectedToken = createHmac("sha256", nativeEnv.CRON_SECRET).update("wordtap-native-translation-v1").digest("hex");
     expect(await translateWithWordTap("Hello", pair, nativeEnv, fetcher)).toMatchObject({ provider: "wordtap" });
     expect(fetcher).toHaveBeenCalledWith("https://wordtap.tech/api/wordtap-en-ar", expect.objectContaining({
       headers: { "Content-Type": "application/json", Authorization: `Bearer ${expectedToken}` },
+      body: JSON.stringify({ text: "Hello.", source: "en", target: "ar" }),
     }));
     expect(fetcher.mock.calls).toHaveLength(1);
     expect(await translateWithWordTap("Hello", pair, { VERCEL_ENV: "production" }, fetcher)).toBeNull();
@@ -102,11 +116,13 @@ describe("WordTap translation pilot", () => {
   });
 
   it("does not mix cache keys across case, direction or model version", () => {
+    expect(wordTapCacheKey("hello", pair)).toBe(JSON.stringify(["wordtap", "quality-v3", "opus-int8-v2", "en", "ar", "hello"]));
     expect(wordTapCacheKey("hello", pair, { ...env, WORDTAP_TRANSLATION_CACHE_VERSION: "opus-int8-v1" }))
-      .not.toBe(JSON.stringify(["wordtap", "opus-int8-v1", "en", "ar", "hello"]));
+      .not.toBe(JSON.stringify(["wordtap", "quality-v2", "opus-int8-v1", "en", "ar", "hello"]));
     expect(wordTapCacheKey("US", pair, env)).not.toBe(wordTapCacheKey("us", pair, env));
     expect(wordTapCacheKey("Hello", pair, env)).not.toBe(wordTapCacheKey("Hello", pair, {
       ...env, WORDTAP_TRANSLATION_CACHE_VERSION: "v2",
     }));
   });
 });
+

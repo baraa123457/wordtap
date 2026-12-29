@@ -292,7 +292,7 @@ async function handleTranslateCached(
         const body = await response.json().catch(() => null);
         if (!body || typeof body.translation !== "string" || !body.translation.trim()) return null;
         return { ...body, provider: typeof body.provider === "string" ? body.provider : "google" };
-      }, context);
+      });
       if (result) return NextResponse.json({ ...result, requestedProvider: "wordtap" }, { headers: localHeaders });
       return NextResponse.json({ error: "All translation providers are unavailable" }, { status: 503, headers: localHeaders });
     }
@@ -1093,3 +1093,4 @@ async function handleTranslate(
     );
   }
 }
+

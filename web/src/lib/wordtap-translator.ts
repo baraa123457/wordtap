@@ -114,8 +114,21 @@ function engineConfig(pair: WordTapPair, env: EngineEnv) {
 
 export function wordTapCacheKey(text: string, pair: WordTapPair, env: EngineEnv = process.env): string {
   // Case-sensitive and separate from Google; changing the deployed model can bump the version.
-  return JSON.stringify(["wordtap", "quality-v2", env.WORDTAP_TRANSLATION_CACHE_VERSION || "opus-int8-v1",
+  return JSON.stringify(["wordtap", "quality-v3", env.WORDTAP_TRANSLATION_CACHE_VERSION || "opus-int8-v2",
     pair.source, pair.target, text.trim()]);
+}
+
+function normalizeWordTapInput(text: string, pair: WordTapPair): string {
+  if (pair.source !== "ar" || pair.target !== "en") return text;
+  const clean = text.normalize("NFKC").trim();
+  const ending = "[؟?!.]*";
+  if (new RegExp(`^(?:أنت|انت|إنت)\\s+فين${ending}$`, "u").test(clean) ||
+      new RegExp(`^فين\\s+(?:أنت|انت|إنت)${ending}$`, "u").test(clean)) return "أين أنت؟";
+  if (new RegExp(`^(?:أنتِ|انتي|إنتي)\\s+فين${ending}$`, "u").test(clean) ||
+      new RegExp(`^فين\\s+(?:أنتِ|انتي|إنتي)${ending}$`, "u").test(clean)) return "أين أنتِ؟";
+  if (new RegExp(`^(?:أنتوا|انتوا|أنتو|انتو)\\s+فين${ending}$`, "u").test(clean) ||
+      new RegExp(`^فين\\s+(?:أنتوا|انتوا|أنتو|انتو)${ending}$`, "u").test(clean)) return "أين أنتم؟";
+  return text;
 }
 
 export async function translateWithWordTap(
@@ -123,12 +136,19 @@ export async function translateWithWordTap(
   fetcher: typeof fetch = fetch,
 ) {
   const config = engineConfig(pair, env);
-  if (!config || !text.trim() || text.length > 2000) return null;
+  const cleanText = text.trim();
+  if (!config || !cleanText || cleanText.length > 2000) return null;
+  const normalizedText = normalizeWordTapInput(cleanText, pair);
+  // OPUS-MT emits a numbered-list artifact for some bare English tokens
+  // (for example, "hello" -> "1 ف - 1"). A period puts the token into the
+  // sentence path the model handles correctly ("hello." -> "مرحباً.").
+  const isolatedWord = !/\s/u.test(normalizedText) && /\p{L}/u.test(normalizedText) && !/[.!?؟。]$/u.test(normalizedText);
+  const modelText = isolatedWord ? `${normalizedText}.` : normalizedText;
   try {
     const response = await fetcher(config.url, {
       method: "POST",
       headers: { "Content-Type": "application/json", Authorization: `Bearer ${config.token}` },
-      body: JSON.stringify({ text, source: pair.source, target: pair.target }),
+      body: JSON.stringify({ text: modelText, source: pair.source, target: pair.target }),
       cache: "no-store",
       redirect: "error",
       signal: AbortSignal.timeout(config.timeout),
@@ -136,13 +156,16 @@ export async function translateWithWordTap(
     if (!response.ok) return null;
     const result: unknown = await response.json();
     if (!result || typeof result !== "object" || !("translation" in result) ||
-        typeof result.translation !== "string" || !usableWordTapOutput(text, pair, result.translation) ||
+        typeof result.translation !== "string" ||
         !("source" in result) || result.source !== pair.source ||
         !("target" in result) || result.target !== pair.target ||
         !("engine" in result) || result.engine !== "opus-mt-int8") return null;
+    const rawTranslation = result.translation.trim();
+    const translation = isolatedWord ? rawTranslation.replace(/[.!?؟。]+$/u, "") : rawTranslation;
+    if (!usableWordTapOutput(cleanText, pair, translation)) return null;
     return {
-      text,
-      translation: result.translation.trim(),
+      text: cleanText,
+      translation,
       detectedSrcLang: pair.source,
       sourcePronunciation: "",
       targetPronunciation: "",
@@ -160,3 +183,4 @@ export async function translateWithWordTap(
     return null;
   }
 }
+

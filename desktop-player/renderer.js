@@ -214,6 +214,7 @@
   let sourceLang = 'en';
   let translationProvider = 'google';
   const optTranslationProvider = document.getElementById('opt-translation-provider');
+  const popoverTranslationProvider = document.getElementById('popover-translation-provider');
   const validTranslationProviders = ['wordtap', 'google', 'udictionary'];
   const optSourceLang = document.getElementById('opt-source-lang');
   let popoverHideTimer = null;
@@ -1182,6 +1183,7 @@
       optTargetLang.value = targetLang || 'ar';
       if (optSourceLang) optSourceLang.value = sourceLang;
       if (optTranslationProvider) optTranslationProvider.value = translationProvider;
+      if (popoverTranslationProvider) popoverTranslationProvider.value = translationProvider;
       updateOfflinePackStatus();
     }
 
@@ -1874,7 +1876,7 @@
     }
     if (Date.now() < previewAfter || (activeWordData && !activeWordData.settled)) return;
     const key = word => previewKey(word, source, target, offline ? 'offline' : provider);
-    const prefix = provider === 'google' ? '' : provider === 'wordtap' ? 'wordtap-quality-v2|' : provider + '|';
+    const prefix = provider === 'google' ? '' : provider === 'wordtap' ? 'wordtap-quality-v3|' : provider + '|';
     const words = upcomingWords(track, time, word =>
       previewWords.has(key(word)) || retryAfter.get(key(word)) > Date.now() ||
       translationCache.has(prefix + source + '|' + target + '|' + word),
@@ -2006,7 +2008,7 @@
     const contextSentence = cue.text;
 
     activeWordData = {
-      cue, settled: false,
+      cue, element, overridePhrase, settled: false,
       word: cleanWord,
       cleanWord: cleanWord,
       rawWord: rawWord,
@@ -2060,7 +2062,7 @@
     const sourceToUse = sourceLang;
     requestWord.src = sourceToUse; requestWord.target = langToUse;
     const providerToUse = translationProvider;
-    const cacheKey = `${providerToUse === 'google' ? '' : providerToUse === 'wordtap' ? 'wordtap-quality-v2|' : providerToUse + '|'}${sourceToUse}|${langToUse}|${rawWord.trim()}`;
+    const cacheKey = `${providerToUse === 'google' ? '' : providerToUse === 'wordtap' ? 'wordtap-quality-v3|' : providerToUse + '|'}${sourceToUse}|${langToUse}|${rawWord.trim()}`;
 
     // Tier 1: Check in-memory & persistent translation cache (0ms lookup, 0 API calls)
     if (translationCache.has(cacheKey)) {
@@ -4515,12 +4517,21 @@
     if (btnModeSubs) btnModeSubs.addEventListener('click', () => setSaveMode('subtitles_only'));
     if (btnModeAuto) btnModeAuto.addEventListener('click', () => setSaveMode('auto'));
 
-    optTranslationProvider?.addEventListener('change', () => {
-      if (!validTranslationProviders.includes(optTranslationProvider.value)) return;
-      translationProvider = optTranslationProvider.value;
+    function changeTranslationProvider(event) {
+      if (!validTranslationProviders.includes(event.target.value)) return;
+      translationProvider = event.target.value;
+      syncOptionsUI();
       window.WordTapAPI.saveConfig({ translationProvider });
       saveCloudSettings({ translationProvider });
-    });
+      if (event.target === popoverTranslationProvider && activeWordData?.element) {
+        const { element, cue, overridePhrase } = activeWordData;
+        const shouldResume = resumeVideoAfterPopover;
+        void onWordClick(element, cue, overridePhrase);
+        resumeVideoAfterPopover = shouldResume || resumeVideoAfterPopover;
+      }
+    }
+    optTranslationProvider?.addEventListener('change', changeTranslationProvider);
+    popoverTranslationProvider?.addEventListener('change', changeTranslationProvider);
     optSourceLang?.addEventListener('change', () => { sourceLang = optSourceLang.value; offlineInstallError = ''; window.WordTapAPI.saveConfig({sourceLang}); updateOfflinePackStatus(); });
     if (optTargetLang) {
       optTargetLang.addEventListener('change', (e) => {
@@ -5497,3 +5508,4 @@
   init();
   window.WordTapPlaybackTools.mount({video, getFileKey: () => currentFilePath, getCue: () => currentCue && ({start: currentCue.start + subtitleDelayMs / 1000, end: currentCue.end + subtitleDelayMs / 1000}), seek: t => seekPlayback(t), setSpeed: setPlaybackSpeed, setEqualizer, pickFiles: () => window.WordTapAPI.openPlaylist(), playFile: res => playVideoFile(res.fileUrl, res.fileName, res.subContent, res.filePath, res.subtitleDelayMs || 0, res.savedTime || 0, res.subFile), formatTime, toast: showToast, closeMenus: closeAllMenus});
 })();
+

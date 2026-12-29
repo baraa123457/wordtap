@@ -5,6 +5,7 @@ import { useEffect, useRef, useState, useCallback, useMemo } from "react";
 import { createPortal } from "react-dom";
 import { speak } from "@/lib/speech";
 import { addCustomWord, deleteWord } from "@/lib/api";
+import { saveCloudSettings } from "@/lib/settings-sync";
 import { getStoredSettings, saveStoredSettings, translationProviderLabel, type UserSettings, type TranslationProvider } from "@/lib/settings";
 import type { Word } from "@/lib/schemas";
 import { SpeakerIcon, CloseIcon, TrashIcon, ImageIcon, MicIcon, BookOpenIcon, SparklesIcon, LightbulbIcon, GlobeIcon } from "@/components/Icons";
@@ -723,6 +724,7 @@ export function TranslatorCard({
     setProvider(p);
     setProviderMenuOpen(false);
     saveStoredSettings({ translationProvider: p });
+    void saveCloudSettings({ translationProvider: p });
   }
 
   // Debounced translation as user types
@@ -2438,3 +2440,4 @@ type BrowserSpeechRecognitionConstructor = new () => BrowserSpeechRecognitionIns
     </section>
   );
 }
+
