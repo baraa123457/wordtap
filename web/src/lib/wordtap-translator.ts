@@ -118,6 +118,19 @@ export function wordTapCacheKey(text: string, pair: WordTapPair, env: EngineEnv 
     pair.source, pair.target, text.trim()]);
 }
 
+function normalizeWordTapInput(text: string, pair: WordTapPair): string {
+  if (pair.source !== "ar" || pair.target !== "en") return text;
+  const clean = text.normalize("NFKC").trim();
+  const ending = "[؟?!.]*";
+  if (new RegExp(`^(?:أنت|انت|إنت)\\s+فين${ending}$`, "u").test(clean) ||
+      new RegExp(`^فين\\s+(?:أنت|انت|إنت)${ending}$`, "u").test(clean)) return "أين أنت؟";
+  if (new RegExp(`^(?:أنتِ|انتي|إنتي)\\s+فين${ending}$`, "u").test(clean) ||
+      new RegExp(`^فين\\s+(?:أنتِ|انتي|إنتي)${ending}$`, "u").test(clean)) return "أين أنتِ؟";
+  if (new RegExp(`^(?:أنتوا|انتوا|أنتو|انتو)\\s+فين${ending}$`, "u").test(clean) ||
+      new RegExp(`^فين\\s+(?:أنتوا|انتوا|أنتو|انتو)${ending}$`, "u").test(clean)) return "أين أنتم؟";
+  return text;
+}
+
 export async function translateWithWordTap(
   text: string, pair: WordTapPair, env: EngineEnv = process.env,
   fetcher: typeof fetch = fetch,
@@ -125,11 +138,12 @@ export async function translateWithWordTap(
   const config = engineConfig(pair, env);
   const cleanText = text.trim();
   if (!config || !cleanText || cleanText.length > 2000) return null;
+  const normalizedText = normalizeWordTapInput(cleanText, pair);
   // OPUS-MT emits a numbered-list artifact for some bare English tokens
   // (for example, "hello" -> "1 ف - 1"). A period puts the token into the
   // sentence path the model handles correctly ("hello." -> "مرحباً.").
-  const isolatedWord = !/\s/u.test(cleanText) && /\p{L}/u.test(cleanText) && !/[.!?؟。]$/u.test(cleanText);
-  const modelText = isolatedWord ? `${cleanText}.` : cleanText;
+  const isolatedWord = !/\s/u.test(normalizedText) && /\p{L}/u.test(normalizedText) && !/[.!?؟。]$/u.test(normalizedText);
+  const modelText = isolatedWord ? `${normalizedText}.` : normalizedText;
   try {
     const response = await fetcher(config.url, {
       method: "POST",

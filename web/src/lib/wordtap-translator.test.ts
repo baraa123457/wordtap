@@ -8,6 +8,7 @@ const env = {
   WORDTAP_TRANSLATION_MODE: "prefer-phrases",
 };
 const pair = { source: "en", target: "ar" } as const;
+const arabicToEnglish = { source: "ar", target: "en" } as const;
 
 describe("WordTap translation pilot", () => {
   it("supports only English and Arabic", () => {
@@ -69,6 +70,17 @@ describe("WordTap translation pilot", () => {
       method: "POST", redirect: "error", cache: "no-store",
       headers: { "Content-Type": "application/json", Authorization: `Bearer ${env.WORDTAP_TRANSLATION_TOKEN}` },
       body: JSON.stringify({ text: "Hello.", source: "en", target: "ar" }),
+    }));
+  });
+
+  it("normalizes common Egyptian 'where are you' spelling before WordTap inference", async () => {
+    const fetcher = vi.fn(async () => Response.json({
+      translation: "Where are you?", source: "ar", target: "en", engine: "opus-mt-int8",
+    }));
+    const response = await translateWithWordTap("انت فين", arabicToEnglish, env, fetcher);
+    expect(response).toMatchObject({ text: "انت فين", translation: "Where are you?", provider: "wordtap" });
+    expect(fetcher).toHaveBeenCalledWith("https://translate.example.test/translate", expect.objectContaining({
+      body: JSON.stringify({ text: "أين أنت؟", source: "ar", target: "en" }),
     }));
   });
 
