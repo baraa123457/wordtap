@@ -20,17 +20,25 @@ describe("WordTap provider selection", () => {
     const hello = { ...google, translation: "مرحبا" };
     const backup = vi.fn(async () => hello);
     expect(await resolveWordTapSelection("hello", "en", "ar", own, backup)).toEqual(hello);
-    expect(own).not.toHaveBeenCalled();
+    expect(own).toHaveBeenCalledWith({ source: "en", target: "ar" });
     expect(backup.mock.calls).toEqual([["google"]]);
   });
 
-  it("uses dictionary providers for short fragments and contextual selections", async () => {
+  it("uses WordTap for a valid isolated word before trying a dictionary", async () => {
+    const word = { translation: "مرحباً", provider: "wordtap" };
+    const own = vi.fn(async () => word);
+    const backup = vi.fn(async () => google);
+    expect(await resolveWordTapSelection("hello", "en", "ar", own, backup)).toEqual(word);
+    expect(own).toHaveBeenCalledWith({ source: "en", target: "ar" });
+    expect(backup).not.toHaveBeenCalled();
+  });
+
+  it("uses dictionary providers for contextual selections", async () => {
     const own = vi.fn(async () => native);
     const backup = vi.fn(async () => google);
-    await resolveWordTapSelection("look up", "en", "ar", own, backup);
     await resolveWordTapSelection(sentence, "en", "ar", own, backup, "He said: I am learning English.");
     expect(own).not.toHaveBeenCalled();
-    expect(backup.mock.calls).toEqual([["google"], ["google"]]);
+    expect(backup.mock.calls).toEqual([["google"]]);
   });
 
   it("rejects corrupted native output and falls back without changing its provider", async () => {
@@ -51,12 +59,12 @@ describe("WordTap provider selection", () => {
   });
 
   it("uses Oxford when Google dictionary is down, and does not hallucinate if both fail", async () => {
-    const own = vi.fn(async () => native);
+    const own = vi.fn(async () => ({ ...native, translation: "1 - ف 1" }));
     const backup = vi.fn(async (p: string) => p === "google" ? null : { ...oxford, translation: "مرحبا" });
     expect(await resolveWordTapSelection("hello", "en", "ar", own, backup)).toMatchObject({ provider: "udictionary" });
     expect(backup.mock.calls).toEqual([["google"], ["udictionary"]]);
     expect(await resolveWordTapSelection("hello", "en", "ar", own, async () => null)).toBeNull();
-    expect(own).not.toHaveBeenCalled();
+    expect(own).toHaveBeenCalledWith({ source: "en", target: "ar" });
   });
 
   it("uses detected English for auto-to-Arabic, but never mislabels other languages", async () => {

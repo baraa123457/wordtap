@@ -1,19 +1,18 @@
-import { needsDictionary, usableWordTapOutput, wordTapPair, type WordTapPair } from "./wordtap-translator";
+import { usableWordTapOutput, wordTapPair, type WordTapPair } from "./wordtap-translator";
 
 type Translation = Record<string, unknown> & { translation: string; provider: string };
 type Alternative = "google" | "udictionary";
 
-/** Use WordTap for supported sentences. Dictionary lookups use providers that
- * can return word meanings, alternatives and POS. Never disguise a fallback. */
+/** Use WordTap inference for supported text, including single words. Contextual
+ * selections keep dictionary lookup because the native model does not receive
+ * the surrounding sentence. Never disguise a fallback. */
 export async function resolveWordTapSelection(
   text: string, src: string, target: string,
   native: (pair: WordTapPair) => Promise<Translation | null>,
   alternative: (provider: Alternative) => Promise<Translation | null>,
   context = "",
 ): Promise<Translation | null> {
-  if (needsDictionary(text, context)) {
-    // Sentence models can hallucinate even on common words. Do not use an
-    // unverified sentence-model result as a dictionary entry.
+  if (context.trim() && context.trim() !== text.trim()) {
     return await alternative("google") || await alternative("udictionary");
   }
   const validatedNative = async (direction: WordTapPair) => {
