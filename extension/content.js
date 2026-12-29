@@ -127,12 +127,14 @@
         }
         if (callback) callback(response);
       });
-    } catch (_) {}
+    } catch (_) { callback?.(null); }
   }
 
   // ---------- Settings ----------
   const settings = {
     enabled: true, // master switch
+    translationProvider: "google",
+    subtitlePreload: "smart",
     saveWords: false, // keep every translated word
     translateSaveMode: "manual",
     targetLang: "ar",
@@ -143,6 +145,7 @@
     voiceURI: "",
   };
 
+  let preloadReady = false;
   let savedWordsSet = new Set();
 
   function normWord(w) {
@@ -188,7 +191,10 @@
 
   if (isContextValid() && chrome.storage && chrome.storage.sync) {
     try {
-      chrome.storage.sync.get(settings, (v) => Object.assign(settings, v));
+      chrome.storage.sync.get(settings, (v) => {
+        Object.assign(settings, v);
+        preloadReady = !chrome.runtime.lastError;
+      });
       chrome.storage.onChanged.addListener((changes, area) => {
         if (area === "sync") {
           for (const k in changes) settings[k] = changes[k].newValue;
@@ -206,12 +212,13 @@
   const shadow = host.attachShadow({ mode: "open" });
   shadow.innerHTML = `
     <style>
-      .tip{position:fixed;display:none;flex-direction:column;gap:6px;min-width:210px;max-width:min(340px, calc(100vw - 16px));padding:10px 13px;
+      .tip{position:fixed;display:none;flex-direction:column;gap:6px;box-sizing:border-box;width:max-content;min-width:min(210px, calc(100vw - 16px));max-width:min(368px, calc(100vw - 16px));overflow:auto;padding:10px 13px;
         background:rgba(14, 16, 34, 0.95);backdrop-filter:blur(20px);-webkit-backdrop-filter:blur(20px);color:#ffffff;direction:ltr;
         border-radius:16px;font:13px/1.4 -apple-system,BlinkMacSystemFont,"SF Pro Text","Readex Pro",system-ui,sans-serif;
         box-shadow:0 16px 40px rgba(0,0,0,.6), 0 2px 6px rgba(0,0,0,.3);border:1px solid rgba(255,255,255,0.14);pointer-events:auto;user-select:text;
         animation:tipFadeIn 0.12s ease-out}
       @keyframes tipFadeIn{from{opacity:0;transform:translateY(4px)}to{opacity:1;transform:translateY(0)}}
+      .tip > *{flex-shrink:0}
       .orig-line{display:flex;flex-wrap:wrap;align-items:center;gap:4px 6px;padding-right:28px}
       .orig{color:#ffffff;font-size:15px;font-weight:700;line-height:1.35;word-break:break-word;cursor:pointer;border-bottom:1px dashed transparent;padding-bottom:0;transition:border-color .15s}
       .orig:hover{border-bottom-color:rgba(250,204,59,0.6)}
@@ -330,10 +337,27 @@
   // pointerdown makes closing reliable even when the player consumes the click.
   closeTipBtn.addEventListener("pointerdown", closeTip);
   closeTipBtn.addEventListener("click", closeTip);
-  wtOpenBtn.addEventListener("click", (e) => {
+  function openSubtitleDashboard(e) {
+    if (e.button !== 0 || !e.composedPath().includes(wtOpenBtn)) return;
+    e.preventDefault();
     e.stopPropagation();
-    safeSendMessage({ type: "open:dashboard", word: currentOrigText || "" });
-  });
+    // Handle the press before the player can consume the click or the
+    // translation can resize the card. Keyboard activation has no pointerdown.
+    if (e.type === "click" && e.detail > 0) return;
+    const word = currentOrigText.trim();
+    const token = tipToken;
+    if (!isContextValid()) {
+      setNote("Reload this page to reconnect WordTap.", true);
+      return;
+    }
+    safeSendMessage({ type: "open:dashboard", word }, response => {
+      if (token === tipToken && !response?.ok) {
+        setNote("Could not open WordTap. Reload the page and try again.", true);
+      }
+    });
+  }
+  window.addEventListener("pointerdown", openSubtitleDashboard, true);
+  window.addEventListener("click", openSubtitleDashboard, true);
 
   const LANG_VOICES = {
     de: "de-DE",
@@ -583,9 +607,37 @@
   document.addEventListener("fullscreenchange", () => host.isConnected && mount());
 
   let hideTimer = null;
+  let pendingPreview = null;
   let tipToken = 0; // lets late replies know the tooltip has moved on
   let tipHoverWired = false;
-  const AUTO_CLOSE_DELAY_MS = 850; // 0.85s as requested by user
+  const MIN_READING_MS = 1000;
+  let tipCaption = null;
+
+  function captionStillVisible() {
+    if (!tipCaption?.line) return false;
+    const matches = el => el?.isConnected && el.getClientRects().length &&
+      (!el.checkVisibility || el.checkVisibility({ opacityProperty: true, visibilityProperty: true })) &&
+      (lineAtTarget(el) + " ").startsWith(tipCaption.line + " ");
+    if (matches(tipCaption.element)) return true;
+    // Some players replace caption nodes while extending the same sentence.
+    const replacement = Array.from(document.querySelectorAll(SUBTITLE_SELECTOR)).find(matches);
+    if (!replacement) return false;
+    tipCaption.element = replacement;
+    return true;
+  }
+
+  function scheduleTipClose() {
+    clearTimeout(hideTimer);
+    const held = () => tip.style.display !== "flex" || tip.dataset.hovered ||
+      tip.dataset.editing || trEl.textContent === "…" || isVideoPaused();
+    if (held()) return;
+    function checkCaption() {
+      if (held()) return;
+      if (captionStillVisible()) hideTimer = setTimeout(checkCaption, 100);
+      else hideTip();
+    }
+    hideTimer = setTimeout(checkCaption, MIN_READING_MS);
+  }
 
   function findActiveVideo() {
     const videos = Array.from(document.querySelectorAll("video"));
@@ -609,6 +661,8 @@
     // X while a translation is still loading hides the card, then the reply
     // arrives and re-opens it — which feels like the X does nothing.
     tipToken++;
+    tipCaption = null;
+    pendingPreview = null;
     clearTimeout(hideTimer);
     origInput.style.display = "none";
     saveOrigBtn.style.display = "none";
@@ -618,6 +672,7 @@
     saveTrBtn.style.display = "none";
     trEl.style.display = "";
     editTrBtn.style.display = "";
+    cancelAnimationFrame(placementFrame);
     tip.style.display = "none";
     delete tip.dataset.hovered;
     delete tip.dataset.editing;
@@ -638,10 +693,7 @@
     "play",
     (e) => {
       if (e.target && e.target.tagName === "VIDEO") {
-        if (tip && tip.style.display === "flex" && !tip.dataset.hovered && !tip.dataset.editing) {
-          clearTimeout(hideTimer);
-          hideTimer = setTimeout(hideTip, AUTO_CLOSE_DELAY_MS);
-        }
+        scheduleTipClose();
       }
     },
     true
@@ -986,6 +1038,38 @@
     continuous: "continuous · مستمر",
   };
 
+  let placementFrame;
+  function positionSubtitleTip(x, y) {
+    cancelAnimationFrame(placementFrame);
+    let top = y - 14, bottom = y + 14;
+    const range = document.createRange();
+    const groupSelector = ".ytp-caption-window-container,.caption-window,.player-timedtext,.wordtap-native-cue,.vjs-text-track-display,.atvwebplayersdk-captions-text,.dss-subtitle-renderer-cue,.c-video-captions-container,.shaka-text-container,.jw-text-track-cue";
+    function place() {
+      if (tip.style.display === "none") return;
+      const element = tipCaption?.element;
+      if (element?.isConnected) {
+        const group = element.closest(groupSelector) || element;
+        // Measure the text, since some players use a full-video overlay.
+        range.selectNodeContents(group);
+        const bounds = range.getBoundingClientRect();
+        if (bounds.height && bounds.width) {
+          top = bounds.top;
+          bottom = bounds.bottom;
+        }
+      }
+      const above = top - 20;
+      const below = innerHeight - bottom - 20;
+      const useAbove = above >= 100 || above >= below;
+      tip.style.maxHeight = Math.max(50, useAbove ? above : below) + "px";
+      tip.style.bottom = useAbove ? (innerHeight - top + 12) + "px" : "auto";
+      tip.style.top = useAbove ? "auto" : (bottom + 12) + "px";
+      const width = tip.offsetWidth;
+      tip.style.left = Math.max(8, Math.min(x - width / 2, innerWidth - width - 8)) + "px";
+      placementFrame = requestAnimationFrame(place);
+    }
+    place();
+  }
+
   function showTip(x, y, original, translated, rtl, note, warn, srcLang, pos, alternatives, willSave, correction) {
     mount();
     currentOrigText = original;
@@ -1106,12 +1190,7 @@
     saveBtn.classList.remove("saved");
     saveBtn.textContent = "+ Save to My Words";
     tip.style.display = "flex";
-    const r = tip.getBoundingClientRect();
-    const left = Math.min(Math.max(8, x - r.width / 2), window.innerWidth - r.width - 8);
-    let top = y - r.height - 14;
-    if (top < 8) top = y + 28;
-    tip.style.left = left + "px";
-    tip.style.top = top + "px";
+    positionSubtitleTip(x, y);
 
     if (!tipHoverWired) {
       tipHoverWired = true;
@@ -1121,22 +1200,11 @@
       });
       tip.addEventListener("mouseleave", () => {
         delete tip.dataset.hovered;
-        clearTimeout(hideTimer);
-        // If video is paused, do NOT auto-close! Keep open for studying/reading.
-        if (isVideoPaused()) return;
-        hideTimer = setTimeout(hideTip, AUTO_CLOSE_DELAY_MS);
+        scheduleTipClose();
       });
     }
 
-    // Close the tooltip by itself:
-    // 1. Never close while translation is still loading (translated === "…")
-    // 2. Never close while video is paused (user is studying/reading)
-    // 3. Never close while hovered
-    // 4. When video is playing, wait 0.85s (850ms) AFTER translation is shown!
-    clearTimeout(hideTimer);
-    if (translated !== "…" && !tip.dataset.hovered && !isVideoPaused()) {
-      hideTimer = setTimeout(hideTip, AUTO_CLOSE_DELAY_MS);
-    }
+    scheduleTipClose();
   }
 
   // ---------- Subtitle Pointer-Events & Selectability Safeguard ----------
@@ -1567,6 +1635,7 @@
   // ---------- Multi-word Ctrl/Cmd-hold selection & Click handling ----------
   let multiWords = [];
   let multiLine = "";
+  let multiElement = null;
   let multiLastX = 0;
   let multiLastY = 0;
   let multiPill = null;
@@ -1606,17 +1675,311 @@
     if (multiPill) multiPill.style.display = "none";
   }
 
-  function translateAndShowSubtitleTip(x, y, text, fullLine) {
+  // Consume only WordTap links for this Netflix title, once playback is ready.
+  if (/(^|\.)netflix\.com$/.test(location.hostname)) {
+    let consumed = "";
+    function seekSavedMoment() {
+      const match = location.hash.match(/^#wordtap-time=(\d+)$/);
+      if (!match || !/\/watch\/\d+/.test(location.pathname)) { consumed = ""; return; }
+      const video = findActiveVideo();
+      if (consumed === location.href || !video || video.readyState < 2 || !video.seekable.length) return;
+      const seconds = Number(match[1]);
+      if (seconds > video.seekable.end(video.seekable.length - 1)) return;
+      video.currentTime = seconds;
+      consumed = location.href;
+    }
+    window.addEventListener("hashchange", seekSavedMoment);
+    document.addEventListener("canplay", seekSavedMoment, true);
+    document.addEventListener("playing", seekSavedMoment, true);
+    seekSavedMoment();
+  }
+
+  // Subtitle preloading. Keep speculative results in this tab only.
+  // Common meanings only. Never auto-save a preview or treat it as a contextual hit.
+  const commonEnglish = new Map(Object.entries({
+    the:"الـ", a:"أداة نكرة", an:"أداة نكرة", and:"و", or:"أو", but:"لكن", if:"إذا", because:"لأن",
+    i:"أنا", you:"أنت", he:"هو", she:"هي", we:"نحن", they:"هم", me:"إياي", my:"خاصتي",
+    what:"ماذا", when:"متى", where:"أين", why:"لماذا", how:"كيف", who:"من", which:"أيّ",
+    this:"هذا", that:"ذلك", these:"هؤلاء", those:"أولئك", here:"هنا", there:"هناك",
+    is:"يكون", are:"يكونون", was:"كان", were:"كانوا", have:"يملك", do:"يفعل", can:"يستطيع",
+    in:"في", on:"على", with:"مع", from:"من", to:"إلى", for:"لأجل", about:"حول", without:"بدون",
+    not:"ليس", no:"لا", yes:"نعم", never:"أبدًا", always:"دائمًا", sometimes:"أحيانًا",
+    now:"الآن", today:"اليوم", tomorrow:"غدًا", yesterday:"أمس", time:"وقت", day:"يوم", night:"ليل",
+    good:"جيد", bad:"سيئ", great:"رائع", new:"جديد", old:"قديم", first:"أول", last:"أخير",
+    big:"كبير", small:"صغير", more:"أكثر", very:"جدًا", important:"مهم", different:"مختلف",
+    go:"يذهب", come:"يأتي", know:"يعرف", think:"يفكر", want:"يريد", need:"يحتاج", see:"يرى",
+    say:"يقول", tell:"يخبر", make:"يصنع", take:"يأخذ", give:"يعطي", get:"يحصل على", look:"ينظر",
+    understand:"يفهم", learn:"يتعلم", read:"يقرأ", write:"يكتب", speak:"يتحدث", listen:"يستمع",
+    work:"عمل", people:"الناس", life:"حياة", world:"عالم", home:"منزل", water:"ماء", food:"طعام",
+    hello:"مرحبًا", thanks:"شكرًا", please:"من فضلك", sorry:"آسف", love:"حب", friend:"صديق",
+    word:"كلمة", language:"لغة", english:"الإنجليزية", arabic:"العربية", question:"سؤال", answer:"إجابة",
+    problem:"مشكلة", example:"مثال", way:"طريقة", thing:"شيء", money:"مال", help:"مساعدة",
+  }));
+  const bareArabic = s => s.replace(/[\u064B-\u065F]/g, "");
+  const commonArabic = new Map([...commonEnglish].map(([en, ar]) => [bareArabic(ar), en]));
+  commonArabic.set("من", "from / who");
+  let hints = {};
+  if (typeof chrome !== "undefined" && isContextValid()) {
+    chrome.storage.local.get({ subtitleHints: {} }, values => { hints = values.subtitleHints; });
+    chrome.storage.onChanged.addListener((changes, area) => {
+      if (area === "local" && changes.subtitleHints) hints = changes.subtitleHints.newValue || {};
+    });
+  }
+
+  function hintKey(text, src) {
+    return JSON.stringify([settings.translationProvider, src, settings.targetLang, text.toLowerCase()]);
+  }
+
+  function preview(text, src) {
+    const cached = hints[hintKey(text, src)];
+    if (cached) return cached;
+    if (settings.targetLang === "ar" && ["en", "auto"].includes(src)) return commonEnglish.get(text.toLowerCase());
+    if (settings.targetLang === "en" && ["ar", "auto"].includes(src)) return commonArabic.get(bareArabic(text));
+  }
+
+  function remember(entries) {
+    for (const [key, meaning] of entries) {
+      hints[key] = meaning;
+      if (pendingPreview?.key === key) pendingPreview.render(meaning, true);
+    }
+    safeSendMessage({ type: "subtitle:hints", entries }, () => {});
+  }
+
+  function warmBatch(session, visible, cues, video, full) {
+    if (!["wordtap", "google"].includes(settings.translationProvider) || Date.now() < (session.batchAfter || 0)) return false;
+    const words = new Set();
+    let src;
+    const upcoming = upcomingLines(cues, video.currentTime, full, session.batchCursor ||= {});
+    // Bound scanning even for very long videos.
+    function* candidates() { yield* visible; yield* upcoming; }
+    for (const line of candidates()) {
+      if (!line || line.length > 500) continue;
+      src ||= resolveSubtitleLanguage(line);
+      for (const word of lineWords(line)) {
+        if (!preview(word, src)) words.add(word);
+        if (words.size === 10) break;
+      }
+      if (words.size === 10) break;
+    }
+    if (words.size < 2) return false;
+    const list = [...words];
+    const keys = list.map(w => hintKey(w, src));
+    busy = true;
+    nextWarm = Date.now() + 900;
+    session.batchAfter = Date.now() + 2200;
+    safeSendMessage({ type: "subtitle:batch", words: list, srcLang: src,
+      target: settings.targetLang, provider: settings.translationProvider }, result => {
+      busy = false;
+      if (!result?.ok || result.hints?.length !== list.length) {
+        session.batchAfter = Date.now() + 30000;
+        return;
+      }
+      remember(keys.map((key, i) => [key, result.hints[i]]));
+    });
+    return true;
+  }
+
+  let preloadSession;
+  let busy = false;
+  let nextWarm = 0;
+
+  function sessionFor(video) {
+    const id = JSON.stringify([location.href, video.currentSrc, settings.targetLang, settings.translationProvider, settings.subtitlePreload]);
+    if (preloadSession?.id !== id) {
+      preloadSession = { id, results: new Map(), cues: [], url: "", cursor: 0 };
+    }
+    return preloadSession;
+  }
+
+  function youtubeTrack(session) {
+    const id = extractYouTubeVideoIdFromLocation();
+    if (!id) return;
+    const entry = performance.getEntriesByType("resource").reverse().find(({ name }) => {
+      if (!name.startsWith(location.origin + "/api/timedtext?")) return false;
+      const params = new URL(name).searchParams;
+      return params.get("v") === id && params.get("fmt") === "json3";
+    });
+    if (!entry || entry.name === session.url) return;
+    session.url = entry.name;
+    session.cues = [];
+    session.cursor = 0;
+    fetch(entry.name, { signal: AbortSignal.timeout(8000) })
+      .then(response => response.json())
+      .then(({ events }) => {
+        if (session.url !== entry.name || !Array.isArray(events)) return;
+        session.cues = events.filter(e => e.segs && Number.isFinite(e.tStartMs)).map(e => ({
+          startTime: e.tStartMs / 1000,
+          endTime: (e.tStartMs + (e.dDurationMs || 3000)) / 1000,
+          text: e.segs.map(s => s.utf8 || "").join(""),
+        }));
+      }).catch(() => {}); // Visible captions remain available.
+  }
+
+  function* upcomingLines(cues, time, full, session) {
+    // Reposition on seeks. Full mode wraps around to include earlier cues.
+    let low = 0, high = cues.length;
+    while (low < high) {
+      const mid = (low + high) >>> 1;
+      if (cues[mid].startTime <= time) low = mid + 1;
+      else high = mid;
+    }
+    const start = low && cues[low - 1].endTime > time ? low - 1 : low;
+    if (!cues.length || (!full && start >= cues.length)) return;
+    if (session.start !== start || session.track !== cues) {
+      session.track = cues;
+      session.start = start;
+      session.cursor = start;
+    }
+    const cursor = session.cursor;
+    for (let n = 0; n < Math.min(cues.length, 100); n++) {
+      const i = (cursor + n) % cues.length;
+      const cue = cues[i];
+      if (!full && (i < start || cue.startTime > time + 60)) { session.cursor = start; break; }
+      session.cursor = i;
+      if (!full && cue.endTime <= time) continue;
+      const line = (cue.text || "").replace(/<[^>]+>/g, " ").replace(/\s+/g, " ").trim();
+      if (line) yield line;
+      session.cursor = (i + 1) % cues.length;
+    }
+  }
+
+  function lineWords(line) {
+    if (!line || line.length > 500) return [];
+    return (line.match(/[\p{L}\p{M}\p{N}'’-]+/gu) || [])
+      .map(w => w.replace(/^[-'’]+|[-'’]+$/g, ""))
+      .filter(w => w.length <= 64 && /\p{L}/u.test(w))
+      .sort((a, b) => b.length - a.length);
+  }
+
+  function nextWord(line, results) {
+    if (!line || line.length > 500) return;
+    return lineWords(line).find(w => !results.has(JSON.stringify([line, w])));
+  }
+
+  function preloadTick() {
+    if (!isContextValid() || !settings.enabled || !["smart", "full"].includes(settings.subtitlePreload)) {
+      preloadSession = null;
+      return;
+    }
+    if (!preloadReady || busy || document.hidden || Date.now() < nextWarm) return;
+    const video = findActiveVideo();
+    if (!video || video.ended || video.readyState < 2 || (video.paused && settings.subtitlePreload !== "full")) return;
+    const session = sessionFor(video);
+    if (settings.subtitlePreload === "full" && session.results.size >= 20000) return;
+    const visible = Array.from(document.querySelectorAll(
+      ".caption-visual-line,.ytp-caption-segment,.player-timedtext-text-container,.wordtap-native-cue,.vjs-text-track-cue,.atvwebplayersdk-captions-text,.dss-subtitle-renderer-cue,[data-purpose='captions-cue-text'],.c-video-captions-container,.rc-Phrase,.shaka-text-container,.jw-text-track-cue"
+    )).filter(el => el.getClientRects().length).slice(0, 5).map(lineAtTarget);
+    const tracks = Array.from(video.textTracks).filter(t => ["captions", "subtitles"].includes(t.kind));
+    const track = tracks.find(t => t.mode === "showing") || tracks.find(t => t.mode === "hidden" && t.activeCues?.length);
+    if (!track && !visible.length && !session.cues.length) return;
+    if (!track && visible.length && location.hostname === "www.youtube.com") youtubeTrack(session);
+    const cues = track?.cues || session.cues;
+    const full = settings.subtitlePreload === "full";
+    if (warmBatch(session, visible, cues, video, full)) return;
+    const lines = upcomingLines(cues, video.currentTime, full, session);
+    // Alternate so fast-changing captions cannot starve upcoming words.
+    for (const source of session.lookAhead ? [lines, visible] : [visible, lines]) {
+      for (const context of source) {
+        const text = nextWord(context, session.results);
+        if (!text) continue;
+        const srcLang = resolveSubtitleLanguage(context);
+        const key = JSON.stringify([context, text]);
+        const provider = settings.translationProvider;
+        const wordKey = hintKey(text, srcLang);
+        session.lookAhead = !session.lookAhead;
+        busy = true;
+        nextWarm = Date.now() + 500;
+        safeSendMessage({ type: "translate", preload: true, text, context, srcLang,
+          target: settings.targetLang, provider: settings.translationProvider }, res => {
+          busy = false;
+          if (!res?.ok || !res.text) {
+            session.results.set(key, null);
+            nextWarm = Date.now() + 15000;
+            return;
+          }
+          remember([[wordKey, res.text]]);
+          // Dictionary fallbacks are previews, never native WordTap cache hits.
+          const fallback = provider === "wordtap" && res.provider !== "wordtap";
+          session.results.set(key, fallback ? null : { srcLang, res });
+          if (session.results.size > (full ? 20000 : 500)) session.results.delete(session.results.keys().next().value);
+        });
+        return;
+      }
+    }
+    nextWarm = Date.now() + 1000;
+  }
+  setInterval(preloadTick, 500);
+
+  function subtitleTranslation(message, callback) {
+    nextWarm = Date.now() + 1000;
+    const video = findActiveVideo();
+    const hit = video && sessionFor(video).results.get(JSON.stringify([message.context, message.text]));
+    if (hit && hit.srcLang === message.srcLang) return callback(hit.res);
+    const key = hintKey(message.text, message.srcLang);
+    // Bound a lost extension message, and ignore a response arriving after expiry.
+    let finished = false;
+    const finish = res => {
+      if (finished) return;
+      finished = true;
+      clearTimeout(timer);
+      if (res?.ok && res.text && !/\s/.test(message.text)) remember([[key, res.text]]);
+      callback(res);
+    };
+    const timer = setTimeout(() => finish(null), /\s/.test(message.text.trim()) ? 40000 : 9000);
+    safeSendMessage({ ...message, provider: settings.translationProvider }, finish);
+  }
+
+  if (isContextValid()) {
+    chrome.runtime.onMessage.addListener(msg => {
+      if (pendingPreview && msg.type === "subtitle:meaning" && msg.token === pendingPreview.id) {
+        pendingPreview.render(msg.meaning);
+      }
+    });
+  }
+
+  function translateAndShowSubtitleTip(x, y, text, fullLine, element) {
+    tipCaption = { line: fullLine, element };
     const target = settings.targetLang;
     const token = ++tipToken;
     const detectedSrc = resolveSubtitleLanguage(fullLine);
+    const moment = findActiveVideo()?.currentTime;
+    const ytClip = buildYouTubeClipPayload(fullLine ? fullLine.trim() : "");
+    const sourceUrl = new URL(location.href);
+    const videoId = extractYouTubeVideoIdFromLocation();
+    if (getStreamingPlatform() === "youtube" && videoId && Number.isFinite(moment)) {
+      sourceUrl.href = "https://www.youtube.com/watch";
+      sourceUrl.searchParams.set("v", videoId);
+      sourceUrl.searchParams.set("t", Math.floor(moment) + "s");
+    } else if (getStreamingPlatform() === "netflix" && Number.isFinite(moment)) {
+      sourceUrl.hash = "wordtap-time=" + Math.floor(moment);
+    }
 
-    showTip(x, y, text, "…", false, "", false, detectedSrc !== "auto" ? detectedSrc : undefined);
 
-    safeSendMessage({ type: "translate", text, target, srcLang: detectedSrc, context: fullLine }, (res) => {
+    let quick = preview(text, detectedSrc);
+    currentPendingEntry = null;
+    showTip(x, y, text, quick || "…", RTL_LANGS.includes(target), "", false, detectedSrc !== "auto" ? detectedSrc : undefined);
+
+    const previewToken = Date.now() + "-" + token;
+    pendingPreview = {
+      id: previewToken,
+      key: hintKey(text, detectedSrc),
+      render(meaning, hint = false) {
+        if (token !== tipToken || !meaning || tip.dataset.editing || (hint && quick)) return;
+        quick = meaning;
+        trEl.textContent = meaning;
+        scheduleTipClose();
+      },
+    };
+    subtitleTranslation({ type: "translate", text, target, srcLang: detectedSrc, context: fullLine, previewToken }, (res) => {
+      if (pendingPreview?.id === previewToken) pendingPreview = null;
       if (!isContextValid() || token !== tipToken) return;
-      if (!res || !res.ok) {
-        showTip(x, y, text, "Translation failed", false, "", false);
+      if (!res?.ok || !res.text?.trim()) {
+        if (quick) {
+          setNote("Preview · Click the word to retry", true);
+          scheduleTipClose();
+          return;
+        }
+        showTip(x, y, text, "Translation unavailable", false, "Click the word to retry", true);
         return;
       }
 
@@ -1650,16 +2013,13 @@
           ? `"${fullLine.trim()}" — ${document.title}`
           : document.title;
 
-      const ytClip = buildYouTubeClipPayload(fullLine ? fullLine.trim() : "");
       const entry = {
         text,
         translation: res.text,
         lang: target,
         src: finalSrc,
         pos: res.pos || null,
-        page: ytClip
-          ? `https://www.youtube.com/watch?v=${ytClip.video_id}&t=${ytClip.start_sec}s`
-          : location.href,
+        page: sourceUrl.href,
         title: titleContext,
         sentence: fullLine ? fullLine.trim() : "",
         source: "subtitle",
@@ -1724,7 +2084,8 @@
     multiLine = "";
     hideMultiPill();
     if (phrase) {
-      translateAndShowSubtitleTip(x, y, phrase, line);
+      translateAndShowSubtitleTip(x, y, phrase, line, multiElement);
+      multiElement = null;
     }
   }
 
@@ -1754,11 +2115,11 @@
 
   function flushShiftAnchor() {
     if (!shiftAnchor) return;
-    const { word, x, y, line } = shiftAnchor;
+    const { word, x, y, line, element } = shiftAnchor;
     shiftAnchor = null;
     hideMultiPill();
     if (word) {
-      translateAndShowSubtitleTip(x, y, word, line);
+      translateAndShowSubtitleTip(x, y, word, line, element);
     }
   }
 
@@ -1804,13 +2165,14 @@
           multiWords = [];
           hideMultiPill();
           resumeIfNeeded();
-          translateAndShowSubtitleTip(e.clientX, e.clientY, draggedText, fullLine);
+          translateAndShowSubtitleTip(e.clientX, e.clientY, draggedText, fullLine, inSubs);
           return;
         }
         const clickedWord = wordAtPoint(e.clientX, e.clientY, inSubs);
         if (clickedWord) {
           multiWords.push(clickedWord);
           multiLine = fullLine;
+          multiElement = inSubs;
           multiLastX = e.clientX;
           multiLastY = e.clientY;
           showMultiPill(e.clientX, e.clientY, multiWords);
@@ -1826,7 +2188,7 @@
           return;
         }
         if (!shiftAnchor || shiftAnchor.line !== fullLine) {
-          shiftAnchor = { word: clickedWord, line: fullLine, x: e.clientX, y: e.clientY };
+          shiftAnchor = { element: inSubs, word: clickedWord, line: fullLine, x: e.clientX, y: e.clientY };
           showMultiPill(e.clientX, e.clientY, [clickedWord]);
           resumeIfNeeded();
           return;
@@ -1836,7 +2198,7 @@
         hideMultiPill();
         resumeIfNeeded();
         if (phrase) {
-          translateAndShowSubtitleTip(e.clientX, e.clientY, phrase, fullLine);
+          translateAndShowSubtitleTip(e.clientX, e.clientY, phrase, fullLine, inSubs);
         }
         return;
       }
@@ -1850,7 +2212,7 @@
       }
 
       resumeIfNeeded();
-      translateAndShowSubtitleTip(e.clientX, e.clientY, text, fullLine);
+      translateAndShowSubtitleTip(e.clientX, e.clientY, text, fullLine, inSubs);
     },
     true
   );
@@ -2274,3 +2636,4 @@
     }
   }, 12000);
 })();
+

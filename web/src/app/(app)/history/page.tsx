@@ -216,7 +216,7 @@ export default function HistoryPage() {
         <div className="relative flex-1 min-w-0">
           <svg
             aria-hidden="true"
-            className="absolute inset-y-0 start-3.5 my-auto h-4 w-4 text-muted pointer-events-none"
+            className="absolute start-3.5 top-1/2 h-4 w-4 -translate-y-1/2 text-muted pointer-events-none"
             viewBox="0 0 24 24"
             fill="none"
             stroke="currentColor"

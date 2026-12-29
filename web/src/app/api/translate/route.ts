@@ -8,6 +8,8 @@ import {
   translationCache,
 } from "@/lib/translation-cache";
 import { readCachedTranslation, writeCachedTranslation } from "@/lib/translation-store";
+import { preferWordTap, translateWithWordTap, wordTapCacheKey, wordTapPair, usableWordTapOutput, type WordTapPair } from "@/lib/wordtap-translator";
+import { resolveWordTapSelection } from "@/lib/wordtap-fallback";
 
 export async function OPTIONS(req: Request) {
   return handleCorsPreflight(req);
@@ -40,7 +42,7 @@ export async function GET(req: Request) {
   const provider = (url.searchParams.get("provider") || "google").toLowerCase();
   const context = (url.searchParams.get("context") || "").trim();
   const apiKey = (url.searchParams.get("apiKey") || req.headers.get("x-api-key") || "").trim();
-  return handleTranslateCached(req, text, src, target, forceExact, provider, corsHeaders, context, apiKey);
+  return handleTranslateCached(req, text, src, target, forceExact, provider, corsHeaders, context, apiKey, url.searchParams.get("strictProvider") === "true");
 }
 
 export async function POST(req: Request) {
@@ -57,6 +59,7 @@ export async function POST(req: Request) {
       provider?: string;
       context?: string;
       apiKey?: string;
+      strictProvider?: boolean;
     };
     const text = (body.text || "").trim().slice(0, MAX_TRANSLATE_CHARS);
     const src = body.src || "auto";
@@ -65,7 +68,7 @@ export async function POST(req: Request) {
     const provider = (body.provider || "google").toLowerCase();
     const context = (body.context || "").trim();
     const apiKey = (body.apiKey || req.headers.get("x-api-key") || "").trim();
-    return handleTranslateCached(req, text, src, target, forceExact, provider, corsHeaders, context, apiKey);
+    return handleTranslateCached(req, text, src, target, forceExact, provider, corsHeaders, context, apiKey, body.strictProvider === true);
   } catch (err: unknown) {
     return NextResponse.json(
       { error: getErrorMessage(err, "Invalid JSON") },
@@ -104,7 +107,7 @@ async function findSuggestCorrection(text: string): Promise<string | null> {
   try {
     const suggestUrl = `https://suggestqueries.google.com/complete/search?client=chrome&q=${encodeURIComponent(clean)}`;
     const sRes = await fetch(suggestUrl, {
-      signal: AbortSignal.timeout(2000),
+      signal: AbortSignal.timeout(1200),
       headers: {
         "User-Agent":
           "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0.0.0 Safari/537.36",
@@ -255,9 +258,52 @@ async function handleTranslateCached(
   corsHeaders: Record<string, string>,
   context: string,
   apiKey: string,
+  strictProvider = false,
+  skipWordTapPreference = false,
 ) {
+  const preferred = !skipWordTapPreference && preferWordTap(text, src, target, provider, context, apiKey);
+  const explicit = provider === "wordtap";
+  if (explicit || preferred) {
+    const localHeaders = { ...corsHeaders, "Cache-Control": "no-store" };
+    const pair = wordTapPair(text, src, target);
+    const native = async (direction: WordTapPair) => {
+      const nativeKey = wordTapCacheKey(text, direction);
+      if (!strictProvider && !apiKey) {
+        const hit = translationCache.get(nativeKey) || await readCachedTranslation(nativeKey);
+        if (hit && typeof hit === "object" && "provider" in hit && hit.provider === "wordtap" &&
+          "translation" in hit && typeof hit.translation === "string" && usableWordTapOutput(text, direction, hit.translation)) {
+          translationCache.set(nativeKey, hit);
+          return { ...hit, translation: hit.translation, provider: "wordtap" };
+        }
+      }
+      const result = await translateWithWordTap(text, direction);
+      if (result && !strictProvider && !apiKey) {
+        translationCache.set(nativeKey, result);
+        await writeCachedTranslation(nativeKey, result);
+      }
+      return result;
+    };
+    if (explicit && !strictProvider) {
+      const result = await resolveWordTapSelection(text, src, target, native, async (alternative) => {
+        const response = await handleTranslateCached(req, text, src, target, forceExact, alternative,
+          corsHeaders, context, apiKey, false, true);
+        if (!response.ok) return null;
+        const body = await response.json().catch(() => null);
+        if (!body || typeof body.translation !== "string" || !body.translation.trim()) return null;
+        return { ...body, provider: typeof body.provider === "string" ? body.provider : "google" };
+      }, context);
+      if (result) return NextResponse.json({ ...result, requestedProvider: "wordtap" }, { headers: localHeaders });
+      return NextResponse.json({ error: "All translation providers are unavailable" }, { status: 503, headers: localHeaders });
+    }
+    if (pair && text.trim()) {
+      const result = await native(pair);
+      if (result) return NextResponse.json(result, { headers: localHeaders });
+    }
+    if (explicit) return NextResponse.json({ error: pair ? "WordTap translation engine is unavailable" : "Select English and Arabic explicitly" },
+      { status: pair ? 503 : 400, headers: localHeaders });
+  }
   const canCache = !apiKey;
-  const cacheable = req.method === "GET";
+  const cacheable = req.method === "GET" && !preferred;
   const key = cacheKeyOf({ text, src, target, provider, forceExact, context });
 
   const respond = (body: unknown, source: string) =>
@@ -265,7 +311,7 @@ async function handleTranslateCached(
       headers: {
         ...corsHeaders,
         "X-WT-Cache": source,
-        ...(cacheable ? { "Cache-Control": TRANSLATION_CACHE_HEADERS } : {}),
+        ...(cacheable ? { "Cache-Control": TRANSLATION_CACHE_HEADERS } : preferred ? { "Cache-Control": "no-store" } : {}),
       },
     });
 
@@ -282,7 +328,14 @@ async function handleTranslateCached(
   }
 
   const res = await handleTranslate(text, src, target, forceExact, provider, corsHeaders, context, apiKey);
-  if (!canCache || res.status !== 200) return res;
+  if (!canCache) return res;
+  if (res.status !== 200) {
+    if (res.status === 429 || res.status >= 500) {
+      const stale = await readCachedTranslation(key, true);
+      if (stale && typeof stale === "object") return respond(stale, "stale-db-hit");
+    }
+    return res;
+  }
 
   let body: unknown;
   try {
@@ -290,7 +343,7 @@ async function handleTranslateCached(
   } catch {
     return res;
   }
-  if (!body || typeof body !== "object") return res;
+  if (!body || typeof body !== "object" || !("translation" in body) || typeof body.translation !== "string" || !body.translation.trim()) return res;
 
   translationCache.set(key, body);
   await writeCachedTranslation(key, body);
@@ -354,7 +407,7 @@ async function handleTranslate(
 
         // Dynamic Did-You-Mean Spell Suggestion
         let correction: SpellCorrection | null = null;
-        let queryWord = text;
+        const queryWord = text;
         const hasDirectDefs = Boolean(uData?.ee || uData?.collins);
 
         // Only search for typo suggestion if the word is NOT already a recognized word in the dictionary
@@ -367,24 +420,17 @@ async function handleTranslate(
               autoCorrected: false,
             };
 
-            // If the original misspelled query has no direct dictionary entry, load definitions for the suggested word!
-            queryWord = candidate;
-            try {
-              const candRes = await fetch(
-                `https://dict.youdao.com/jsonapi?q=${encodeURIComponent(candidate)}`,
-                {
-                  signal: AbortSignal.timeout(4000),
-                  headers: {
-                    "User-Agent":
-                      "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0.0.0 Safari/537.36",
-                  },
-                },
-              );
-              if (candRes.ok) {
-                uData = (await candRes.json()) as Record<string, unknown>;
-              }
-            } catch {}
+            // A suggestion must not silently substitute another dictionary entry.
+            // Fall back to translation of the original spelling.
+            uData = null;
           }
+        }
+
+        // Youdao can return an approximate headword for an incomplete query.
+        const simpleWord = (uData?.simple as { word?: Array<{ return_phrase?: string; "return-phrase"?: { l?: { i?: string } } }> } | undefined)?.word?.[0];
+        const returnedHeadword = simpleWord?.return_phrase || simpleWord?.["return-phrase"]?.l?.i;
+        if (typeof returnedHeadword === "string" && returnedHeadword.trim().toLowerCase() !== text.trim().toLowerCase()) {
+          uData = null;
         }
 
         if (uData) {
@@ -457,7 +503,7 @@ async function handleTranslate(
           } | undefined;
 
           const examples = (authSents?.sent || [])
-            .slice(0, 3)
+            .slice(0, 24)
             .map((s) => ({
               sentence: String(s.foreign || "").replace(/<[^>]+>/g, "").trim(),
               source: String(s.source || "").replace(/<[^>]+>/g, "").trim(),
@@ -505,7 +551,8 @@ async function handleTranslate(
             }
           } catch {}
 
-          const verbInfo = getVerbConjugation(queryWord);
+          const verbInfo = getVerbConjugation(queryWord) ||
+            (sourceDefinitions.some(d => d.partOfSpeech === "verb") ? getVerbConjugation(queryWord, queryWord) : null);
           const posSet = new Set<string>();
           for (const sd of sourceDefinitions) {
             if (sd.partOfSpeech) posSet.add(sd.partOfSpeech);
@@ -541,7 +588,9 @@ async function handleTranslate(
     }
 
     // -------------------------------------------------------------------------
-    // Provider: Google Translate (Default primary)
+    // WordTap uses this managed route with Google as its translation backend,
+    // plus the route's cached contextual and dictionary enrichment. A direct
+    // Google choice uses the same backend without claiming the WordTap provider.
     // -------------------------------------------------------------------------
     const dtParams = forceExact
       ? "&dt=t&dt=bd&dt=rm&dt=at&dt=rw&dt=md"
@@ -554,7 +603,7 @@ async function handleTranslate(
     let data: GoogleTranslateData | null = null;
     try {
       const res = await fetch(url, {
-        signal: AbortSignal.timeout(6000),
+        signal: AbortSignal.timeout(2500),
         headers: {
           "User-Agent":
             "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0.0.0 Safari/537.36",
@@ -575,7 +624,7 @@ async function handleTranslate(
           src,
         )}&tl=${encodeURIComponent(target)}&dt=t&q=${encodeURIComponent(text)}`;
         const fbRes = await fetch(fallbackUrl, {
-          signal: AbortSignal.timeout(5000),
+          signal: AbortSignal.timeout(2500),
           headers: {
             "User-Agent":
               "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0.0.0 Safari/537.36",
@@ -616,11 +665,13 @@ async function handleTranslate(
       }
     }
 
-    // Retry with sl=en to surface spell correction when auto-detect misclassifies an English typo
+    // Retry with sl=en only when auto-detect did NOT already detect English
+    const primaryDetected = typeof data?.[2] === "string" ? data[2].toLowerCase() : "";
     if (
       !forceExact &&
       !correction &&
-      (src === "auto" || src === "en") &&
+      src === "auto" &&
+      primaryDetected !== "en" &&
       isLatinInput
     ) {
       try {
@@ -628,6 +679,7 @@ async function handleTranslate(
           target,
         )}&dt=t&dt=bd&dt=rm&dt=qca&dt=sp&q=${encodeURIComponent(text)}`;
         const enRes = await fetch(enUrl, {
+          signal: AbortSignal.timeout(1800),
           headers: {
             "User-Agent":
               "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0.0.0 Safari/537.36",
@@ -704,7 +756,8 @@ async function handleTranslate(
         };
       }
 
-      const isLikelyTypo = !hasDict || isEcho || headwordDiffers;
+      const hasSourceDefs = Array.isArray(data[12]) && data[12].length > 0;
+      const isLikelyTypo = (!hasDict && !hasSourceDefs) || isEcho || headwordDiffers;
       if (!forceExact && !correction && isLikelyTypo) {
         const candidate = await findSuggestCorrection(text);
         if (candidate) {
@@ -720,7 +773,7 @@ async function handleTranslate(
                 target,
               )}&dt=t&dt=bd&dt=rm&q=${encodeURIComponent(candidate)}`;
               const candRes = await fetch(candUrl, {
-                signal: AbortSignal.timeout(2500),
+                signal: AbortSignal.timeout(1500),
                 headers: {
                   "User-Agent":
                     "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0.0.0 Safari/537.36",
@@ -798,7 +851,7 @@ async function handleTranslate(
             text.trim(),
           )}`;
           const dRes = await fetch(dictUrl, {
-            signal: AbortSignal.timeout(2000),
+            signal: AbortSignal.timeout(1500),
             headers: {
               "User-Agent":
                 "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0.0.0 Safari/537.36",
@@ -847,7 +900,12 @@ async function handleTranslate(
         }
       }
 
-      const verbInfo = getVerbConjugation(text, verbBaseHint);
+      const isEnglish = detectedSrcLang.split("-")[0].toLowerCase() === "en";
+      const hasVerbEvidence = hasVerbInGoogleDef || definitions.some(d => normalizePartOfSpeech(d.partOfSpeech) === "verb");
+      const verbInfo = isEnglish && /^[a-z]{2,30}$/i.test(text.trim())
+        ? getVerbConjugation(text, hasVerbEvidence ? verbBaseHint : undefined) ||
+          (hasVerbEvidence ? getVerbConjugation(text, text) : null)
+        : null;
 
       const posSet = new Set<string>();
       for (const d of definitions) {
@@ -891,7 +949,7 @@ async function handleTranslate(
               const vUrl = `https://translate.googleapis.com/translate_a/single?client=gtx&sl=ar&tl=${encodeURIComponent(
                 target,
               )}&dt=bd&dt=md&q=${encodeURIComponent(variant)}`;
-              const vRes = await fetch(vUrl, { signal: AbortSignal.timeout(2500) });
+              const vRes = await fetch(vUrl, { signal: AbortSignal.timeout(1500) });
               if (!vRes.ok) continue;
               const vData = (await vRes.json()) as GoogleTranslateData;
               if (Array.isArray(vData[1])) {
@@ -931,7 +989,7 @@ async function handleTranslate(
               const eUrl = `https://translate.googleapis.com/translate_a/single?client=gtx&sl=en&tl=ar&dt=bd&dt=md&q=${encodeURIComponent(
                 englishCandidate,
               )}`;
-              const eRes = await fetch(eUrl, { signal: AbortSignal.timeout(2500) });
+              const eRes = await fetch(eUrl, { signal: AbortSignal.timeout(1500) });
               if (eRes.ok) {
                 const eData = (await eRes.json()) as GoogleTranslateData;
                 if (Array.isArray(eData[1])) {
@@ -984,12 +1042,13 @@ async function handleTranslate(
     const gtxUrl = `https://translate.googleapis.com/translate_a/single?client=gtx&sl=${encodeURIComponent(
       src,
     )}&tl=${encodeURIComponent(target)}&dt=t&q=${encodeURIComponent(text)}`;
-    const gtxRes = await fetch(gtxUrl, { signal: AbortSignal.timeout(4000) });
-    if (gtxRes.ok) {
+    const gtxRes = await fetch(gtxUrl, { signal: AbortSignal.timeout(4000) }).catch(() => null);
+    if (gtxRes?.ok) {
       const gtxData = await gtxRes.json();
       const translation = Array.isArray(gtxData?.[0])
         ? gtxData[0].map((p: [string]) => p[0]).join("")
-        : text;
+        : "";
+      if (!translation.trim()) throw new Error("Empty Google translation");
       // data[2] is the language Google detected; claiming "en" here filed
       // German/French/Spanish words under English.
       const gtxDetected =
@@ -1024,3 +1083,4 @@ async function handleTranslate(
     );
   }
 }
+

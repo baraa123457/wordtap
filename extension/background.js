@@ -4,7 +4,7 @@ import { CONFIG, getWebsiteUrl, normalizePdfUrl } from "./config.js";
 // ---------------------------------------------------------------------------
 // Translation & TTS
 // ---------------------------------------------------------------------------
-const CACHE_VERSION = "v2|";
+const CACHE_VERSION = "v6|";
 const cache = new Map();
 const ttsCache = new Map();
 
@@ -94,7 +94,7 @@ async function findSuggestCorrection(text) {
 
   try {
     const suggestUrl = `https://suggestqueries.google.com/complete/search?client=chrome&q=${encodeURIComponent(clean)}`;
-    const sRes = await fetch(suggestUrl);
+    const sRes = await fetch(suggestUrl, { signal: AbortSignal.timeout(2500) });
     if (!sRes.ok) return null;
     const sData = await sRes.json();
     const suggestions = Array.isArray(sData && sData[1]) ? sData[1] : [];
@@ -141,7 +141,28 @@ async function findSuggestCorrection(text) {
   }
 }
 
-async function translate(text, target, srcLang = "auto", context = "", requestedProvider = null) {
+// Only use dictionary evidence for the exact English word, never guess from suffixes.
+function normalizePos(value) {
+  const key = String(value || "").trim().toLowerCase().replace(/\.$/, "");
+  const aliases = { n: "noun", v: "verb", vt: "verb", vi: "verb", adj: "adjective", adv: "adverb", pron: "pronoun", prep: "preposition", conj: "conjunction", interj: "interjection" };
+  return aliases[key] || (["noun", "verb", "adjective", "adverb", "pronoun", "preposition", "conjunction", "interjection", "determiner", "article", "numeral", "phrase", "idiom"].includes(key) ? key : null);
+}
+
+async function lookupEnglishPos(text, language, timeout = 2200) {
+  const word = text.trim().toLowerCase();
+  if (!/^en(?:-|$)/i.test(language) || !/^[a-z][a-z'-]{0,39}$/.test(word)) return [];
+  try {
+    const response = await fetch(`https://api.dictionaryapi.dev/api/v2/entries/en/${encodeURIComponent(word)}`, { signal: AbortSignal.timeout(timeout) });
+    if (!response.ok) return [];
+    const entries = await response.json();
+    if (!Array.isArray(entries)) return [];
+    return [...new Set(entries.filter(entry => entry?.word?.toLowerCase() === word).flatMap(entry => Array.isArray(entry.meanings) ? entry.meanings.map(meaning => normalizePos(meaning.partOfSpeech)).filter(Boolean) : []))];
+  } catch (_) {
+    return [];
+  }
+}
+
+async function translate(text, target, srcLang = "auto", context = "", requestedProvider = null, preload = false, onMeaning = null, triedWordTap = false, subtitle = false) {
   let provider = requestedProvider;
   if (!provider) {
     const s = await chrome.storage.sync.get({ translationProvider: "google" }).catch(() => ({}));
@@ -164,8 +185,63 @@ async function translate(text, target, srcLang = "auto", context = "", requested
     else if (/[\uac00-\ud7af]/.test(c)) sl = "ko";
   }
 
-  const key = CACHE_VERSION + provider + "|" + sl + "|" + target + "|" + text.toLowerCase();
+  const key = CACHE_VERSION + JSON.stringify([provider, sl, target, text.trim(), String(context || "").trim()]);
   if (cache.has(key)) return cache.get(key);
+
+  if (provider === "wordtap") {
+    async function gateway() {
+      const webUrl = await getWebsiteUrl();
+      const response = await fetch(`${webUrl}/api/translate`, {
+        method: "POST", headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ text, src: sl, target, context, provider: "wordtap" }),
+        signal: AbortSignal.timeout(subtitle ? 6000 : 35000),
+      });
+      if (response.ok) {
+        const body = await response.json();
+        if (typeof body?.translation === "string" && body.translation.trim()) {
+          onMeaning?.(body.translation);
+          const detected = body.detectedSrcLang || sl;
+          const partsOfSpeech = Array.isArray(body.partsOfSpeech) ? body.partsOfSpeech.map(normalizePos).filter(Boolean) : [];
+          if (!partsOfSpeech.length) partsOfSpeech.push(...await lookupEnglishPos(text, detected, subtitle ? 450 : 2200));
+          const result = {
+            text: body.translation, src: detected, partsOfSpeech: [...new Set(partsOfSpeech)],
+            pos: partsOfSpeech[0] || null, alternatives: [], correction: body.correction || null,
+            phonetic: body.sourcePronunciation || "", examples: body.examples || [],
+            provider: body.provider || "google",
+          };
+          // Do not cache a fallback under the selected native provider's namespace.
+          if (!preload && result.provider === "wordtap") persistCacheEntry(key, result);
+          return result;
+        }
+      }
+      throw new Error("WordTap returned no translation");
+    }
+    const direct = () => translate(text, target, sl, context, "google", preload, onMeaning, true, subtitle);
+    try {
+      if (subtitle && (!preload || onMeaning?.clicked)) {
+        // Keep the gateway alive if direct Google access is blocked. Start the
+        // existing fallback early only when a clicked word is still waiting.
+        const primary = gateway();
+        let timer;
+        // Keep the WordTap gateway as the preferred result, but start the direct
+        // Google fallback quickly for a clicked subtitle word if it is still pending.
+        const delayed = new Promise(resolve => { timer = setTimeout(resolve, 250); });
+        try {
+          // A preload only earns the early retry once someone clicks it.
+          const retry = preload ? Promise.all([delayed, onMeaning.clicked]).then(() => null) : delayed;
+          const first = await Promise.race([primary.catch(() => null), retry]);
+          if (first) return first;
+          return await Promise.any([primary, direct()]);
+        } finally {
+          clearTimeout(timer);
+        }
+      }
+      try { return await gateway(); }
+      catch (_) { return await direct(); }
+    } catch (_) {
+      return translate(text, target, sl, context, "udictionary", preload, onMeaning, true, subtitle);
+    }
+  }
 
   // -------------------------------------------------------------------------
   // Provider: U-Dictionary (Youdao Deep Dictionary API)
@@ -173,6 +249,7 @@ async function translate(text, target, srcLang = "auto", context = "", requested
   if (provider === "udictionary") {
     try {
       const uRes = await fetch("https://dict.youdao.com/jsonapi?q=" + encodeURIComponent(text.trim()), {
+        signal: AbortSignal.timeout(subtitle ? 1200 : 4000),
         headers: {
           "User-Agent":
             "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0.0.0 Safari/537.36",
@@ -189,8 +266,8 @@ async function translate(text, target, srcLang = "auto", context = "", requested
         const eeTrs = uData.ee?.word?.trs || [];
         for (const item of eeTrs) {
           if (item.pos) {
-            const p = item.pos.replace(/\.$/, "").toLowerCase();
-            if (!partsOfSpeech.includes(p)) partsOfSpeech.push(p);
+            const p = normalizePos(item.pos);
+            if (p && !partsOfSpeech.includes(p)) partsOfSpeech.push(p);
           }
           if (Array.isArray(item.tr)) {
             for (const t of item.tr) {
@@ -201,6 +278,7 @@ async function translate(text, target, srcLang = "auto", context = "", requested
         }
 
         let trans = "";
+        let detectedSource = sl;
         if (target.startsWith("zh")) {
           trans = uData.ec?.word?.[0]?.trs?.[0]?.tr?.[0]?.l?.i?.[0] || "";
         }
@@ -212,10 +290,11 @@ async function translate(text, target, srcLang = "auto", context = "", requested
             encodeURIComponent(target) +
             "&dt=t&dt=bd&q=" +
             encodeURIComponent(text);
-          const gRes = await fetch(gUrl);
+          const gRes = await fetch(gUrl, { signal: AbortSignal.timeout(subtitle ? 1200 : 4000) });
           if (gRes.ok) {
             const gData = await gRes.json();
             trans = (gData[0] || []).map((p) => p[0]).join("");
+            if (sl === "auto" && typeof gData[2] === "string") detectedSource = gData[2];
             if (Array.isArray(gData[1])) {
               for (const group of gData[1]) {
                 if (Array.isArray(group) && Array.isArray(group[1])) {
@@ -234,9 +313,12 @@ async function translate(text, target, srcLang = "auto", context = "", requested
           .map((s) => String(s.foreign || "").replace(/<[^>]+>/g, "").trim())
           .filter(Boolean);
 
+        if (trans.trim()) onMeaning?.(trans);
+        if (!partsOfSpeech.length) partsOfSpeech.push(...await lookupEnglishPos(text, detectedSource, subtitle ? 450 : 2200));
+        if (!trans.trim()) throw new Error("Dictionary returned no translation");
         const result = {
-          text: trans || text,
-          src: sl !== "auto" ? sl : "en",
+          text: trans,
+          src: detectedSource,
           partsOfSpeech,
           pos: partsOfSpeech[0] || null,
           alternatives: Array.from(altSet).slice(0, 6),
@@ -245,7 +327,7 @@ async function translate(text, target, srcLang = "auto", context = "", requested
           provider: "udictionary",
         };
 
-        persistCacheEntry(key, result);
+        if (!preload) persistCacheEntry(key, result);
         return result;
       }
     } catch (e) {
@@ -258,7 +340,9 @@ async function translate(text, target, srcLang = "auto", context = "", requested
   // -------------------------------------------------------------------------
 
   let data = null;
-  const clients = ["dict-chrome-ex", "gtx", "webapp"];
+  let actualProvider = "google";
+  const canSwitch = provider === "google" && !triedWordTap;
+  const clients = subtitle ? ["gtx", "dict-chrome-ex"] : ["dict-chrome-ex", "gtx", "webapp"];
 
   for (const client of clients) {
     const url =
@@ -266,48 +350,62 @@ async function translate(text, target, srcLang = "auto", context = "", requested
       encodeURIComponent(sl) +
       "&tl=" +
       encodeURIComponent(target) +
-      "&dt=t&dt=bd&dt=qca&dt=at&q=" +
+      "&dt=t&dt=bd&dt=md&dt=qca&dt=at&q=" +
       encodeURIComponent(text);
 
     try {
-      const res = await fetch(url, { signal: AbortSignal.timeout(1800) });
+      const res = await fetch(url, { signal: AbortSignal.timeout(subtitle ? 1100 : 1800) });
       if (res.ok) {
-        data = await res.json();
+        const candidate = await res.json();
+        if (!Array.isArray(candidate?.[0]) || !candidate[0].some(part => typeof part?.[0] === "string" && part[0].trim())) continue;
+        data = candidate;
         if (data && data[2] && sl === "auto") {
           sl = data[2].toLowerCase();
         }
         break;
       }
-      if (res.status === 429) {
-        console.warn(`Translation client ${client} returned 429 (rate limited), trying fallback.`);
-      }
+      if (res.status === 429 || res.status === 403) break;
     } catch (netErr) {
       console.warn(`Translation client ${client} network error:`, netErr);
     }
   }
 
-  // If all free client parameters failed or got blocked, fall back to WordTap Backend Gateway
-  if (!data) {
+  // Never send a WordTap fallback back through the same gateway.
+  if (!data && !triedWordTap) {
     try {
       const webUrl = await getWebsiteUrl();
       const s = await chrome.storage.sync.get({ customApiKey: "" }).catch(() => ({}));
       const fallbackRes = await fetch(`${webUrl}/api/translate`, {
         method: "POST",
+        signal: AbortSignal.timeout(subtitle ? 3500 : 12000),
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({
           text,
           src: sl,
           target,
           context,
+          provider: canSwitch ? "wordtap" : undefined,
           apiKey: s.customApiKey || undefined,
         }),
       });
       if (fallbackRes.ok) {
         const fbData = await fallbackRes.json();
-        if (fbData && fbData.translation) {
+        if (typeof fbData?.translation === "string" && fbData.translation.trim()) {
+          // A speculative request must not change the user's provider.
+          if (canSwitch && !preload) {
+            try {
+              const current = await chrome.storage.sync.get({ translationProvider: "google" });
+              if (current.translationProvider === "google") {
+                await chrome.storage.sync.set({ translationProvider: "wordtap" });
+              }
+            } catch (error) {
+              console.warn("Could not save WordTap provider selection:", error);
+            }
+          }
+          actualProvider = fbData.provider || "google";
           data = [
             [[fbData.translation]],
-            [],
+            [...new Set([fbData.primaryPartOfSpeech, ...(Array.isArray(fbData.partsOfSpeech) ? fbData.partsOfSpeech : [])].filter(Boolean))].map(pos => [pos, []]),
             fbData.detectedSrcLang || (sl !== "auto" ? sl : "en"),
           ];
         }
@@ -326,6 +424,7 @@ async function translate(text, target, srcLang = "auto", context = "", requested
 
   const mainText = (data[0] || []).map((part) => part[0]).join("");
 
+  if (mainText) onMeaning?.(mainText);
   let partsOfSpeech = [];
   const altSet = new Set();
 
@@ -347,6 +446,8 @@ async function translate(text, target, srcLang = "auto", context = "", requested
   // Check English dictionary definitions in data[12] for verb tenses
   if (Array.isArray(data[12])) {
     for (const group of data[12]) {
+      const definitionPos = Array.isArray(group) ? normalizePos(group[0]) : null;
+      if (definitionPos && !partsOfSpeech.includes(definitionPos)) partsOfSpeech.push(definitionPos);
       if (Array.isArray(group) && group[0] === "verb") {
         if (!partsOfSpeech.includes("verb")) partsOfSpeech.unshift("verb");
         const defStr = JSON.stringify(group[1] || "").toLowerCase();
@@ -371,6 +472,8 @@ async function translate(text, target, srcLang = "auto", context = "", requested
     }
   }
 
+  if (!partsOfSpeech.length) partsOfSpeech = await lookupEnglishPos(text, detected, subtitle ? 450 : 2200);
+
   let correction = null;
   let correctionFromGoogleSpell = false;
   if (Array.isArray(data[7])) {
@@ -388,7 +491,7 @@ async function translate(text, target, srcLang = "auto", context = "", requested
   // 2. The word is NOT already an established dictionary word with parts of speech (e.g. "fundamental" is an [adj])
   // 3. The word has no dictionary alternative translations
   const isEstablishedWord = partsOfSpeech.length > 0;
-  if (!correction && !isEstablishedWord && altSet.size === 0 && !text.includes(" ") && text.trim().length >= 3 && text.trim().length <= 40 && /^[a-zA-Z'-]+$/.test(text.trim())) {
+  if (!subtitle && !correction && !isEstablishedWord && altSet.size === 0 && !text.includes(" ") && text.trim().length >= 3 && text.trim().length <= 40 && /^[a-zA-Z'-]+$/.test(text.trim())) {
     try {
       const suggestCorr = await findSuggestCorrection(text.trim());
       if (suggestCorr && suggestCorr.toLowerCase() !== text.trim().toLowerCase()) {
@@ -404,14 +507,14 @@ async function translate(text, target, srcLang = "auto", context = "", requested
   }
 
   // If word was a typo and dictionary had no POS or alternatives, fetch dictionary for the corrected word!
-  if (correction && partsOfSpeech.length === 0) {
+  if (!subtitle && correction && partsOfSpeech.length === 0) {
     try {
       const corrDictUrl =
         "https://translate.googleapis.com/translate_a/single?client=gtx&sl=en&tl=" +
         encodeURIComponent(target) +
         "&dt=t&dt=bd&dt=qca&dt=at&q=" +
         encodeURIComponent(correction);
-      const cRes = await fetch(corrDictUrl);
+      const cRes = await fetch(corrDictUrl, { signal: AbortSignal.timeout(2500) });
       if (cRes.ok) {
         const cData = await cRes.json();
         if (Array.isArray(cData[1])) {
@@ -433,12 +536,12 @@ async function translate(text, target, srcLang = "auto", context = "", requested
   }
 
   // Fallback dictionary for non-English words if dictionary was empty
-  if (partsOfSpeech.length === 0 && !text.includes(" ") && text.trim().length <= 35) {
+  if (!subtitle && partsOfSpeech.length === 0 && !/^en(?:-|$)/i.test(detected) && !text.includes(" ") && text.trim().length <= 35) {
     try {
       const enDictUrl =
         "https://translate.googleapis.com/translate_a/single?client=gtx&sl=auto&tl=en&dt=bd&q=" +
         encodeURIComponent(text.trim());
-      const enRes = await fetch(enDictUrl);
+      const enRes = await fetch(enDictUrl, { signal: AbortSignal.timeout(2500) });
       if (enRes.ok) {
         const enData = await enRes.json();
         if (Array.isArray(enData[1])) {
@@ -460,9 +563,10 @@ async function translate(text, target, srcLang = "auto", context = "", requested
     pos: primaryPos,
     alternatives,
     correction,
+    provider: actualProvider,
   };
 
-  persistCacheEntry(key, result);
+  if (!preload && actualProvider === provider) persistCacheEntry(key, result);
   return result;
 }
 
@@ -513,11 +617,17 @@ function enqueue(fn) {
 const readWords = async () => (await chrome.storage.local.get({ words: {} })).words;
 const pendingOf = (w) => (typeof w.pending === "number" ? w.pending : w.count || 1);
 
-function saveLocal(e) {
+function storageKeyForWord(e) {
+  const src = (e.src && e.src !== "auto") ? e.src.toLowerCase() : "auto";
+  return src + "|" + e.lang + "|" + e.text.toLowerCase();
+}
+
+function saveLocal(e, userId) {
   return enqueue(async () => {
-    const words = await readWords();
-    const srcCode = (e.src && e.src !== "auto") ? e.src.toLowerCase() : "auto";
-    const key = srcCode + "|" + e.lang + "|" + e.text.toLowerCase();
+    const { session, words = {}, deleted = [] } = await chrome.storage.local.get({ session: null, words: {}, deleted: [] });
+    if (session?.owned !== true || session.user_id !== userId) throw new HttpError(401, "Account changed");
+    const wordText = cleanWordText(e.text).toLowerCase();
+    const key = storageKeyForWord(e);
     const now = Date.now();
     const prev = words[key];
     words[key] = prev
@@ -526,6 +636,7 @@ function saveLocal(e) {
           translation: e.translation,
           title: e.title || prev.title || "",
           page: e.page || prev.page || "",
+          sentence: e.sentence || prev.sentence || "",
           count: (prev.count || 1) + 1,
           pending: pendingOf(prev) + 1,
           rejected: false,
@@ -538,12 +649,14 @@ function saveLocal(e) {
           src: e.src,
           title: e.title || "",
           page: e.page || "",
+          sentence: e.sentence || "",
           count: 1,
           pending: 1,
           firstSeen: now,
           lastSeen: now,
         };
-    await chrome.storage.local.set({ words });
+    // A deliberate save after deletion must remove the old tombstone.
+    await chrome.storage.local.set({ words, deleted: deleted.filter(text => text !== wordText) });
   });
 }
 
@@ -556,9 +669,10 @@ async function pendingTotal() {
 // Supabase over plain REST (no SDK needed in a service worker)
 // ---------------------------------------------------------------------------
 class HttpError extends Error {
-  constructor(status, message) {
+  constructor(status, message, code) {
     super(message);
     this.status = status;
+    this.code = code;
   }
 }
 
@@ -578,6 +692,7 @@ async function request(path, { body, token, method } = {}) {
   }
   const res = await fetch(CONFIG.SUPABASE_URL + path, {
     method: httpMethod,
+    signal: AbortSignal.timeout(12000),
     headers,
     body: body ? JSON.stringify(body) : undefined,
   });
@@ -591,24 +706,22 @@ async function request(path, { body, token, method } = {}) {
   if (!res.ok) {
     const message =
       (data && (data.error_description || data.msg || data.message || data.error)) || "HTTP " + res.status;
-    throw new HttpError(res.status, message);
+    throw new HttpError(res.status, message, data?.code);
   }
   return data;
 }
 
-async function storeSession(data, fallbackUserId) {
-  const session = {
+function buildSession(data, fallbackUserId, fallbackEmail = "") {
+  return {
     access_token: data.access_token,
     refresh_token: data.refresh_token,
     expires_at: data.expires_at || Math.floor(Date.now() / 1000) + (data.expires_in || 3600),
-    email: (data.user && data.user.email) || "",
+    email: (data.user && data.user.email) || fallbackEmail,
     user_id: (data.user && data.user.id) || fallbackUserId || "",
     // Tag sessions this extension created itself. Older builds copied the website's
     // session instead, which is no longer allowed (see dropLegacySharedSession).
     owned: true,
   };
-  await chrome.storage.local.set({ session });
-  return session;
 }
 
 /**
@@ -619,57 +732,88 @@ async function storeSession(data, fallbackUserId) {
  * BOTH out. Drop any untagged legacy session so the extension asks for its own sign-in.
  */
 async function dropLegacySharedSession() {
-  const { session } = await chrome.storage.local.get("session");
-  if (session && session.owned !== true) {
-    await chrome.storage.local.remove("session");
-  }
+  await enqueue(async () => {
+    const { session } = await chrome.storage.local.get("session");
+    if (session && session.owned !== true) await chrome.storage.local.remove("session");
+  });
 }
 
 let refreshing = null;
+const sameSession = (a, b) => Boolean(a && b && a.user_id === b.user_id && a.refresh_token === b.refresh_token);
+const ownsAccount = async (userId) => {
+  const { session } = await chrome.storage.local.get("session");
+  return session?.owned === true && session.user_id === userId;
+};
 
-/** Returns a valid access token, refreshing it when needed. Null when signed out. */
-async function getToken(force = false) {
+/** Returns a valid access token for the expected account, refreshing it when needed. */
+async function getToken(force = false, expectedUserId = null) {
   const { session } = await chrome.storage.local.get("session");
   if (!session) return null;
   if (session.owned !== true) {
-    // Legacy session copied from the website: using its refresh token would sign the
-    // website out too. Force a clean, extension-owned sign-in instead.
-    await chrome.storage.local.remove("session");
+    await dropLegacySharedSession();
     return null;
   }
+  if (expectedUserId !== null && session.user_id !== expectedUserId) return null;
   if (!force && session.expires_at - 60 > Date.now() / 1000) return session.access_token;
 
-  if (!refreshing) {
-    refreshing = (async () => {
-      try {
-        const data = await request("/auth/v1/token?grant_type=refresh_token", {
-          body: { refresh_token: session.refresh_token },
+  if (sameSession(refreshing?.session, session)) return refreshing.promise;
+  const refresh = { session, promise: null };
+  refreshing = refresh;
+  refresh.promise = (async () => {
+    try {
+      const data = await request("/auth/v1/token?grant_type=refresh_token", {
+        body: { refresh_token: session.refresh_token },
+      });
+      return await enqueue(async () => {
+        const { session: current } = await chrome.storage.local.get("session");
+        // Never let a late response overwrite a newly signed-in account.
+        if (!sameSession(current, session)) return null;
+        const next = buildSession(data, session.user_id, session.email);
+        await chrome.storage.local.set({ session: next });
+        return next.access_token;
+      });
+    } catch (e) {
+      if (e instanceof HttpError && [400, 401, 403].includes(e.status)) {
+        await enqueue(async () => {
+          const { session: current } = await chrome.storage.local.get("session");
+          if (sameSession(current, session)) await chrome.storage.local.remove("session");
         });
-        return (await storeSession(data, session.user_id)).access_token;
-      } catch (e) {
-        // The refresh token was rejected: the user has to sign in again.
-        if (e instanceof HttpError && [400, 401, 403].includes(e.status)) {
-          await chrome.storage.local.remove("session");
-          return null;
-        }
-        throw e; // network trouble: keep the session and try again later
-      } finally {
-        refreshing = null;
+        return null;
       }
-    })();
-  }
-  return refreshing;
+      throw e; // keep the session on transient network failures
+    } finally {
+      if (refreshing === refresh) refreshing = null;
+    }
+  })();
+  return refresh.promise;
 }
 
 async function finalizeSignIn(data) {
-  const session = await storeSession(data);
-
-  // Words saved while signed in as someone else belong to that account, not this one.
-  const { lastUserId } = await chrome.storage.local.get("lastUserId");
-  if (lastUserId && lastUserId !== session.user_id) {
-    await enqueue(() => chrome.storage.local.set({ words: {} }));
+  const session = buildSession(data);
+  if (!session.user_id || !session.access_token || !session.refresh_token) {
+    throw new Error("Incomplete sign-in response");
   }
-  await chrome.storage.local.set({ lastUserId: session.user_id });
+  await enqueue(async () => {
+    const current = await chrome.storage.local.get({ lastUserId: "", words: {}, deleted: [], session: null });
+    const previousUserId = current.lastUserId || current.session?.user_id;
+    const update = { session, lastUserId: session.user_id };
+    if (previousUserId && previousUserId !== session.user_id) {
+      // Preserve the outgoing user's pending saves, and restore only the new
+      // account's own queue. Synced rows are fetched again from Supabase.
+      update["wordtapAccountQueue:" + previousUserId] = {
+        words: Object.fromEntries(Object.entries(current.words).filter(([, word]) => pendingOf(word) > 0)),
+        deleted: current.deleted,
+      };
+      const key = "wordtapAccountQueue:" + session.user_id;
+      const saved = (await chrome.storage.local.get(key))[key];
+      update.words = saved?.words || {};
+      update.deleted = saved?.deleted || [];
+      await chrome.storage.local.set(update);
+      await chrome.storage.local.remove(key);
+    } else {
+      await chrome.storage.local.set(update);
+    }
+  });
 
   try {
     await flush();
@@ -763,11 +907,13 @@ async function signInWithGoogle() {
 }
 
 async function signOut() {
-  const token = await getToken().catch(() => null);
-  // "local" clears only the extension's own session. A global logout would also revoke the
-  // user's independent website/desktop sessions and look like a random website sign-out.
+  const token = await enqueue(async () => {
+    const { session } = await chrome.storage.local.get("session");
+    await chrome.storage.local.remove("session");
+    return session?.owned === true ? session.access_token : null;
+  });
+  // Revoke only the captured extension session, not a later sign-in.
   if (token) await request("/auth/v1/logout?scope=local", { token }).catch(() => {});
-  await chrome.storage.local.remove("session");
   return { ok: true, ...(await status()) };
 }
 
@@ -800,7 +946,7 @@ function tagWordByLang(text, lang) {
 // ---------------------------------------------------------------------------
 // Syncing
 // ---------------------------------------------------------------------------
-async function pushEntry(w, times) {
+async function pushEntry(w, times, userId) {
   let srcCode = (w.src || "auto").toLowerCase();
   let text = w.text || "";
   let translation = w.translation || "";
@@ -837,26 +983,26 @@ async function pushEntry(w, times) {
     p_times: times,
     p_sentence: w.sentence || "",
   };
-  let token = await getToken();
+  let token = await getToken(false, userId);
   if (!token) throw new HttpError(401, "signed out");
   try {
     await request("/rest/v1/rpc/save_word", { body: args, token });
   } catch (e) {
     if (e instanceof HttpError && e.status === 401) {
-      token = await getToken(true); // token expired early: refresh once and retry
+      token = await getToken(true, userId); // token expired early: refresh once and retry
       if (!token) throw e;
       await request("/rest/v1/rpc/save_word", { body: args, token });
       return;
     }
     // Gracefully fallback if migration 006 hasn't added p_sentence yet
-    if (args.p_sentence !== undefined) {
+    if (e instanceof HttpError && e.code === "PGRST202" && args.p_sentence !== undefined) {
       const noSentence = { ...args };
       delete noSentence.p_sentence;
       try {
         await request("/rest/v1/rpc/save_word", { body: noSentence, token });
         return;
       } catch (e2) {
-        if (noSentence.p_src_lang) {
+        if (e2 instanceof HttpError && e2.code === "PGRST202" && noSentence.p_src_lang) {
           const legacy = { ...noSentence };
           delete legacy.p_src_lang;
           await request("/rest/v1/rpc/save_word", { body: legacy, token });
@@ -869,55 +1015,56 @@ async function pushEntry(w, times) {
   }
 }
 
-async function doFlush(forceAll = false) {
+async function doFlush() {
   if (!configured()) return;
-  const { session } = await chrome.storage.local.get("session");
-  if (!session) return;
+  const { session, words: snapshot } = await enqueue(() => chrome.storage.local.get({ session: null, words: {} }));
+  if (session?.owned !== true) return;
+  const userId = session.user_id;
 
-  const { deleted = [] } = await chrome.storage.local.get({ deleted: [] });
-  const snapshot = await enqueue(readWords);
   for (const [key, w] of Object.entries(snapshot)) {
-    // Never resurrect words marked deleted
-    if (w && w.text && deleted.includes(w.text.trim().toLowerCase())) {
-      await enqueue(async () => {
-        const words = await readWords();
-        delete words[key];
-        await chrome.storage.local.set({ words });
-      });
-      continue;
-    }
-
-    // Only push words that actually have pending changes to upload
+    if (!await ownsAccount(userId)) return;
     const sending = pendingOf(w);
-    if (sending <= 0) continue;
+    if (sending <= 0 || w.rejected) continue;
+
+    const current = await enqueue(async () => {
+      if (!await ownsAccount(userId)) return null;
+      const { words = {}, deleted = [] } = await chrome.storage.local.get({ words: {}, deleted: [] });
+      const row = words[key];
+      if (!row || row.firstSeen !== w.firstSeen || deleted.includes(cleanWordText(row.text).toLowerCase())) return null;
+      return row;
+    });
+    if (!current) continue;
 
     let rejected = false;
     try {
-      await pushEntry(w, sending);
+      await pushEntry(w, sending, userId);
     } catch (e) {
-      // Network, server and auth problems stop the run and are retried later.
-      // A word the server refuses (bad data) is set aside so it cannot block the rest.
-      const refused =
-        e instanceof HttpError && e.status >= 400 && e.status < 500 && ![401, 408, 429].includes(e.status);
-      if (!refused) throw e;
+      // Only definitive input errors are held for correction. Network, permissions,
+      // missing migrations and server errors stay queued for the next sync.
+      if (!(e instanceof HttpError && [400, 422].includes(e.status) && e.code !== "PGRST202")) throw e;
       rejected = true;
     }
 
     await enqueue(async () => {
+      if (!await ownsAccount(userId)) return;
       const words = await readWords();
       const cur = words[key];
-      if (!cur) return;
-      // Taps made while this request was in flight stay pending.
-      cur.pending = rejected ? 0 : Math.max(0, pendingOf(cur) - sending);
-      if (rejected) cur.rejected = true;
+      if (!cur || cur.firstSeen !== w.firstSeen) return;
+      if (rejected) {
+        // Do not falsely report a server-rejected word as uploaded. A new
+        // deliberate save clears rejection so corrected entries can retry.
+        if (cur.lastSeen === w.lastSeen) cur.rejected = true;
+      } else {
+        cur.pending = Math.max(0, pendingOf(cur) - sending);
+      }
       await chrome.storage.local.set({ words });
     });
   }
 }
 
 let flushing = null;
-function flush(forceAll = false) {
-  if (!flushing) flushing = doFlush(forceAll).finally(() => (flushing = null));
+function flush() {
+  if (!flushing) flushing = doFlush().finally(() => (flushing = null));
   return flushing;
 }
 
@@ -953,12 +1100,12 @@ async function postUserWordClip(wordText, clip, token) {
 }
 
 /** Called after every save. Reports where the word ended up. */
-async function saveWord(entry) {
+async function saveWord(entry, verifyEntry = false) {
   if (!entry || !entry.text || !isValidWordToSave(entry.text)) {
     return { ok: false, error: "Invalid word" };
   }
   const { session } = await chrome.storage.local.get("session");
-  if (!session) {
+  if (session?.owned !== true) {
     return {
       ok: false,
       error: "Failed to save · Please sign in to WordTap",
@@ -966,9 +1113,12 @@ async function saveWord(entry) {
       notSignedIn: true,
     };
   }
-  await saveLocal(entry);
+  if (typeof entry.translation !== "string" || !entry.translation.trim() || typeof entry.lang !== "string") {
+    return { ok: false, error: "Missing translation or target language" };
+  }
+  await saveLocal(entry, session.user_id);
   if (entry.clip && configured()) {
-    getToken()
+    getToken(false, session.user_id)
       .then((tok) => postUserWordClip(entry.text, entry.clip, tok))
       .catch(() => {});
   }
@@ -978,7 +1128,19 @@ async function saveWord(entry) {
     // A run that started before this tap won't include it; run once more if needed.
     if ((await pendingTotal()) > 0) await flush();
   } catch (_) {
-    return { ok: true, cloud: "queued" };
+    if (!verifyEntry) return { ok: true, cloud: "queued" };
+  }
+  if (verifyEntry) {
+    // A different pending word must not obscure this particular save.
+    const data = await chrome.storage.local.get({ session: null, words: {} });
+    if (!data.session?.owned || data.session.user_id !== session.user_id)
+      return { ok: false, error: "Account changed · Please sign in again" };
+    const row = data.words[storageKeyForWord(entry)];
+    if (!row || row.translation !== entry.translation)
+      return { ok: false, error: "Could not confirm this translation" };
+    if (row.rejected)
+      return { ok: false, error: "WordTap rejected this entry · Edit or retry" };
+    return { ok: true, cloud: pendingOf(row) > 0 ? "queued" : "synced" };
   }
   return { ok: true, cloud: (await pendingTotal()) === 0 ? "synced" : "queued" };
 }
@@ -1004,14 +1166,16 @@ async function fetchCloudWordPages(token) {
 }
 
 async function pullCloudWords() {
-  const token = await getToken().catch(() => null);
+  const { session } = await chrome.storage.local.get("session");
+  if (session?.owned !== true) return;
+  const token = await getToken(false, session.user_id).catch(() => null);
   if (!token) return;
   try {
     const list = await fetchCloudWordPages(token);
     if (Array.isArray(list)) {
-      const { deleted = [] } = await chrome.storage.local.get({ deleted: [] });
       await enqueue(async () => {
-        const words = await readWords();
+        if (!await ownsAccount(session.user_id)) return;
+        const { words = {}, deleted = [] } = await chrome.storage.local.get({ words: {}, deleted: [] });
         for (const item of list) {
           if (!item.text) continue;
           let clean = item.text.replace(/::[a-z]{2,5}$/i, "").trim();
@@ -1086,17 +1250,22 @@ let applyingCloudSettings = false;
 
 async function pullCloudSettings() {
   try {
-    const token = await getToken();
+    const { session } = await chrome.storage.local.get("session");
+    if (session?.owned !== true) return;
+    const token = await getToken(false, session.user_id);
     if (!token || !configured()) return;
     const rows = await request("/rest/v1/user_settings?select=settings", { token });
     const cloud = Array.isArray(rows) && rows[0] && rows[0].settings && typeof rows[0].settings === "object"
       ? rows[0].settings
       : null;
-    if (!cloud) return;
+    if (!cloud || !await ownsAccount(session.user_id)) return;
 
     const patch = {};
     if (typeof cloud.targetLang === "string" && cloud.targetLang) {
       patch.targetLang = cloud.targetLang;
+    }
+    if (["wordtap", "google", "udictionary"].includes(cloud.translationProvider)) {
+      patch.translationProvider = cloud.translationProvider;
     }
     if (typeof cloud.translateSaveMode === "string" && ["manual", "subtitles_only", "auto"].includes(cloud.translateSaveMode)) {
       patch.translateSaveMode = cloud.translateSaveMode;
@@ -1131,6 +1300,9 @@ if (chrome.storage && chrome.storage.onChanged) {
     const patch = {};
     if (changes.targetLang && typeof changes.targetLang.newValue === "string") {
       patch.targetLang = changes.targetLang.newValue;
+    }
+    if (changes.translationProvider && ["wordtap", "google", "udictionary"].includes(changes.translationProvider.newValue)) {
+      patch.translationProvider = changes.translationProvider.newValue;
     }
     if (changes.translateSaveMode && typeof changes.translateSaveMode.newValue === "string") {
       patch.translateSaveMode = changes.translateSaveMode.newValue;
@@ -1298,21 +1470,50 @@ if (chrome.contextMenus?.onClicked) {
   });
 }
 
+// Alarms survive MV3 worker suspension. Retry queued saves even when no popup is open.
+const SYNC_ALARM = "wordtap-reconnect";
+let recovering = null;
+function recoverConnection() {
+  if (!recovering) recovering = doRecoverConnection().finally(() => { recovering = null; });
+  return recovering;
+}
+async function doRecoverConnection() {
+  try {
+    await dropLegacySharedSession();
+    const token = await getToken();
+    if (!token) return;
+    if (await pendingTotal() > 0) await flush();
+  } catch (_) {
+    // Preserve the owned session and pending words during transient failures.
+    // The next alarm or startup will retry.
+  }
+}
+async function ensureReconnectAlarm() {
+  if (!await chrome.alarms.get(SYNC_ALARM)) {
+    await chrome.alarms.create(SYNC_ALARM, { periodInMinutes: 1 });
+  }
+}
+chrome.alarms.onAlarm.addListener(alarm => {
+  if (alarm.name === SYNC_ALARM) void recoverConnection();
+});
 chrome.runtime.onInstalled?.addListener(() => {
   cache.clear();
   chrome.storage.local.remove("tr_cache").catch(() => {});
   setupContextMenus();
-  dropLegacySharedSession().then(() => flush(true)).then(pullCloudWords).catch(() => {});
+  void ensureReconnectAlarm().catch(() => {});
+  void recoverConnection().then(pullCloudWords).catch(() => {});
 });
 
 chrome.runtime.onStartup.addListener(() => {
   setupContextMenus();
-  dropLegacySharedSession().then(() => flush(true)).then(pullCloudWords).catch(() => {});
+  void ensureReconnectAlarm().catch(() => {});
+  void recoverConnection().then(pullCloudWords).catch(() => {});
 });
 
 // Immediate run when background script initializes:
 setupContextMenus();
-dropLegacySharedSession().then(() => flush(true)).then(pullCloudWords).catch(() => {});
+void ensureReconnectAlarm().catch(() => {});
+void recoverConnection().then(pullCloudWords).catch(() => {});
 
 // ── Automatic PDF Redirection to WordTap Reader ───────────────────────────
 const skipRedirectTabs = new Map(); // tabId -> bypass expiry (10s)
@@ -1442,8 +1643,8 @@ async function getAccountStats() {
     const token = await getToken();
     if (!token) return { ok: false };
     const [wordRows, statsRows] = await Promise.all([
-      request("/rest/v1/words?select=next_review,box", { method: "GET", token }).catch(() => []),
-      request("/rest/v1/user_stats?select=streak,xp,daily_goal,today_xp&limit=1", { method: "GET", token }).catch(() => []),
+      request("/rest/v1/words?select=next_review,box", { method: "GET", token }),
+      request("/rest/v1/user_stats?select=streak,xp,daily_goal,today_xp&limit=1", { method: "GET", token }),
     ]);
     const nowMs = Date.now();
     const words = Array.isArray(wordRows) ? wordRows : [];
@@ -1469,10 +1670,15 @@ async function getAccountStats() {
 
 async function deleteCloudWord(text, srcLang = "auto", targetLang = "ar") {
   if (!text) return { ok: true };
-  const clean = text.trim();
+  if (typeof text !== "string") return { ok: false, error: "Invalid word" };
+  const clean = cleanWordText(text);
+  if (!clean) return { ok: false, error: "Invalid word" };
+  const { session } = await chrome.storage.local.get("session");
+  if (session?.owned !== true) return { ok: false, error: "Sign in first" };
 
   // 1. Remove from local words cache and record tombstone
   await enqueue(async () => {
+    if (!await ownsAccount(session.user_id)) throw new HttpError(401, "Account changed");
     const words = await readWords();
     // Delete ALL matching keys in local words map regardless of language prefix
     for (const k of Object.keys(words)) {
@@ -1492,22 +1698,13 @@ async function deleteCloudWord(text, srcLang = "auto", targetLang = "ar") {
   // 2. Delete from Supabase if configured and user is signed in
   if (configured()) {
     try {
-      const token = await getToken();
+      const token = await getToken(false, session.user_id);
       if (token) {
         await request("/rest/v1/rpc/delete_word_by_text", {
           body: { p_text: clean, p_src_lang: srcLang || "auto" },
           token,
         });
-        // Also perform direct delete to catch any tagged entries (e.g., "word::en")
-        const enc = encodeURIComponent(clean);
-        await request("/rest/v1/words?text=ilike." + enc, {
-          method: "DELETE",
-          token,
-        }).catch(() => {});
-        await request("/rest/v1/words?text=ilike." + encodeURIComponent(clean + "::%"), {
-          method: "DELETE",
-          token,
-        }).catch(() => {});
+
       }
     } catch (e) {
       console.warn("Could not delete word from cloud:", e);
@@ -1535,14 +1732,14 @@ const OCR_LANG_MAP = {
 };
 
 async function recognizeTextFromImage(imageBase64, srcLang = "en") {
-  // 1. Try local/configured WordTap server first if reachable (max 3s timeout)
+  // 1. Try local/configured WordTap server first if reachable (allows cold OCR initialization)
   const webUrl = await getWebsiteUrl();
   try {
     const localRes = await fetch(`${webUrl}/api/ocr`, {
       method: "POST",
       headers: { "Content-Type": "application/json" },
       body: JSON.stringify({ image: imageBase64, lang: srcLang }),
-      signal: AbortSignal.timeout(3000),
+      signal: AbortSignal.timeout(29000),
     });
     if (localRes.ok) {
       const data = await localRes.json();
@@ -1602,7 +1799,7 @@ async function recognizeTextFromImage(imageBase64, srcLang = "en") {
 async function processOcrAndTranslate(imageBase64, target = "ar", srcLang = "auto") {
   const extractedText = await Promise.race([
     recognizeTextFromImage(imageBase64, srcLang),
-    new Promise((_, reject) => setTimeout(() => reject(new Error('OCR timeout')), 15000))
+    new Promise((_, reject) => setTimeout(() => reject(new Error('OCR timeout')), 38000))
   ]);
   if (!extractedText) {
     throw new Error("No readable text detected in the selected area.");
@@ -1690,6 +1887,103 @@ chrome.commands.onCommand.addListener(async (command) => {
 // ---------------------------------------------------------------------------
 // Messages from the page script and the popup
 // ---------------------------------------------------------------------------
+// Word-only hints are never returned as contextual translations.
+const pendingTranslations = new Map();
+const pendingHints = new Map();
+let hintTimer;
+
+function saveHints(entries) {
+  for (const [key, value] of entries) {
+    if (value && value.length <= 160) pendingHints.set(key, value);
+  }
+  if (hintTimer || !pendingHints.size) return;
+  hintTimer = setTimeout(async () => {
+    try {
+      const { subtitleHints = {} } = await chrome.storage.local.get({ subtitleHints: {} });
+      for (const [key, value] of pendingHints) {
+        delete subtitleHints[key];
+        subtitleHints[key] = value;
+      }
+      pendingHints.clear();
+      for (const key of Object.keys(subtitleHints).slice(0, -1500)) delete subtitleHints[key];
+      await chrome.storage.local.set({ subtitleHints });
+    } catch (_) {
+      pendingHints.clear();
+    } finally {
+      hintTimer = null;
+      if (pendingHints.size) saveHints([]);
+    }
+  }, 2500);
+}
+
+function sharedTranslation(msg, sender) {
+  const key = JSON.stringify([msg.provider, msg.srcLang, msg.target, msg.text, msg.context]);
+  let pending = pendingTranslations.get(key);
+  if (!pending) {
+    pending = { listeners: [], meaning: "" };
+    // Notify a waiting subtitle tooltip before slower POS and spelling enrichment.
+    const onMeaning = meaning => {
+      pending.meaning = meaning;
+      for (const notify of pending.listeners) notify(meaning);
+    };
+    // A click can join a preload, so both need the same short dictionary deadlines.
+    const subtitle = Boolean(msg.previewToken || msg.preload) && !/\s/.test(msg.text.trim());
+    if (subtitle && msg.preload && msg.provider === "wordtap") {
+      onMeaning.clicked = new Promise(resolve => { pending.promote = resolve; });
+    }
+    pending.task = translate(msg.text, msg.target, msg.srcLang, msg.context, msg.provider, msg.preload === true, onMeaning, false, subtitle)
+      .then(result => ({ ...result, ok: true, translation: result.text }))
+      .finally(() => pendingTranslations.delete(key));
+    pendingTranslations.set(key, pending);
+  }
+  if (msg.previewToken) pending.promote?.();
+  if (msg.previewToken && sender?.tab?.id != null) {
+    const notify = meaning => {
+      chrome.tabs.sendMessage(sender.tab.id, {
+        type: "subtitle:meaning", token: msg.previewToken, meaning,
+      }, { frameId: sender.frameId }).catch(() => {});
+    };
+    pending.listeners.push(notify);
+    if (pending.meaning) notify(pending.meaning);
+  }
+  return pending.task;
+}
+
+function parseHints(output, count) {
+  // Reject merged, dropped or reordered lines instead of shifting meanings.
+  const lines = output.trim().split(/\r?\n/).filter(s => s.trim());
+  if (lines.length !== count) return [];
+  const hints = lines.map((line, i) => {
+    const match = line.trim().match(/^(\d+)[.)]\s*(.+)$/u);
+    return match && Number(match[1]) === i + 1 ? match[2].trim() : "";
+  });
+  return hints.every(h => h && h.length <= 160) ? hints : [];
+}
+
+async function subtitleBatch({ words, srcLang, target, provider }) {
+  if (!Array.isArray(words) || words.length < 2 || words.length > 10 ||
+      !words.every(w => typeof w === "string" && /^[\p{L}\p{M}\p{N}'’-]{1,64}$/u.test(w))) return { ok: false };
+  const text = words.map((w, i) => (i + 1) + ". " + w).join("\n");
+  const signal = AbortSignal.timeout(4500);
+  let output;
+  if (provider === "wordtap") {
+    const url = await getWebsiteUrl();
+    const response = await fetch(url + "/api/translate", {
+      method: "POST", headers: { "Content-Type": "application/json" }, signal,
+      body: JSON.stringify({ text, src: srcLang, target, provider, context: words.join(" "), forceExact: true }),
+    });
+    if (!response.ok) return { ok: false };
+    output = (await response.json()).translation;
+  } else if (provider === "google") {
+    const query = new URLSearchParams({ client: "gtx", sl: srcLang, tl: target, dt: "t", q: text });
+    const response = await fetch("https://translate.googleapis.com/translate_a/single?" + query, { signal });
+    if (!response.ok) return { ok: false };
+    output = (await response.json())[0].map(part => part[0]).join("");
+  }
+  const hints = parseHints(output || "", words.length);
+  return { ok: hints.length === words.length, hints };
+}
+
 chrome.runtime.onMessage.addListener((msg, sender, sendResponse) => {
   if (!msg) return;
 
@@ -1796,6 +2090,11 @@ chrome.runtime.onMessage.addListener((msg, sender, sendResponse) => {
         })
       );
     }
+    case "words:clear-local":
+      return reply(enqueue(async () => {
+        await chrome.storage.local.set({ words: {} });
+        return { ok: true };
+      }));
     case "words:save-batch": {
       if (Array.isArray(msg.words)) {
         return reply(
@@ -1829,13 +2128,13 @@ chrome.runtime.onMessage.addListener((msg, sender, sendResponse) => {
       }
       return reply(Promise.resolve({ ok: false }));
     }
+    case "subtitle:batch":
+      return reply(subtitleBatch(msg));
+    case "subtitle:hints":
+      saveHints(msg.entries);
+      return reply(Promise.resolve({ ok: true }));
     case "translate":
-      return reply(
-        translate(msg.text, msg.target, msg.srcLang, msg.context, msg.provider).then((r) => ({
-          ok: true,
-          ...r,
-        })),
-      );
+      return reply(sharedTranslation(msg, sender));
     case "tts:speak":
       return reply(fetchTtsDataUrl(msg.text, msg.lang));
     case "stats:get":
@@ -1844,14 +2143,16 @@ chrome.runtime.onMessage.addListener((msg, sender, sendResponse) => {
       return reply(getWebsiteUrl().then((url) => ({ ok: true, url })));
     case "open:dashboard":
       return reply(
-        getWebsiteUrl().then((url) => {
+        getWebsiteUrl().then(async url => {
           const q = (msg.word || "").trim();
-          // Open the dashboard; with a word, the dashboard translator translates it automatically.
-          const targetUrl = q ? `${url}/dashboard?q=${encodeURIComponent(q)}` : `${url}/dashboard`;
-          chrome.tabs.create({ url: targetUrl });
-          return { ok: true, url: targetUrl };
+          const target = new URL(url + "/dashboard");
+          if (q) target.searchParams.set("q", q);
+          await chrome.tabs.create({ url: target.href, active: true });
+          return { ok: true, url: target.href };
         }),
       );
+    case "ocr:save":
+      return reply(saveWord(msg.entry, true));
     case "save":
     case "words:save":
       return reply(saveWord(msg.entry));
@@ -1888,3 +2189,4 @@ chrome.runtime.onMessage.addListener((msg, sender, sendResponse) => {
       return false;
   }
 });
+

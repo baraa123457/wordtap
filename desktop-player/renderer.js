@@ -1,8 +1,11 @@
+Warning: truncated output (original token count: 54657)
+Total output lines: 5535
+
 // WordTap VLC Media Player - Core Renderer Script
 (() => {
   const SUPABASE_URL = "https://vjjilwbhvoxfigrokqch.supabase.co";
   const SUPABASE_ANON_KEY = "sb_publishable_YzMg6sNWjpwwfP2T-apa-Q_c3EHVBNa";
-  const WEBSITE_URL = "https://wordtap.vercel.app";
+  const WEBSITE_URL = "https://wordtap.tech";
 
   const ICON_STAR_SVG = '<svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><polygon points="12 2 15.09 8.26 22 9.27 17 14.14 18.18 21.02 12 17.77 5.82 21.02 7 14.14 2 9.27 8.91 8.26 12 2"/></svg>';
   const ICON_CHECK_SVG = '<svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><polyline points="20 6 9 17 4 12"/></svg>';
@@ -99,6 +102,7 @@
   const btnModeAuto = document.getElementById('btn-mode-auto');
   const saveModeHelper = document.getElementById('save-mode-helper');
   const optTargetLang = document.getElementById('opt-target-lang');
+  const optTranslationProvider = document.getElementById('opt-translation-provider');
   const chkPauseOnClick = document.getElementById('chk-pause-on-click');
   const menuItemOptions = document.getElementById('menu-item-options');
 
@@ -198,6 +202,9 @@
   let activeWordData = null;
   let resumeVideoAfterPopover = false;
   let isScrubbing = false;
+  let scrubTarget = 0;
+  let sliderSeekPending = false;
+  let resumeAfterScrub = false;
   let toastTimer = null;
   let userSession = null;
   let systemSuspended = false;
@@ -208,7 +215,47 @@
   let translateSaveMode = 'subtitles_only'; // 'manual' | 'subtitles_only' | 'auto'
   let pauseOnClick = false; // "dont stop the film when i click on word"
   let targetLang = 'ar';
+  let translationProvider = 'google';
+  let sourceLang = 'en';
+  const optSourceLang = document.getElementById('opt-source-lang');
   let popoverHideTimer = null;
+  const offlinePackButton = document.getElementById('btn-offline-pack');
+  const offlinePackStatus = document.getElementById('offline-pack-status');
+  let offlinePackDownloading = false;
+  let offlinePackCheck = 0;
+  let offlineReadyPair = null;
+  async function updateOfflinePackStatus() {
+    if (!offlinePackButton || offlinePackDownloading) return;
+    const check = ++offlinePackCheck;
+    const language = targetLang;
+    const source = sourceLang;
+    offlinePackButton.disabled = true;
+    if (source === 'auto') {
+      offlinePackButton.textContent = 'Download pack';
+      offlinePackStatus.textContent = 'Select a subtitle language to download a pack.';
+      return;
+    }
+    offlinePackButton.textContent = 'Checking…';
+    offlinePackStatus.textContent = 'Checking offline translation for this language pair.';
+    const result = await window.WordTapAPI.offlineStatus(language, source).catch(() => ({ready:false}));
+    if (check !== offlinePackCheck || offlinePackDownloading || language !== targetLang || source !== sourceLang) return;
+    offlineReadyPair = result.ready ? [source, language] : null;
+    offlinePackButton.disabled = result.ready || !navigator.onLine;
+    offlinePackButton.textContent = result.ready ? 'Ready' : 'Download pack';
+    offlinePackStatus.textContent = result.ready ? 'Offline translation ready for this language pair.' : 'Download once while online (Python 3.11 recommended).';
+  }
+  offlinePackButton?.addEventListener('click', async () => {
+    if (offlinePackDownloading || !navigator.onLine) return;
+    offlinePackDownloading = true;
+    offlinePackButton.disabled = true; offlinePackButton.textContent = 'Downloading...';
+    offlinePackStatus.textContent = 'Installing local translation engine and language model. Keep WordTap open.';
+    try {
+      const result = await window.WordTapAPI.installOfflinePack(targetLang, sourceLang);
+      offlinePackStatus.textContent = result.ok ? 'Language pack ready.' : result.error;
+      if (!result.ok) showToast(result.error);
+    } catch { offlinePackStatus.textContent = 'Download failed. Please retry online.'; }
+    finally { offlinePackDownloading = false; updateOfflinePackStatus(); }
+  });
 
   // Persistent client-side translation cache
   const translationCache = new Map();
@@ -221,6 +268,12 @@
       }
     }
   } catch (_) {}
+
+  const { subtitleTokens, isSubtitleWord } = window.WordTapSubtitleTranslation;
+  const translationKey = (text, target, source) => `${translationProvider === 'google' ? '' : translationProvider + '|'}${source}|${target}|${text.trim()}`;
+  function isOfflinePackReady() {
+    return offlineReadyPair?.[0] === sourceLang && offlineReadyPair[1] === targetLang;
+  }
 
   let persistDesktopCacheTimer = null;
   function persistDesktopTranslation(key, val) {
@@ -279,7 +332,7 @@
   let lastSessionSaveTime = 0;
   let activeSavedTime = 0;
 
-  function saveCurrentMediaSession(isSync = false) {
+  function saveCurrentMediaSession(isSync = false, includeSubtitle = isSync) {
     if (!currentFilePath || !window.WordTapAPI) return;
     
     let curTime = 0;
@@ -295,7 +348,7 @@
       fileName: currentMediaTitle,
       subPath: currentSubPath,
       subFileName: currentSubFileName,
-      subContent: currentSubContent,
+      ...(includeSubtitle && { subContent: currentSubContent }),
       subtitleDelayMs: subtitleDelayMs,
       savedTime: curTime
     };
@@ -312,6 +365,9 @@
   }
 
   // Theme Management (Dark Cinema / Daylight Light Mode)
+  const caption = document.getElementById('window-caption');
+  if (window.WordTapAPI?.windowsCaption) caption.hidden = false;
+
   function applyTheme(themeName, showToastFeedback = false) {
     currentTheme = themeName || 'dark';
     let effective = currentTheme;
@@ -320,6 +376,9 @@
       effective = prefersDark ? 'dark' : 'light';
     }
 
+    if (window.WordTapAPI?.windowsCaption) {
+      window.WordTapAPI.setCaptionTheme(effective).catch(console.warn);
+    }
     if (effective === 'light') {
       document.documentElement.setAttribute('data-theme', 'light');
       document.body.classList.add('light-theme');
@@ -387,6 +446,13 @@
     { label: '1:1 (Square)', value: '1/1' },
     { label: 'Fill Window', value: 'fill' }
   ];
+  let videoZoomPercent = 100;
+  function adjustVideoZoom(delta) {
+    videoZoomPercent = delta === 0 ? 100 : Math.min(300, Math.max(100, videoZoomPercent + delta));
+    video.style.scale = String(videoZoomPercent / 100);
+    showToast(`Video zoom: ${videoZoomPercent}%`);
+  }
+
   let currentAspectIndex = 0;
   let currentAspectVal = 'auto';
 
@@ -493,6 +559,16 @@
   let videoGainNode = null;
   let compatibleAudioSourceNode = null;
   let compatibleAudioGainNode = null;
+  let outputLimiter = null;
+
+  // 100% is unity gain; 100–150% is a dedicated 0–12 dB preamp.
+  function volumePreampDb(volume) {
+    return Math.max(0, Math.min(12, (volume - 1) * 24));
+  }
+
+  function volumeGain(volume) {
+    return volume <= 1 ? volume : Math.pow(10, volumePreampDb(volume) / 20);
+  }
 
   function resumeAudioContext() {
     try {
@@ -524,6 +600,13 @@
 
   const isMacPlatform = typeof navigator !== 'undefined' && /Mac|iPhone|iPad|iPod/i.test(navigator.platform || navigator.userAgent || '');
 
+  let equalizerNodes = [];
+  function setEqualizer(values) {
+    ensureAudioNodes(true);
+    if (!equalizerNodes.length) return false;
+    equalizerNodes.forEach((node, i) => node.gain.setTargetAtTime(Math.max(-12, Math.min(12, Number(values[i]) || 0)), audioContext.currentTime, 0.03));
+    return true;
+  }
   function ensureAudioNodes(forceCreate = false) {
     try {
       // On macOS CoreAudio, avoid hijacking <video>/<audio> through Web Audio API
@@ -535,6 +618,16 @@
         const AudioCtx = window.AudioContext || window.webkitAudioContext;
         if (AudioCtx) {
           audioContext = new AudioCtx({ latencyHint: 'playback' });
+          // Control peaks after the preamp rather than clipping boosted dialogue.
+          outputLimiter = audioContext.createDynamicsCompressor();
+          outputLimiter.threshold.value = 0;
+          outputLimiter.knee.value = 0;
+          outputLimiter.ratio.value = 20;
+          outputLimiter.attack.value = 0.003;
+          outputLimiter.release.value = 0.15;
+          outputLimiter.connect(audioContext.destination);
+          equalizerNodes = [100, 300, 1000, 3000, 10000].map(f => { const n = audioContext.createBiquadFilter(); n.type = "peaking"; n.frequency.value = f; n.Q.value = 1; return n; });
+          equalizerNodes.forEach((n, i) => n.connect(equalizerNodes[i + 1] || outputLimiter));
 
           // CRITICAL FOR 5.1 / 7.1 DIALOGUE REPRODUCTION:
           // Ensure the audio destination is explicitly configured for stereo output with speaker downmixing.
@@ -572,7 +665,7 @@
         videoGainNode.channelInterpretation = 'speakers';
 
         videoSourceNode.connect(videoGainNode);
-        videoGainNode.connect(audioContext.destination);
+        videoGainNode.connect(equalizerNodes[0] || outputLimiter || audioContext.destination);
       }
 
       if (audioContext && !compatibleAudioSourceNode && compatibleAudio) {
@@ -584,7 +677,7 @@
         compatibleAudioGainNode.channelInterpretation = 'speakers';
 
         compatibleAudioSourceNode.connect(compatibleAudioGainNode);
-        compatibleAudioGainNode.connect(audioContext.destination);
+        compatibleAudioGainNode.connect(equalizerNodes[0] || outputLimiter || audioContext.destination);
       }
     } catch (e) {
       console.warn('AudioContext / GainNode setup:', e);
@@ -599,6 +692,7 @@
     }
     userVolume = Math.min(1.5, Math.max(0, userVolume));
 
+    if (userVolume > 1) ensureAudioNodes(true);
     const pct = Math.round(userVolume * 100);
     if (volumeSlider) volumeSlider.value = userVolume;
 
@@ -641,7 +735,12 @@
 
     // Direct Native Audio Routing with Gain Amplification up to 150%
     const isMuted = userMuted || userVolume === 0;
-    const targetGain = isMuted ? 0 : userVolume;
+    sendNative('volume',Math.round(userVolume*100));
+    sendNative('mute',isMuted);
+    const targetGain = isMuted ? 0 : volumeGain(userVolume);
+    if (outputLimiter) {
+      outputLimiter.threshold.value = userVolume > 1 ? -2 : 0;
+    }
 
     if (videoGainNode) {
       video.muted = isAudioTranscoded ? true : isMuted;
@@ -705,7 +804,7 @@
   // Active Precision Audio-Video Lip-Sync Engine with Auto-Recovery
   let consecutiveLargeDrift = 0;
   function syncAudioWithVideo() {
-    if (!isAudioTranscoded || !compatibleAudio || !compatibleAudio.src || isScrubbing || liveAudioResyncing || video.seeking) {
+    if (!isAudioTranscoded || !compatibleAudio || !compatibleAudio.src || isScrubbing || sliderSeekPending || liveAudioResyncing || video.seeking) {
       consecutiveLargeDrift = 0;
       return;
     }
@@ -727,12 +826,13 @@
     const currentVideoTime = video.currentTime;
     const drift = currentVideoTime - currentAudioTime; // Positive: video ahead. Negative: audio ahead.
 
-    if (Math.abs(drift) > 1.2) {
+    if (Math.abs(drift) > 1.2 && currentVideoTime >= audioDelayMs / 1000) {
       consecutiveLargeDrift++;
       if (consecutiveLargeDrift >= 3) {
         consecutiveLargeDrift = 0;
-        video.currentTime = Math.max(0, currentAudioTime);
         compatibleAudio.playbackRate = video.playbackRate;
+        holdForSeek(true);
+        startLiveAudioStream(currentVideoTime, activeAudioTrackIndex, true);
       }
     } else if (Math.abs(drift) > 0.4) {
       consecutiveLargeDrift = 0;
@@ -754,12 +854,23 @@
 
   function adjustAudioDelay(deltaMs) {
     audioDelayMs += deltaMs;
+    sendNative('audio-delay',audioDelayMs/1000);
     const sign = audioDelayMs > 0 ? '+' : '';
     showToast(`Audio delay: ${sign}${audioDelayMs} ms`);
     syncAudioWithVideo();
   }
 
   function togglePlay() {
+    if (sliderSeekPending || (liveAudioResyncing && resumeAfterScrub)) {
+      resumeAfterScrub = !resumeAfterScrub;
+      if (!resumeAfterScrub && !sliderSeekPending) {
+        ++liveStreamSeq;
+        liveAudioResyncing = false;
+        compatibleAudio.pause();
+        compatibleAudio.removeAttribute('src');
+      }
+      return;
+    }
     if (wordPopover && wordPopover.classList.contains('visible')) {
       closePopover(true);
       return;
@@ -778,7 +889,6 @@
           if (Math.abs(video.currentTime - currentAudioTime) > 0.4) {
             startLiveAudioStream(video.currentTime);
           } else {
-            video.currentTime = Math.max(0, currentAudioTime);
             compatibleAudio.play().catch(() => {});
             video.play().catch(() => {});
           }
@@ -800,22 +910,14 @@
     updateVolumeDisplay();
     if (currentCue) {
       const target = Math.max(0, currentCue.start + (subtitleDelayMs / 1000));
-      video.currentTime = target;
-      if (isAudioTranscoded && currentFilePath) {
-        startLiveAudioStream(target);
-      }
-      video.play().catch(() => {});
+      seekPlayback(target, true);
       showToast('Replaying line');
     } else if (cues.length > 0) {
       const cur = video.currentTime - (subtitleDelayMs / 1000);
       const prevCue = cues.findLast(c => c.start <= cur);
       if (prevCue) {
         const target = Math.max(0, prevCue.start + (subtitleDelayMs / 1000));
-        video.currentTime = target;
-        if (isAudioTranscoded && currentFilePath) {
-          startLiveAudioStream(target);
-        }
-        video.play().catch(() => {});
+        seekPlayback(target, true);
         showToast('Replaying line');
       }
     }
@@ -912,7 +1014,17 @@
 
     // Paste Sign-In Key Handlers (Fallback for strict browser sandboxes)
     async function handlePasteKeyPrompt() {
-      const raw = prompt('Paste your WordTap Sign-In Key from the web browser:');
+      const raw = await new Promise(resolve => {
+        const dialog = document.createElement('dialog');
+        dialog.style.cssText = 'width:min(420px,90vw);padding:24px;border:1px solid #555;border-radius:14px;background:#171a2f;color:#fff;z-index:999999';
+        const title = document.createElement('h2'); title.textContent = 'Paste sign-in key';
+        const input = document.createElement('textarea'); input.placeholder = 'Paste your one-time key from WordTap Web'; input.rows = 4; input.style.cssText = 'width:100%;margin:12px 0;padding:10px;color:inherit;background:#242741;border:1px solid #777;border-radius:8px;resize:vertical';
+        const confirm = document.createElement('button'); confirm.textContent = 'Connect'; confirm.type = 'button'; confirm.className = 'btn-google-signin';
+        const cancel = document.createElement('button'); cancel.textContent = 'Cancel'; cancel.type = 'button'; cancel.style.cssText = 'margin-top:12px;color:inherit;background:transparent;border:0;cursor:pointer';
+        let result = null; confirm.onclick = () => { result = input.value; dialog.close(); }; cancel.onclick = () => dialog.close();
+        dialog.addEventListener('close', () => { input.value = ''; dialog.remove(); resolve(result); }, {once:true});
+        dialog.append(title,input,confirm,cancel); document.body.append(dialog); dialog.showModal(); input.focus();
+      });
       if (!raw || !raw.trim()) return;
       try {
         if (!window.WordTapAPI || !window.WordTapAPI.importSessionKey) {
@@ -963,6 +1075,7 @@
         e.stopPropagation();
         hideLoginGate();
         updateAccountUI();
+        localPlayback = true;
         showToast('Running in Offline Mode');
       });
     }
@@ -1067,6 +1180,9 @@
 
     if (optTargetLang) {
       optTargetLang.value = targetLang || 'ar';
+      if (optSourceLang) optSourceLang.value = sourceLang;
+      if (optTranslationProvider) optTranslationProvider.value = translationProvider;
+      updateOfflinePackStatus();
     }
 
     if (chkPauseOnClick) {
@@ -1156,8 +1272,12 @@
       if (config && typeof config.pauseOnClick === 'boolean') {
         pauseOnClick = config.pauseOnClick;
       }
+      if (config && typeof config.sourceLang === 'string' && Array.from(optSourceLang?.options || []).some(o => o.value === config.sourceLang)) sourceLang = config.sourceLang;
       if (config && config.targetLang) {
         targetLang = config.targetLang;
+      }
+      if (config && ['wordtap', 'google', 'udictionary'].includes(config.translationProvider)) {
+        translationProvider = config.translationProvider;
       }
       if (config && typeof config.volume === 'number' && config.volume > 0.05 && config.volume <= 1.5) {
         userVolume = config.volume;
@@ -1196,15 +1316,7 @@
         try {
           const initFile = await window.WordTapAPI.getInitialFile();
           if (initFile && initFile.fileUrl) {
-            playVideoFile(
-              initFile.fileUrl,
-              initFile.fileName,
-              initFile.subContent,
-              initFile.filePath,
-              initFile.subtitleDelayMs || 0,
-              initFile.savedTime || 0,
-              initFile.subFile
-            );
+            playMediaPayload(initFile);
             hideLoginGate();
             if (initFile.isRestoredSession) {
               const timeFormatted = formatTime(initFile.savedTime || 0);
@@ -1267,2202 +1379,7 @@
     document.documentElement.style.setProperty('--sub-bg-color', bgColor);
     document.documentElement.style.setProperty('--sub-bg-padding', padding);
 
-    const fontDisplayName = getFontDisplayName(subFontFamily);
-    const menuFontText = document.getElementById('menu-font-text');
-    if (menuFontText) {
-      menuFontText.textContent = `Font Type: ${fontDisplayName}`;
-    }
-    const menuSizeText = document.getElementById('menu-size-text');
-    if (menuSizeText) {
-      menuSizeText.textContent = `Font Size: ${subCustomSize}px`;
-    }
-
-    // Update active checkmarks in Font Family flyout submenu
-    const fontItems = document.querySelectorAll('.sub-font-item');
-    fontItems.forEach(item => {
-      const f = item.getAttribute('data-font');
-      const key = item.getAttribute('data-font-key');
-      const isActive = f === subFontFamily || (key && subFontFamily && (
-        subFontFamily.toLowerCase().startsWith(key.toLowerCase() + ',') ||
-        subFontFamily.toLowerCase().startsWith('"' + key.toLowerCase())
-      ));
-      item.classList.toggle('active', !!isActive);
-    });
-
-    // Update active checkmarks in Font Size flyout submenu
-    const sizeItems = document.querySelectorAll('.sub-size-item');
-    sizeItems.forEach(item => {
-      const sz = parseInt(item.getAttribute('data-size'), 10);
-      item.classList.toggle('active', sz === subCustomSize);
-    });
-
-    syncSubStyleModalUI();
-  }
-
-  const availableFonts = [
-    { name: 'Arial (Classic Cinema)', family: 'Arial, "Trebuchet MS", sans-serif' },
-    { name: 'Trebuchet MS (Rounded)', family: '"Trebuchet MS", Arial, sans-serif' },
-    { name: 'Segoe UI (Windows System)', family: '"Segoe UI", Tahoma, sans-serif' },
-    { name: 'Roboto / Inter (Modern Sans)', family: 'Roboto, Inter, -apple-system, sans-serif' },
-    { name: 'Verdana (Wide Legibility)', family: 'Verdana, Geneva, sans-serif' },
-    { name: 'Tahoma (Clean Compact)', family: 'Tahoma, Arial, sans-serif' },
-    { name: 'Impact (Heavy Cinema)', family: 'Impact, "Arial Black", sans-serif' },
-    { name: 'Cairo (Arabic & English)', family: 'Cairo, "Segoe UI", Arial, sans-serif' },
-    { name: 'Georgia (Serif)', family: 'Georgia, "Times New Roman", serif' },
-    { name: 'Courier New (Monospace)', family: '"Courier New", Consolas, monospace' }
-  ];
-
-  function getFontDisplayName(family) {
-    if (!family) return 'Arial (Classic Cinema)';
-    const found = availableFonts.find(f => f.family === family || family.toLowerCase().includes(f.name.split(' ')[0].toLowerCase()));
-    if (found) return found.name;
-    return family.split(',')[0].replace(/['"]/g, '').trim();
-  }
-
-  function cycleSubFont() {
-    let currentIdx = availableFonts.findIndex(f => f.family === subFontFamily || subFontFamily.includes(f.name.split(' ')[0]));
-    if (currentIdx === -1) currentIdx = 0;
-    const nextIdx = (currentIdx + 1) % availableFonts.length;
-    subFontFamily = availableFonts[nextIdx].family;
-    saveSubtitleAppearance(true);
-  }
-
-  function saveSubtitleAppearance(showNotification = false) {
-    applySubtitleAppearance();
-    const subPatch = {
-      subCustomSize,
-      subFontFamily,
-      subTextColor,
-      subBgStyle,
-      subFontWeight,
-      subBottomOffset
-    };
-    if (window.WordTapAPI && window.WordTapAPI.saveConfig) {
-      window.WordTapAPI.saveConfig(subPatch);
-    }
-    if (typeof saveCloudSettings === 'function') {
-      saveCloudSettings(subPatch);
-    }
-    if (showNotification) {
-      const fontName = getFontDisplayName(subFontFamily);
-      showToast(`Subtitle: ${subCustomSize}px | ${fontName}`);
-    }
-  }
-
-  function applySubSize(index) {
-    if (index >= 0 && index < subSizes.length) {
-      subCustomSize = subSizes[index].size || 28;
-      saveSubtitleAppearance(false);
-    }
-  }
-
-  function cycleSubSize() {
-    const presetSizes = [22, 28, 31, 36, 44];
-    const currentIdx = presetSizes.indexOf(subCustomSize);
-    const nextIdx = (currentIdx + 1) % presetSizes.length;
-    subCustomSize = presetSizes[nextIdx];
-    saveSubtitleAppearance(true);
-  }
-
-  function adjustSubCustomSize(delta) {
-    subCustomSize = Math.max(14, Math.min(72, subCustomSize + delta));
-    saveSubtitleAppearance(true);
-  }
-
-  function syncSubStyleModalUI() {
-    if (!subtitleStyleModal) return;
-    if (subSelectFont) subSelectFont.value = subFontFamily;
-    if (subSizeSlider) subSizeSlider.value = subCustomSize;
-    if (subSizeInput) subSizeInput.value = subCustomSize;
-    if (subOffsetSlider) subOffsetSlider.value = Math.max(0, Math.min(600, subBottomOffset));
-    if (subOffsetInput) subOffsetInput.value = subBottomOffset;
-    if (subOffsetValue) subOffsetValue.textContent = `${subBottomOffset}px`;
-
-    // Size preset buttons
-    document.querySelectorAll('.sub-preset-btn').forEach(btn => {
-      const sz = parseInt(btn.getAttribute('data-size'), 10);
-      btn.classList.toggle('active', sz === subCustomSize);
-    });
-
-    // Position offset presets buttons
-    document.querySelectorAll('.sub-offset-preset-btn').forEach(btn => {
-      const off = parseInt(btn.getAttribute('data-offset'), 10);
-      btn.classList.toggle('active', off === subBottomOffset);
-    });
-
-    // Color pills & custom wrap highlight
-    let matchedPreset = false;
-    document.querySelectorAll('.sub-color-pill').forEach(pill => {
-      const col = pill.getAttribute('data-color');
-      const isMatch = col && col.toLowerCase() === subTextColor.toLowerCase();
-      pill.classList.toggle('active', isMatch);
-      if (isMatch) matchedPreset = true;
-    });
-    if (subCustomColor) subCustomColor.value = subTextColor;
-    const customColorWrap = document.querySelector('.custom-color-picker-wrap');
-    if (customColorWrap) {
-      customColorWrap.classList.toggle('active', !matchedPreset);
-    }
-
-    // Background control buttons
-    if (subBgStyleControl) {
-      subBgStyleControl.querySelectorAll('.segment-btn').forEach(btn => {
-        btn.classList.toggle('active', btn.getAttribute('data-bg') === subBgStyle);
-      });
-    }
-
-    // Weight control buttons
-    if (subWeightControl) {
-      subWeightControl.querySelectorAll('.segment-btn').forEach(btn => {
-        btn.classList.toggle('active', btn.getAttribute('data-weight') === subFontWeight);
-      });
-    }
-  }
-
-  function openSubtitleStyleModal() {
-    closeAllMenus();
-    if (subtitleStyleModal) {
-      syncSubStyleModalUI();
-      subtitleStyleModal.classList.add('open');
-    }
-  }
-
-  function closeSubtitleStyleModal() {
-    if (subtitleStyleModal) {
-      subtitleStyleModal.classList.remove('open');
-    }
-  }
-
-  // Subtitle Parsing (.srt, .vtt)
-  function parseSRTTimestamp(str) {
-    const parts = str.trim().split(':');
-    if (parts.length < 3) return 0;
-    const hours = parseFloat(parts[0]);
-    const minutes = parseFloat(parts[1]);
-    const secParts = parts[2].replace(',', '.').split('.');
-    const seconds = parseFloat(secParts[0]);
-    const ms = secParts[1] ? parseFloat(secParts[1]) : 0;
-    return hours * 3600 + minutes * 60 + seconds + (ms / 1000);
-  }
-
-  function parseSubtitles(rawText) {
-    const clean = rawText.replace(/\r\n/g, '\n').replace(/\r/g, '\n');
-    const blocks = clean.split(/\n\s*\n/);
-    const parsed = [];
-
-    for (const block of blocks) {
-      const lines = block.split('\n').map(l => l.trim()).filter(Boolean);
-      if (lines.length < 2) continue;
-
-      let timeLineIdx = -1;
-      for (let i = 0; i < lines.length; i++) {
-        if (lines[i].includes('-->')) {
-          timeLineIdx = i;
-          break;
-        }
-      }
-
-      if (timeLineIdx === -1) continue;
-
-      const timeParts = lines[timeLineIdx].split('-->');
-      const start = parseSRTTimestamp(timeParts[0]);
-      const end = parseSRTTimestamp(timeParts[1]);
-
-      const textLines = lines.slice(timeLineIdx + 1);
-      const text = textLines
-        .join(' ')
-        .replace(/<[^>]+>/g, '')
-        .replace(/\{[^\}]+\}/g, '')
-        .trim();
-
-      if (text && end > start) {
-        parsed.push({
-          start,
-          end,
-          text
-        });
-      }
-    }
-
-    return parsed.sort((a, b) => a.start - b.start);
-  }
-
-  // Load Subtitles
-  function loadSubtitles(content, label = 'Subtitle loaded', subFilePath = null, preserveSync = false) {
-    if (!preserveSync) {
-      subtitleDelayMs = 0;
-      updateSyncDelayUI();
-    }
-    cues = parseSubtitles(content);
-    currentSubContent = content;
-    if (subFilePath) currentSubPath = subFilePath;
-    currentSubFileName = label;
-    saveCurrentMediaSession();
-    showToast(`Subtitles: ${cues.length} lines loaded`);
-  }
-
-  // Interactive Subtitle Rendering on Screen + Ctrl/Cmd-Hold Multi-Word Selection
-  let multiSelectIndices = [];
-  let multiSelectCue = null;
-  let isMultiDragging = false;
-  let multiAnchorIdx = -1;
-  let shiftAnchorIdx = -1; // for Shift+click range selection
-  let suppressNextMultiClick = false;
-
-  function applyMultiSelectHighlight() {
-    if (!subtitleContainer) return;
-    const selectedSet = new Set(multiSelectIndices);
-    subtitleContainer.querySelectorAll('.wt-word').forEach(el => {
-      const idx = parseInt(el.dataset.idx, 10);
-      el.classList.toggle('selected-multi', selectedSet.has(idx));
-    });
-  }
-
-  function commitMultiWordSelection() {
-    if (!multiSelectIndices.length || !multiSelectCue || !subtitleContainer) {
-      multiSelectIndices = [];
-      multiSelectCue = null;
-      isMultiDragging = false;
-      multiAnchorIdx = -1;
-      shiftAnchorIdx = -1;
-      applyMultiSelectHighlight();
-      return;
-    }
-
-    const sorted = Array.from(new Set(multiSelectIndices)).sort((a, b) => a - b);
-    const wordEls = Array.from(subtitleContainer.querySelectorAll('.wt-word'));
-    const chosenEls = sorted.map(i => wordEls[i]).filter(Boolean);
-    const cueToUse = multiSelectCue;
-
-    multiSelectIndices = [];
-    multiSelectCue = null;
-    isMultiDragging = false;
-    multiAnchorIdx = -1;
-    shiftAnchorIdx = -1;
-    // Clear shift-anchor highlight
-    subtitleContainer.querySelectorAll('.shift-anchor').forEach(el => el.classList.remove('shift-anchor'));
-    applyMultiSelectHighlight();
-
-    if (chosenEls.length === 0) return;
-    const phrase = chosenEls.map(el => el.dataset.raw || el.textContent || '').join(' ').replace(/\s+/g, ' ').trim();
-    if (!phrase) return;
-    const anchorEl = chosenEls[Math.floor(chosenEls.length / 2)] || chosenEls[0];
-    onWordClick(anchorEl, cueToUse, chosenEls.length > 1 ? phrase : null);
-  }
-
-  window.addEventListener('keyup', (e) => {
-    if (e.key === 'Control' || e.key === 'Meta') {
-      if (multiSelectIndices.length > 0) {
-        commitMultiWordSelection();
-      }
-      isMultiDragging = false;
-    }
-  });
-
-  window.addEventListener('mouseup', () => {
-    if (isMultiDragging) {
-      isMultiDragging = false;
-      suppressNextMultiClick = true;
-      setTimeout(() => { suppressNextMultiClick = false; }, 80);
-    }
-  });
-
-  window.addEventListener('blur', () => {
-    if (multiSelectIndices.length > 0) {
-      commitMultiWordSelection();
-    }
-    isMultiDragging = false;
-  });
-
-  function renderSubtitle(cue) {
-    if (!subtitlesVisible || !cue) {
-      subtitleContainer.innerHTML = '';
-      multiSelectIndices = [];
-      multiSelectCue = null;
-      return;
-    }
-
-    const tokens = cue.text.match(/([a-zA-Z0-9]+(?:'[a-zA-Z0-9]+)?|[^\s\w]+|\s+)/g) || [cue.text];
-    
-    let html = '<div class="subtitle-line">';
-    let wordIdx = 0;
-    for (const tok of tokens) {
-      if (/^[a-zA-Z0-9]+(?:'[a-zA-Z0-9]+)?$/.test(tok)) {
-        const cleanWord = tok.toLowerCase();
-        html += `<span class="wt-word" data-idx="${wordIdx}" data-word="${cleanWord}" data-raw="${tok}">${tok}</span>`;
-        wordIdx++;
-      } else {
-        html += `<span class="wt-punct">${tok}</span>`;
-      }
-    }
-    html += '</div>';
-
-    subtitleContainer.innerHTML = html;
-
-    const wordElements = subtitleContainer.querySelectorAll('.wt-word');
-    wordElements.forEach(el => {
-      const idx = parseInt(el.dataset.idx, 10);
-
-      el.addEventListener('mousedown', (e) => {
-        if (!(e.ctrlKey || e.metaKey) || e.button !== 0) return;
-        e.preventDefault();
-        e.stopPropagation();
-        if (multiSelectCue !== cue) {
-          multiSelectIndices = [];
-          multiSelectCue = cue;
-        }
-        isMultiDragging = true;
-        multiAnchorIdx = idx;
-        if (!multiSelectIndices.includes(idx)) {
-          multiSelectIndices.push(idx);
-        }
-        applyMultiSelectHighlight();
-      });
-
-      el.addEventListener('mouseenter', (e) => {
-        if (!isMultiDragging || !(e.ctrlKey || e.metaKey) || multiAnchorIdx < 0) return;
-        const start = Math.min(multiAnchorIdx, idx);
-        const end = Math.max(multiAnchorIdx, idx);
-        const range = [];
-        for (let i = start; i <= end; i++) range.push(i);
-        multiSelectIndices = range;
-        multiSelectCue = cue;
-        applyMultiSelectHighlight();
-      });
-
-      el.addEventListener('click', (e) => {
-        e.stopPropagation();
-        if (suppressNextMultiClick) {
-          suppressNextMultiClick = false;
-          return;
-        }
-        // Shift+click: range selection between anchor and current word
-        if (e.shiftKey) {
-          e.preventDefault();
-          if (multiSelectCue !== cue) {
-            multiSelectIndices = [];
-            multiSelectCue = cue;
-            shiftAnchorIdx = -1;
-            // Clear any old shift-anchor highlight
-            if (subtitleContainer) {
-              subtitleContainer.querySelectorAll('.shift-anchor').forEach(el2 => el2.classList.remove('shift-anchor'));
-            }
-          }
-          if (shiftAnchorIdx < 0) {
-            // First Shift+click: set anchor
-            shiftAnchorIdx = idx;
-            multiSelectIndices = [idx];
-            el.classList.add('shift-anchor');
-          } else {
-            // Second Shift+click: fill range from anchor to here
-            const start = Math.min(shiftAnchorIdx, idx);
-            const end = Math.max(shiftAnchorIdx, idx);
-            multiSelectIndices = [];
-            for (let i = start; i <= end; i++) multiSelectIndices.push(i);
-            applyMultiSelectHighlight();
-            commitMultiWordSelection();
-            shiftAnchorIdx = -1;
-          }
-          applyMultiSelectHighlight();
-          return;
-        }
-        if (e.ctrlKey || e.metaKey) {
-          if (multiSelectCue !== cue) {
-            multiSelectIndices = [];
-            multiSelectCue = cue;
-          }
-          if (!multiSelectIndices.includes(idx)) {
-            multiSelectIndices.push(idx);
-          }
-          applyMultiSelectHighlight();
-          return;
-        }
-        onWordClick(el, cue);
-      });
-    });
-
-    prefetchCueWords(cue);
-  }
-
-  // Lookahead Pre-fetching for Active Cue Words (0ms Instant Translation Experience)
-  const prefetchedSet = new Set();
-  function prefetchCueWords(cue) {
-    if (!cue || !cue.text) return;
-    const words = (cue.text.match(/[a-zA-Z0-9]+(?:'[a-zA-Z0-9]+)?/g) || [])
-      .map(w => w.toLowerCase())
-      .filter(w => w.length > 2);
-
-    const langToUse = currentTargetLang || 'ar';
-    const uniqueUncached = Array.from(new Set(words)).filter(
-      w => !translationCache.has(`${langToUse}:${w}`) && !prefetchedSet.has(`${langToUse}:${w}`)
-    ).slice(0, 4);
-
-    if (uniqueUncached.length === 0) return;
-
-    for (const word of uniqueUncached) {
-      prefetchedSet.add(`${langToUse}:${word}`);
-      setTimeout(async () => {
-        try {
-          const res = await fetch(
-            `https://translate.googleapis.com/translate_a/single?client=gtx&sl=auto&tl=${encodeURIComponent(langToUse)}&dt=t&dt=bd&q=${encodeURIComponent(word)}`,
-            { signal: AbortSignal.timeout(2000) }
-          );
-          if (res.ok) {
-            const data = await res.json();
-            if (data && data[0] && data[0][0] && data[0][0][0]) {
-              const tr = data[0][0][0];
-              const p = (data[1] && data[1][0] && data[1][0][0]) || 'word';
-              const alts = (data[1] && data[1][0] && Array.isArray(data[1][0][1])) ? data[1][0][1].slice(0, 4) : [];
-              saveToCache(`${langToUse}:${word}`, {
-                translation: tr,
-                pos: p,
-                alternatives: alts,
-                timestamp: Date.now()
-              });
-            }
-          }
-        } catch (_) {}
-      }, 60);
-    }
-  }
-
-  // Schedule popover dismiss timer (default 850ms = 0.85s, paused while hovered or when video is paused)
-  const AUTO_CLOSE_DELAY_MS = 850;
-
-  function updatePopoverFooter() {
-    if (!popoverFooterText) return;
-    if (video && video.paused) {
-      popoverFooterText.innerHTML = 'Paused • Press <strong>Space</strong> or <strong>Esc</strong> to resume video';
-    } else {
-      popoverFooterText.innerHTML = 'Hover to keep open • Auto-closes in 0.85s';
-    }
-  }
-
-  function schedulePopoverClose(delayMs = AUTO_CLOSE_DELAY_MS) {
-    clearTimeout(popoverHideTimer);
-    if (!wordPopover) return;
-    updatePopoverFooter();
-    // When video is paused, do NOT auto-close! Keep open for studying/reading.
-    if (video && video.paused) {
-      return;
-    }
-    // When hovered, do not close
-    if (wordPopover.dataset.hovered) {
-      return;
-    }
-    popoverHideTimer = setTimeout(() => {
-      closePopover(false);
-    }, delayMs);
-  }
-
-  // Word Click Handler - Options Respecting & Extension Match
-  async function onWordClick(element, cue, overridePhrase = null) {
-    // Film pause behavior: only pause if user enabled "pauseOnClick" (default: false -> film does NOT stop)
-    if (pauseOnClick) {
-      if (!video.paused) {
-        video.pause();
-        resumeVideoAfterPopover = true;
-      } else {
-        resumeVideoAfterPopover = false;
-      }
-    } else {
-      resumeVideoAfterPopover = false;
-    }
-
-    const rawWord = overridePhrase ? overridePhrase : element.dataset.raw;
-    const cleanWord = overridePhrase ? overridePhrase.toLowerCase() : element.dataset.word;
-    const contextSentence = cue.text;
-
-    activeWordData = {
-      word: cleanWord,
-      cleanWord: cleanWord,
-      rawWord: rawWord,
-      contextSentence: contextSentence,
-      translation: '',
-      pos: overridePhrase ? 'phrase' : 'word'
-    };
-
-    popoverWordText.textContent = rawWord;
-    popoverWordPos.textContent = '...';
-    popoverTranslationAr.textContent = 'جاري الترجمة...';
-    const escapedRaw = rawWord.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
-    const highlightRegex = overridePhrase
-      ? new RegExp(escapedRaw, 'i')
-      : new RegExp(`\\b(${escapedRaw})\\b`, 'i');
-    popoverContextBox.innerHTML = contextSentence.replace(
-      highlightRegex,
-      '<strong class="popover-context-keyword">$&</strong>'
-    );
-
-    const isAlreadySaved = savedWords.some(w => (w.text || '').toLowerCase() === cleanWord.toLowerCase());
-    if (isAlreadySaved) {
-      popoverBtnSave.classList.add('saved');
-      popoverBtnSave.innerHTML = `${ICON_CHECK_SVG}<span>Saved to WordTap</span>`;
-    } else {
-      popoverBtnSave.classList.remove('saved');
-      popoverBtnSave.innerHTML = `${ICON_STAR_SVG}<span>Save to WordTap</span>`;
-    }
-
-    clearTimeout(popoverHideTimer);
-    updatePopoverFooter();
-
-    // Precise placement above subtitle line: never cover the subtitle text!
-    const rect = element.getBoundingClientRect();
-    const subLine = element.closest('.subtitle-line') || element;
-    const subLineRect = subLine.getBoundingClientRect();
-    const popoverWidth = 320;
-    const wrapper = document.getElementById('video-wrapper');
-    const wrapperRect = wrapper ? wrapper.getBoundingClientRect() : { left: 0, top: 0, width: window.innerWidth, height: window.innerHeight, bottom: window.innerHeight };
-
-    let left = (rect.left - wrapperRect.left) + (rect.width / 2) - (popoverWidth / 2);
-    if (left < 16) left = 16;
-    if (left + popoverWidth > wrapperRect.width - 16) left = wrapperRect.width - popoverWidth - 16;
-
-    const clearance = 18; // 18px generous air gap directly above the subtitle text
-    const bottomOffset = (wrapperRect.bottom - subLineRect.top) + clearance;
-
-    // In the standard case (subtitles at bottom/lower half), anchor by bottom so it expands upward without covering subtitles
-    if (subLineRect.top > wrapperRect.top + 260) {
-      wordPopover.style.top = 'auto';
-      wordPopover.style.bottom = `${bottomOffset}px`;
-    } else {
-      // Subtitles are near the very top of the screen; place below
-      wordPopover.style.bottom = 'auto';
-      wordPopover.style.top = `${(subLineRect.bottom - wrapperRect.top) + clearance}px`;
-    }
-
-    wordPopover.style.left = `${left}px`;
-    wordPopover.classList.add('visible');
-
-    // DO NOT auto-speak the English word - user requested silence on click.
-    // Pronunciation is available on demand by clicking the speaker icon button.
-
-    const langToUse = targetLang || 'ar';
-    const cacheKey = `${langToUse}|${cleanWord.toLowerCase()}`;
-
-    // Tier 1: Check in-memory & persistent translation cache (0ms lookup, 0 API calls)
-    if (translationCache.has(cacheKey)) {
-      const cached = translationCache.get(cacheKey);
-      activeWordData.translation = cached.translation || '';
-      activeWordData.pos = cached.pos || 'word';
-      popoverTranslationAr.textContent = cached.translation || '—';
-      popoverWordPos.textContent = cached.pos || 'word';
-
-      const willAutoSave = (translateSaveMode === 'auto' || translateSaveMode === 'subtitles_only');
-      if (willAutoSave && !isAlreadySaved) {
-        saveActiveWord(true);
-      }
-      schedulePopoverClose(AUTO_CLOSE_DELAY_MS);
-      return;
-    }
-
-    // Tier 2: Multi-client rotation with automatic failover
-    const clients = ['dict-chrome-ex', 'gtx', 'webapp'];
-    let translation = '';
-    let pos = 'word';
-    let fetchSuccess = false;
-
-    for (const client of clients) {
-      try {
-        const res = await fetch(
-          `https://translate.googleapis.com/translate_a/single?client=${client}&sl=auto&tl=${encodeURIComponent(langToUse)}&dt=t&dt=bd&dt=qca&dt=at&q=${encodeURIComponent(cleanWord)}`,
-          { signal: AbortSignal.timeout(1800) }
-        );
-        if (res.ok) {
-          const data = await res.json();
-          if (data && data[0] && data[0][0] && data[0][0][0]) {
-            translation = data[0][0][0];
-          }
-          if (data && data[1] && data[1][0] && data[1][0][0]) {
-            pos = data[1][0][0];
-          }
-          fetchSuccess = true;
-          break;
-        }
-        if (res.status === 429) {
-          console.warn(`Desktop translate client ${client} returned 429, trying next client.`);
-        }
-      } catch (err) {
-        console.warn(`Desktop translate client ${client} error:`, err);
-      }
-    }
-
-    // Tier 3: If direct endpoints failed, fall back to WordTap Web API gateway
-    if (!fetchSuccess) {
-      try {
-        const fbRes = await fetch('https://wordtap.app/api/translate', {
-          method: 'POST',
-          headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify({
-            text: cleanWord,
-            target: langToUse,
-            src: 'auto',
-            context: activeWordData.contextSentence || '',
-          }),
-        });
-        if (fbRes.ok) {
-          const fbData = await fbRes.json();
-          if (fbData && fbData.translation) {
-            translation = fbData.translation;
-            pos = fbData.primaryPartOfSpeech || 'word';
-            fetchSuccess = true;
-          }
-        }
-      } catch (_) {}
-    }
-
-    if (fetchSuccess && translation) {
-      activeWordData.translation = translation;
-      activeWordData.pos = pos;
-      popoverTranslationAr.textContent = translation || '—';
-      popoverWordPos.textContent = pos;
-      persistDesktopTranslation(cacheKey, { translation, pos });
-
-      // Auto-save logic: if 'subtitles_only' or 'auto' mode is active, auto-save to WordTap!
-      const willAutoSave = (translateSaveMode === 'auto' || translateSaveMode === 'subtitles_only');
-      if (willAutoSave && !isAlreadySaved) {
-        saveActiveWord(true);
-      }
-    } else {
-      popoverTranslationAr.textContent = 'تعذر الاتصال بالترجمة';
-    }
-
-    schedulePopoverClose(AUTO_CLOSE_DELAY_MS);
-  }
-
-  // Audio Pronunciation
-  function speakWord(text) {
-    if (!text) return;
-    try {
-      if ('speechSynthesis' in window) {
-        window.speechSynthesis.cancel();
-        const utterance = new SpeechSynthesisUtterance(text);
-        utterance.lang = 'en-US';
-        utterance.rate = 2.0;
-        window.speechSynthesis.speak(utterance);
-      } else {
-        const audio = new Audio(`https://translate.googleapis.com/translate_tts?ie=UTF-8&client=tw-ob&tl=en&q=${encodeURIComponent(text)}`);
-        audio.play().catch(() => {});
-      }
-    } catch (err) {
-      console.warn('TTS error:', err);
-    }
-  }
-
-  // Close Popover
-  function closePopover(resume = false) {
-    clearTimeout(popoverHideTimer);
-    delete wordPopover.dataset.hovered;
-    if (wordPopover.classList.contains('visible')) {
-      wordPopover.classList.remove('visible');
-      activeWordData = null;
-      if (resume && resumeVideoAfterPopover) {
-        video.play().catch(() => {});
-      }
-    }
-    resetControlsTimeout();
-  }
-
-  // Auth Token Manager with Automatic Refresh
-  let tokenRefreshPromise = null;
-
-  async function getValidToken(force = false) {
-    if (!userSession) return null;
-    if (userSession.owned !== true) {
-     // Never refresh a session shared with the website: rotating its refresh token here
-     // would silently sign the website out. Require a fresh, desktop-owned sign-in.
-     userSession = null;
-     if (window.WordTapAPI && window.WordTapAPI.saveConfig) {
-     await window.WordTapAPI.saveConfig({ session: null });
-     }
-     updateAccountUI();
-     showLoginGate();
-     return null;
-    }
-    const now = Math.floor(Date.now() / 1000);
-
-    if (!force && userSession.access_token && userSession.expires_at && (userSession.expires_at - 60 > now)) {
-      return userSession.access_token;
-    }
-
-    if (userSession.refresh_token) {
-      if (!tokenRefreshPromise) {
-        tokenRefreshPromise = (async () => {
-          try {
-            const res = await fetch(`${SUPABASE_URL}/auth/v1/token?grant_type=refresh_token`, {
-              method: 'POST',
-              headers: {
-                apikey: SUPABASE_ANON_KEY,
-                'Content-Type': 'application/json'
-              },
-              body: JSON.stringify({ refresh_token: userSession.refresh_token })
-            });
-
-            if (res.ok) {
-              const data = await res.json();
-              userSession.access_token = data.access_token;
-              userSession.refresh_token = data.refresh_token;
-              userSession.expires_at = Math.floor(Date.now() / 1000) + (data.expires_in || 3600);
-              connectionIssue = null;
-              if (window.WordTapAPI && window.WordTapAPI.saveConfig) {
-                await window.WordTapAPI.saveConfig({ session: userSession });
-              }
-              updateAccountUI();
-              return userSession.access_token;
-            } else {
-              console.warn('Refresh token rejected:', res.status);
-              if (res.status === 400 || res.status === 401 || res.status === 403) {
-                connectionIssue = 'auth_expired';
-              } else if (res.status === 429 || res.status >= 500) {
-                connectionIssue = 'suspended';
-              }
-              updateAccountUI();
-              return null;
-            }
-          } catch (e) {
-            console.warn('Error refreshing token:', e);
-            connectionIssue = 'offline';
-            updateAccountUI();
-            return null;
-          } finally {
-            tokenRefreshPromise = null;
-          }
-        })();
-      }
-      return await tokenRefreshPromise;
-    }
-
-    return userSession.access_token;
-  }
-
-  // Save or Toggle Word Handler
-  async function saveActiveWord(isAuto = false) {
-    if (!activeWordData) return;
-    const targetWord = (activeWordData.cleanWord || activeWordData.word || '').trim();
-    if (!targetWord) return;
-
-    const isAlreadySaved = savedWords.some(w => (w.text || '').trim().toLowerCase() === targetWord.toLowerCase());
-    if (!isAuto && isAlreadySaved) {
-      // Toggle off / delete word
-      await deleteWordEntry(targetWord);
-      popoverBtnSave.classList.remove('saved');
-      popoverBtnSave.innerHTML = `${ICON_STAR_SVG}<span>Save to WordTap</span>`;
-      return;
-    }
-
-    if (!isAuto) {
-      popoverBtnSave.innerHTML = '<span>Saving...</span>';
-    }
-
-    const entry = {
-      text: targetWord,
-      translation: activeWordData.translation || '',
-      sentence: activeWordData.contextSentence || '',
-      title: currentMediaTitle !== 'No media loaded' ? currentMediaTitle : 'WordTap VLC Video',
-      lang: targetLang || 'ar',
-      src: 'en',
-      createdAt: new Date().toISOString(),
-      synced: false
-    };
-
-    await window.WordTapAPI.saveWord(entry);
-    await refreshSavedWordsCount();
-
-    if (userSession && !systemSuspended && navigator.onLine !== false) {
-      try {
-        const ok = await syncWordToSupabase(entry);
-        if (ok) {
-          entry.synced = true;
-          await window.WordTapAPI.saveWord(entry);
-        }
-      } catch (err) {
-        console.warn('Supabase sync background fail (queued locally):', err);
-      }
-    }
-
-    popoverBtnSave.classList.add('saved');
-    popoverBtnSave.innerHTML = `${ICON_CHECK_SVG}<span>Saved to WordTap</span>`;
-    if (!isAuto) {
-      showToast(`Saved: "${entry.text}"`);
-    }
-  }
-
-  async function syncWordToSupabase(entry) {
-    if (systemSuspended) return false;
-    if (typeof navigator !== 'undefined' && navigator.onLine === false) {
-      connectionIssue = 'offline';
-      updateAccountUI();
-      return false;
-    }
-
-    let token = await getValidToken();
-    if (!token) return false;
-
-    const sentence = entry.sentence || '';
-    const title = entry.title || '';
-    const titleContext = sentence ? `"${sentence}" — ${title}` : title;
-
-    const payload = {
-      p_text: entry.text,
-      p_translation: entry.translation || '',
-      p_src_lang: entry.src || 'en',
-      p_target_lang: entry.lang || 'ar',
-      p_source_title: titleContext,
-      p_source_url: 'wordtap-vlc-player',
-      p_times: entry.count || 1,
-      p_sentence: sentence
-    };
-
-    let res;
-    try {
-      res = await fetch(`${SUPABASE_URL}/rest/v1/rpc/save_word`, {
-        method: 'POST',
-        headers: {
-          apikey: SUPABASE_ANON_KEY,
-          Authorization: `Bearer ${token}`,
-          'Content-Type': 'application/json'
-        },
-        body: JSON.stringify(payload)
-      });
-    } catch (err) {
-      connectionIssue = 'offline';
-      updateAccountUI();
-      throw err;
-    }
-
-    if (res.status === 401) {
-      token = await getValidToken(true);
-      if (token) {
-        try {
-          res = await fetch(`${SUPABASE_URL}/rest/v1/rpc/save_word`, {
-            method: 'POST',
-            headers: {
-              apikey: SUPABASE_ANON_KEY,
-              Authorization: `Bearer ${token}`,
-              'Content-Type': 'application/json'
-            },
-            body: JSON.stringify(payload)
-          });
-        } catch (err) {
-          connectionIssue = 'offline';
-          updateAccountUI();
-          throw err;
-        }
-      }
-    }
-
-    if (!res.ok) {
-      if (res.status === 429 || res.status >= 500) {
-        connectionIssue = 'suspended';
-        updateAccountUI();
-      } else if (res.status === 401 || res.status === 403) {
-        connectionIssue = 'auth_expired';
-        updateAccountUI();
-      }
-      const errText = await res.text();
-      throw new Error(`Sync failed: HTTP ${res.status}: ${errText}`);
-    }
-
-    if (connectionIssue !== null) {
-      connectionIssue = null;
-      updateAccountUI();
-    }
-
-    return true;
-  }
-
-  async function refreshSavedWordsCount() {
-    try {
-      savedWords = await window.WordTapAPI.getSavedWords();
-      savedWordsCount.textContent = `${savedWords.length} Word${savedWords.length === 1 ? '' : 's'}`;
-    } catch {}
-  }
-
-  // Account / Sync Management
-  function getConnectionStatus() {
-    const isSignedIn = Boolean(userSession && userSession.email && userSession.access_token);
-    if (typeof navigator !== 'undefined' && navigator.onLine === false) {
-      return {
-        state: 'disconnected',
-        title: 'No network connection',
-        subtitle: 'No network — saved offline'
-      };
-    }
-    if (connectionIssue === 'offline') {
-      return {
-        state: 'disconnected',
-        title: 'No network connection',
-        subtitle: 'No network — saved offline'
-      };
-    }
-    if (!isSignedIn) {
-      return {
-        state: 'disconnected',
-        title: 'Disconnected — Sign in to sync',
-        subtitle: 'Disconnected'
-      };
-    }
-    if (connectionIssue === 'auth_expired') {
-      return {
-        state: 'disconnected',
-        title: 'Session expired — Sign in again',
-        subtitle: 'Session expired — sign in again'
-      };
-    }
-    if (systemSuspended || connectionIssue === 'suspended') {
-      return {
-        state: 'suspended',
-        title: systemSuspended ? 'Sync suspended (system sleep)' : 'Sync suspended',
-        subtitle: 'Sync suspended — saved locally'
-      };
-    }
-    return {
-      state: 'connected',
-      title: 'Connected — Synced to WordTap Cloud',
-      subtitle: 'Synced to WordTap Cloud'
-    };
-  }
-
-  function applyStatusClasses(el, state, includeOnlineClass = false) {
-    if (!el) return;
-    el.classList.remove('status-connected', 'status-suspended', 'status-disconnected', 'online');
-    el.classList.add(`status-${state}`);
-    if (includeOnlineClass && state === 'connected') {
-      el.classList.add('online');
-    }
-  }
-
-  function updateAccountUI() {
-    const status = getConnectionStatus();
-    applyStatusClasses(accountStatusDot, status.state, true);
-    applyStatusClasses(accountAvatarDot, status.state, false);
-    if (btnAccount) btnAccount.title = status.title;
-    if (accountAvatarDot) accountAvatarDot.title = status.title;
-
-    if (userSession && userSession.email) {
-      accountLabel.textContent = userSession.email.split('@')[0];
-      accountLoggedOutView.style.display = 'none';
-      accountLoggedInView.style.display = 'block';
-      accountUserEmail.textContent = userSession.email;
-      const avatarEl = document.getElementById('account-user-avatar');
-      if (avatarEl) {
-        avatarEl.textContent = (userSession.email[0] || 'U').toUpperCase();
-      }
-      if (accountSyncSubtitle) {
-        applyStatusClasses(accountSyncSubtitle, status.state, false);
-      }
-      if (accountSyncText) {
-        accountSyncText.textContent = status.subtitle;
-      }
-      if (accountSyncIcon) {
-        if (status.state === 'connected') {
-          accountSyncIcon.innerHTML = '<polyline points="20 6 9 17 4 12"></polyline>';
-        } else if (status.state === 'suspended') {
-          accountSyncIcon.innerHTML = '<line x1="10" y1="6" x2="10" y2="18"></line><line x1="14" y1="6" x2="14" y2="18"></line>';
-        } else {
-          accountSyncIcon.innerHTML = '<line x1="18" y1="6" x2="6" y2="18"></line><line x1="6" y1="6" x2="18" y2="18"></line>';
-        }
-      }
-      if (btnAuthReconnect) {
-        btnAuthReconnect.style.display = status.state === 'connected' ? 'none' : 'inline-flex';
-      }
-    } else {
-      accountLabel.textContent = 'WordTap Sync';
-      accountLoggedOutView.style.display = 'block';
-      accountLoggedInView.style.display = 'none';
-    }
-  }
-
-  async function checkConnectionHealth(force = false) {
-    if (typeof navigator !== 'undefined' && navigator.onLine === false) {
-      connectionIssue = 'offline';
-      updateAccountUI();
-      return 'disconnected';
-    }
-    if (!userSession || !userSession.email || !userSession.access_token) {
-      connectionIssue = null;
-      updateAccountUI();
-      return 'disconnected';
-    }
-    if (systemSuspended) {
-      updateAccountUI();
-      return 'suspended';
-    }
-
-    const nowMs = Date.now();
-    if (!force && connectionCheckPromise) return await connectionCheckPromise;
-    if (!force && nowMs - lastConnectionCheckAt < 10000) {
-      return getConnectionStatus().state;
-    }
-
-    connectionCheckPromise = (async () => {
-      const controller = new AbortController();
-      const timeoutId = setTimeout(() => controller.abort(), 6000);
-      try {
-        lastConnectionCheckAt = Date.now();
-        let token = await getValidToken();
-        if (!token) {
-          updateAccountUI();
-          return getConnectionStatus().state;
-        }
-
-        let res = await fetch(`${SUPABASE_URL}/auth/v1/user`, {
-          method: 'GET',
-          headers: {
-            apikey: SUPABASE_ANON_KEY,
-            Authorization: `Bearer ${token}`
-          },
-          signal: controller.signal
-        });
-
-        if (res.status === 401 || res.status === 403) {
-          token = await getValidToken(true);
-          if (token) {
-            res = await fetch(`${SUPABASE_URL}/auth/v1/user`, {
-              method: 'GET',
-              headers: {
-                apikey: SUPABASE_ANON_KEY,
-                Authorization: `Bearer ${token}`
-              },
-              signal: controller.signal
-            });
-          }
-        }
-
-        if (res.ok) {
-          connectionIssue = null;
-        } else if (res.status === 401 || res.status === 403) {
-          connectionIssue = 'auth_expired';
-        } else if (res.status === 429 || res.status >= 500) {
-          connectionIssue = 'suspended';
-        } else {
-          connectionIssue = 'offline';
-        }
-      } catch (_err) {
-        connectionIssue = 'offline';
-      } finally {
-        clearTimeout(timeoutId);
-        connectionCheckPromise = null;
-        updateAccountUI();
-      }
-      return getConnectionStatus().state;
-    })();
-
-    return await connectionCheckPromise;
-  }
-
-  async function handleSignIn() {
-    const email = authEmailInput.value.trim();
-    const password = authPasswordInput.value;
-    if (!email || !password) {
-      showToast('Please enter email and password');
-      return;
-    }
-
-    btnAuthSignin.textContent = 'Signing in...';
-    try {
-      const res = await fetch(`${SUPABASE_URL}/auth/v1/token?grant_type=password`, {
-        method: 'POST',
-        headers: {
-          apikey: SUPABASE_ANON_KEY,
-          Authorization: `Bearer ${SUPABASE_ANON_KEY}`,
-          'Content-Type': 'application/json'
-        },
-        body: JSON.stringify({ email, password })
-      });
-
-      const data = await res.json();
-      if (!res.ok) {
-        throw new Error(data.error_description || data.msg || 'Sign in failed');
-      }
-
-      userSession = {
-        access_token: data.access_token,
-        refresh_token: data.refresh_token,
-        expires_at: data.expires_at || Math.floor(Date.now() / 1000) + (data.expires_in || 3600),
-        email: data.user ? data.user.email : email,
-        user_id: data.user ? data.user.id : '',
-        // Signed in inside the desktop app: never shared with the website.
-        owned: true,
-      };
-      connectionIssue = null;
-
-      await window.WordTapAPI.saveConfig({ session: userSession });
-      updateAccountUI();
-      accountModal.classList.remove('open');
-      showToast(`Connected as ${userSession.email}`);
-      pushPendingOfflineWords();
-    } catch (err) {
-      alert(`Sign in error: ${err.message}`);
-    } finally {
-      btnAuthSignin.textContent = 'Sign In';
-    }
-  }
-
-  async function handleSignOut() {
-    userSession = null;
-    connectionIssue = null;
-    await window.WordTapAPI.saveConfig({ session: null });
-    updateAccountUI();
-    accountModal.classList.remove('open');
-    showLoginGate();
-    showToast('Signed out');
-  }
-
-  let pendingCloudSettingsPatch = {};
-  let cloudSettingsDebounceTimer = null;
-  let lastCloudSettingsSyncAt = 0;
-
-  function saveCloudSettings(patch) {
-    if (!patch || typeof patch !== 'object') return;
-    if (!userSession || !userSession.access_token || systemSuspended) return;
-    if (typeof navigator !== 'undefined' && navigator.onLine === false) return;
-
-    Object.assign(pendingCloudSettingsPatch, patch);
-    if (cloudSettingsDebounceTimer) clearTimeout(cloudSettingsDebounceTimer);
-    cloudSettingsDebounceTimer = setTimeout(async () => {
-      cloudSettingsDebounceTimer = null;
-      const toSend = { ...pendingCloudSettingsPatch };
-      pendingCloudSettingsPatch = {};
-      if (Object.keys(toSend).length === 0) return;
-      try {
-        let token = await getValidToken();
-        if (!token) return;
-        let res = await fetch(`${SUPABASE_URL}/rest/v1/rpc/upsert_user_settings`, {
-          method: 'POST',
-          headers: {
-            apikey: SUPABASE_ANON_KEY,
-            Authorization: `Bearer ${token}`,
-            'Content-Type': 'application/json'
-          },
-          body: JSON.stringify({ p_settings: toSend })
-        });
-        if (res.status === 401) {
-          token = await getValidToken(true);
-          if (token) {
-            await fetch(`${SUPABASE_URL}/rest/v1/rpc/upsert_user_settings`, {
-              method: 'POST',
-              headers: {
-                apikey: SUPABASE_ANON_KEY,
-                Authorization: `Bearer ${token}`,
-                'Content-Type': 'application/json'
-              },
-              body: JSON.stringify({ p_settings: toSend })
-            });
-          }
-        }
-      } catch (err) {
-        console.warn('Cloud settings save warning:', err);
-      }
-    }, 400);
-  }
-
-  async function syncSettingsFromCloud(force = false) {
-    if (!userSession || !userSession.access_token || systemSuspended) return;
-    if (typeof navigator !== 'undefined' && navigator.onLine === false) return;
-    const nowMs = Date.now();
-    if (!force && nowMs - lastCloudSettingsSyncAt < 12000) return;
-    lastCloudSettingsSyncAt = nowMs;
-
-    try {
-      let token = await getValidToken();
-      if (!token) return;
-      let res = await fetch(`${SUPABASE_URL}/rest/v1/user_settings?select=settings`, {
-        method: 'GET',
-        headers: {
-          apikey: SUPABASE_ANON_KEY,
-          Authorization: `Bearer ${token}`
-        }
-      });
-      if (res.status === 401) {
-        token = await getValidToken(true);
-        if (!token) return;
-        res = await fetch(`${SUPABASE_URL}/rest/v1/user_settings?select=settings`, {
-          method: 'GET',
-          headers: {
-            apikey: SUPABASE_ANON_KEY,
-            Authorization: `Bearer ${token}`
-          }
-        });
-      }
-      if (!res.ok) return;
-      const rows = await res.json().catch(() => []);
-      const cloud = (Array.isArray(rows) && rows[0] && rows[0].settings && typeof rows[0].settings === 'object')
-        ? rows[0].settings
-        : null;
-      if (!cloud) return;
-
-      const localPatch = {};
-      let subChanged = false;
-      let optsChanged = false;
-
-      if (typeof cloud.subCustomSize === 'number' && cloud.subCustomSize >= 14 && cloud.subCustomSize <= 72 && cloud.subCustomSize !== subCustomSize) {
-        subCustomSize = cloud.subCustomSize;
-        localPatch.subCustomSize = subCustomSize;
-        subChanged = true;
-      }
-      if (typeof cloud.subFontFamily === 'string' && cloud.subFontFamily && cloud.subFontFamily !== subFontFamily) {
-        subFontFamily = cloud.subFontFamily;
-        localPatch.subFontFamily = subFontFamily;
-        subChanged = true;
-      }
-      if (typeof cloud.subTextColor === 'string' && cloud.subTextColor && cloud.subTextColor !== subTextColor) {
-        subTextColor = cloud.subTextColor;
-        localPatch.subTextColor = subTextColor;
-        subChanged = true;
-      }
-      if (typeof cloud.subBgStyle === 'string' && ['none', 'translucent', 'solid'].includes(cloud.subBgStyle) && cloud.subBgStyle !== subBgStyle) {
-        subBgStyle = cloud.subBgStyle;
-        localPatch.subBgStyle = subBgStyle;
-        subChanged = true;
-      }
-      if (typeof cloud.subFontWeight === 'string' && ['400', '700'].includes(cloud.subFontWeight) && cloud.subFontWeight !== subFontWeight) {
-        subFontWeight = cloud.subFontWeight;
-        localPatch.subFontWeight = subFontWeight;
-        subChanged = true;
-      }
-      if (typeof cloud.subBottomOffset === 'number' && cloud.subBottomOffset !== subBottomOffset) {
-        subBottomOffset = cloud.subBottomOffset;
-        localPatch.subBottomOffset = subBottomOffset;
-        subChanged = true;
-      }
-      if (typeof cloud.translateSaveMode === 'string' && ['manual', 'subtitles_only', 'auto'].includes(cloud.translateSaveMode) && cloud.translateSaveMode !== translateSaveMode) {
-        translateSaveMode = cloud.translateSaveMode;
-        localPatch.translateSaveMode = translateSaveMode;
-        optsChanged = true;
-      }
-      if (typeof cloud.targetLang === 'string' && cloud.targetLang && cloud.targetLang !== targetLang) {
-        targetLang = cloud.targetLang;
-        localPatch.targetLang = targetLang;
-        optsChanged = true;
-      }
-      if (typeof cloud.pauseOnClick === 'boolean' && cloud.pauseOnClick !== pauseOnClick) {
-        pauseOnClick = cloud.pauseOnClick;
-        localPatch.pauseOnClick = pauseOnClick;
-        optsChanged = true;
-      }
-      if (typeof cloud.theme === 'string' && ['light', 'dark', 'system'].includes(cloud.theme) && cloud.theme !== currentTheme) {
-        applyTheme(cloud.theme, false);
-      }
-      if (typeof cloud.volume === 'number' && cloud.volume > 0.05 && cloud.volume <= 1.5 && Math.abs(cloud.volume - userVolume) > 0.01) {
-        userVolume = cloud.volume;
-        localPatch.volume = userVolume;
-        updateVolumeDisplay();
-      }
-
-      if (subChanged) {
-        applySubtitleAppearance();
-        syncSubStyleModalUI();
-      }
-      if (optsChanged) {
-        syncOptionsUI();
-      }
-      if (Object.keys(localPatch).length > 0 && window.WordTapAPI && window.WordTapAPI.saveConfig) {
-        window.WordTapAPI.saveConfig(localPatch);
-      }
-    } catch (err) {
-      console.warn('Cloud settings pull warning:', err);
-    }
-  }
-
-  async function pushPendingOfflineWords() {
-    if (!userSession || systemSuspended) return;
-    syncSettingsFromCloud(false);
-    if (typeof navigator !== 'undefined' && navigator.onLine === false) {
-      connectionIssue = 'offline';
-      updateAccountUI();
-      return;
-    }
-    const token = await getValidToken();
-    if (!token) return;
-
-    const words = await window.WordTapAPI.getSavedWords();
-    if (!words || words.length === 0) return;
-
-    const unsynced = words.filter(w => !w.synced);
-    if (unsynced.length === 0) return;
-
-    showToast(`Syncing ${unsynced.length} words to website...`);
-    let syncedAny = false;
-    for (const w of unsynced) {
-      try {
-        const ok = await syncWordToSupabase(w);
-        if (ok) {
-          w.synced = true;
-          await window.WordTapAPI.saveWord(w);
-          syncedAny = true;
-        }
-      } catch (err) {
-        console.warn('Sync word failed:', w.text, err);
-      }
-    }
-    if (syncedAny) {
-      showToast('All words synced to website');
-    }
-  }
-
-  function escapeHtml(str) {
-    if (!str) return '';
-    return String(str)
-      .replace(/&/g, '&amp;')
-      .replace(/</g, '&lt;')
-      .replace(/>/g, '&gt;')
-      .replace(/"/g, '&quot;')
-      .replace(/'/g, '&#39;');
-  }
-
-  async function syncDeleteToSupabase(wordText) {
-    let token = await getValidToken();
-    if (!token) return false;
-
-    const payload = {
-      p_text: wordText,
-      p_src_lang: 'auto'
-    };
-
-    try {
-      let res = await fetch(`${SUPABASE_URL}/rest/v1/rpc/delete_word_by_text`, {
-        method: 'POST',
-        headers: {
-          apikey: SUPABASE_ANON_KEY,
-          Authorization: `Bearer ${token}`,
-          'Content-Type': 'application/json'
-        },
-        body: JSON.stringify(payload)
-      });
-
-      if (res.status === 401) {
-        token = await getValidToken(true);
-        if (token) {
-          res = await fetch(`${SUPABASE_URL}/rest/v1/rpc/delete_word_by_text`, {
-            method: 'POST',
-            headers: {
-              apikey: SUPABASE_ANON_KEY,
-              Authorization: `Bearer ${token}`,
-              'Content-Type': 'application/json'
-            },
-            body: JSON.stringify(payload)
-          });
-        }
-      }
-
-      // Also ensure deletion from words table directly
-      await fetch(`${SUPABASE_URL}/rest/v1/words?text=ilike.${encodeURIComponent(wordText)}`, {
-        method: 'DELETE',
-        headers: {
-          apikey: SUPABASE_ANON_KEY,
-          Authorization: `Bearer ${token}`
-        }
-      }).catch(() => {});
-
-      return true;
-    } catch (err) {
-      console.warn('Sync delete to Supabase error:', err);
-      return false;
-    }
-  }
-
-  async function syncUpdateToSupabase(oldText, updatedEntry) {
-    if (systemSuspended) return false;
-    if (typeof navigator !== 'undefined' && navigator.onLine === false) {
-      connectionIssue = 'offline';
-      updateAccountUI();
-      return false;
-    }
-
-    let token = await getValidToken();
-    if (!token) return false;
-
-    const sentence = updatedEntry.sentence || '';
-    const title = updatedEntry.title || '';
-    const titleContext = sentence ? `"${sentence}" — ${title}` : title;
-    const patchPayload = {
-      text: updatedEntry.text,
-      translation: updatedEntry.translation || '',
-      sentence,
-      source_title: titleContext
-    };
-
-    const runPatch = async (authToken) => fetch(
-      `${SUPABASE_URL}/rest/v1/words?text=ilike.${encodeURIComponent(oldText)}`,
-      {
-        method: 'PATCH',
-        headers: {
-          apikey: SUPABASE_ANON_KEY,
-          Authorization: `Bearer ${authToken}`,
-          'Content-Type': 'application/json',
-          Prefer: 'return=representation'
-        },
-        body: JSON.stringify(patchPayload)
-      }
-    );
-
-    let res;
-    try {
-      res = await runPatch(token);
-      if (res.status === 401) {
-        token = await getValidToken(true);
-        if (token) res = await runPatch(token);
-      }
-    } catch (err) {
-      connectionIssue = 'offline';
-      updateAccountUI();
-      throw err;
-    }
-
-    if (res && res.ok) {
-      const updatedRows = await res.json().catch(() => []);
-      if (Array.isArray(updatedRows) && updatedRows.length > 0) {
-        if (connectionIssue !== null) {
-          connectionIssue = null;
-          updateAccountUI();
-        }
-        return true;
-      }
-      // Fallback if word didn't exist yet on Supabase or text case changed cleanly
-      if (oldText.toLowerCase() !== updatedEntry.text.toLowerCase()) {
-        await syncDeleteToSupabase(oldText);
-      }
-      return await syncWordToSupabase(updatedEntry);
-    }
-
-    if (res && (res.status === 429 || res.status >= 500)) {
-      connectionIssue = 'suspended';
-      updateAccountUI();
-    } else if (res && (res.status === 401 || res.status === 403)) {
-      connectionIssue = 'auth_expired';
-      updateAccountUI();
-    }
-    return false;
-  }
-
-  async function updateWordEntry(oldText, nextText, nextTranslation, nextSentence) {
-    const prevClean = (oldText || '').trim();
-    const newClean = (nextText || '').trim();
-    const newTrans = (nextTranslation || '').trim();
-    const newSent = (nextSentence || '').trim();
-    if (!prevClean || !newClean || !newTrans) return false;
-
-    const existing = savedWords.find(w => (w.text || '').trim().toLowerCase() === prevClean.toLowerCase());
-    if (!existing) return false;
-
-    const updatedEntry = {
-      ...existing,
-      text: newClean,
-      translation: newTrans,
-      sentence: newSent,
-      synced: false
-    };
-
-    try {
-      if (window.WordTapAPI && window.WordTapAPI.updateSavedWord) {
-        await window.WordTapAPI.updateSavedWord(prevClean, {
-          text: newClean,
-          translation: newTrans,
-          sentence: newSent,
-          synced: false
-        });
-      }
-      await refreshSavedWordsCount();
-
-      if (userSession && !systemSuspended && navigator.onLine !== false) {
-        try {
-          const synced = await syncUpdateToSupabase(prevClean, updatedEntry);
-          if (synced && window.WordTapAPI && window.WordTapAPI.updateSavedWord) {
-            await window.WordTapAPI.updateSavedWord(newClean, { synced: true });
-            await refreshSavedWordsCount();
-          }
-        } catch (err) {
-          console.warn('Supabase update sync warning (queued locally):', err);
-        }
-      }
-
-      showToast(`Updated "${newClean}"`);
-      return true;
-    } catch (err) {
-      console.error('Failed to update word:', err);
-      showToast(`Failed to update "${prevClean}"`);
-      return false;
-    }
-  }
-
-  async function deleteWordEntry(wordText) {
-    if (!wordText) return false;
-    const clean = wordText.trim();
-    try {
-      if (window.WordTapAPI && window.WordTapAPI.deleteSavedWord) {
-        await window.WordTapAPI.deleteSavedWord(clean);
-      }
-      savedWords = savedWords.filter(w => (w.text || '').trim().toLowerCase() !== clean.toLowerCase());
-      if (savedWordsCount) {
-        savedWordsCount.textContent = `${savedWords.length} Word${savedWords.length === 1 ? '' : 's'}`;
-      }
-
-      if (userSession) {
-        syncDeleteToSupabase(clean).catch(err => console.warn('Supabase delete sync warning:', err));
-      }
-
-      if (activeWordData && (activeWordData.cleanWord || '').toLowerCase() === clean.toLowerCase()) {
-        if (popoverBtnSave) {
-          popoverBtnSave.classList.remove('saved');
-          popoverBtnSave.innerHTML = `${ICON_STAR_SVG}<span>Save to WordTap</span>`;
-        }
-      }
-
-      showToast(`Deleted "${clean}"`);
-      return true;
-    } catch (err) {
-      console.error('Failed to delete word:', err);
-      showToast(`Failed to delete "${clean}"`);
-      return false;
-    }
-  }
-
-  // Load Saved Words Modal
-  let editingSavedWordKey = null;
-
-  function openSavedWordsModal() {
-    editingSavedWordKey = null;
-    renderSavedWordsList();
-    if (savedWordsModal) {
-      savedWordsModal.classList.add('open');
-    }
-  }
-
-  function renderSavedWordsList() {
-    if (!savedWordsListContainer) return;
-    if (savedWords.length === 0) {
-      savedWordsListContainer.innerHTML = `
-        <div style="color:var(--text-secondary); text-align:center; padding:28px 12px; font-size:13px; line-height:1.5;">
-          No words saved yet.<br>
-          <span style="font-size:11.5px; color:var(--text-dim); margin-top:4px; display:inline-block;">Click any subtitle word during video playback to save it!</span>
-        </div>`;
-      return;
-    }
-
-    let html = '';
-    for (const w of savedWords) {
-      const rawText = (w.text || '').trim();
-      const text = escapeHtml(rawText);
-      const trans = escapeHtml(w.translation || '');
-      const sentence = escapeHtml(w.sentence || '');
-      const isEditing = editingSavedWordKey && editingSavedWordKey.toLowerCase() === rawText.toLowerCase();
-
-      html += `
-        <div class="saved-word-row" data-word="${text}">
-          <div class="saved-word-main">
-            <span class="saved-word-title">${text}</span>
-            <div class="saved-word-right">
-              <span class="saved-word-ar" dir="auto">${trans}</span>
-              <button type="button" class="btn-edit-saved-word${isEditing ? ' active' : ''}" data-word="${text}" title="Edit word" aria-label="Edit ${text}">
-                <svg width="13.5" height="13.5" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
-                  <path d="M12 20h9"></path>
-                  <path d="M16.5 3.5a2.121 2.121 0 0 1 3 3L7 19l-4 1 1-4 12.5-12.5z"></path>
-                </svg>
-              </button>
-              <button type="button" class="btn-delete-saved-word" data-word="${text}" title="Delete word" aria-label="Delete ${text}">
-                <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
-                  <polyline points="3 6 5 6 21 6"></polyline>
-                  <path d="M19 6v14a2 2 0 0 1-2 2H7a2 2 0 0 1-2-2V6m3 0V4a2 2 0 0 1 2-2h4a2 2 0 0 1 2 2v2"></path>
-                  <line x1="10" y1="11" x2="10" y2="17"></line>
-                  <line x1="14" y1="11" x2="14" y2="17"></line>
-                </svg>
-              </button>
-            </div>
-          </div>
-          ${isEditing ? `
-          <div class="saved-word-edit-panel">
-            <div class="saved-word-edit-grid">
-              <div class="saved-word-edit-field">
-                <label class="saved-word-edit-label">Word</label>
-                <input type="text" class="saved-word-edit-input js-edit-word" value="${text}" dir="auto" />
-              </div>
-              <div class="saved-word-edit-field">
-                <label class="saved-word-edit-label">Translation</label>
-                <input type="text" class="saved-word-edit-input js-edit-trans" value="${trans}" dir="auto" />
-              </div>
-            </div>
-            <div class="saved-word-edit-field">
-              <label class="saved-word-edit-label">Context Sentence</label>
-              <input type="text" class="saved-word-edit-input js-edit-sentence" value="${sentence}" placeholder="Optional subtitle context" dir="auto" />
-            </div>
-            <div class="saved-word-edit-actions">
-              <button type="button" class="saved-word-edit-cancel">Cancel</button>
-              <button type="button" class="saved-word-edit-save">Save Changes</button>
-            </div>
-          </div>` : ''}
-        </div>
-      `;
-    }
-    savedWordsListContainer.innerHTML = html;
-
-    // Focus translation or word input when inline edit opens
-    if (editingSavedWordKey) {
-      const activeInput = savedWordsListContainer.querySelector('.js-edit-trans');
-      if (activeInput) {
-        activeInput.focus();
-        activeInput.select();
-      }
-    }
-
-    // Attach edit toggle handlers
-    savedWordsListContainer.querySelectorAll('.btn-edit-saved-word').forEach(btn => {
-      btn.addEventListener('click', (e) => {
-        e.stopPropagation();
-        const word = btn.getAttribute('data-word') || '';
-        if (!word) return;
-        editingSavedWordKey = (editingSavedWordKey && editingSavedWordKey.toLowerCase() === word.toLowerCase())
-          ? null
-          : word;
-        renderSavedWordsList();
-      });
-    });
-
-    // Attach inline edit Cancel / Save / keyboard handlers
-    const editPanel = savedWordsListContainer.querySelector('.saved-word-edit-panel');
-    if (editPanel) {
-      const wordInput = editPanel.querySelector('.js-edit-word');
-      const transInput = editPanel.querySelector('.js-edit-trans');
-      const sentenceInput = editPanel.querySelector('.js-edit-sentence');
-      const cancelBtn = editPanel.querySelector('.saved-word-edit-cancel');
-      const saveBtn = editPanel.querySelector('.saved-word-edit-save');
-
-      const syncSaveDisabled = () => {
-        if (saveBtn) {
-          saveBtn.disabled = !wordInput.value.trim() || !transInput.value.trim();
-        }
-      };
-
-      const submitEdit = async () => {
-        if (!editingSavedWordKey) return;
-        const nextWord = wordInput.value.trim();
-        const nextTrans = transInput.value.trim();
-        const nextSent = sentenceInput ? sentenceInput.value.trim() : '';
-        if (!nextWord || !nextTrans) return;
-        if (saveBtn) {
-          saveBtn.disabled = true;
-          saveBtn.textContent = 'Saving...';
-        }
-        const prevKey = editingSavedWordKey;
-        const ok = await updateWordEntry(prevKey, nextWord, nextTrans, nextSent);
-        if (ok) {
-          editingSavedWordKey = null;
-          renderSavedWordsList();
-        } else if (saveBtn) {
-          saveBtn.disabled = false;
-          saveBtn.textContent = 'Save Changes';
-        }
-      };
-
-      [wordInput, transInput, sentenceInput].forEach(inp => {
-        if (!inp) return;
-        inp.addEventListener('input', syncSaveDisabled);
-        inp.addEventListener('keydown', (e) => {
-          if (e.key === 'Enter') {
-            e.preventDefault();
-            submitEdit();
-          } else if (e.key === 'Escape') {
-            e.preventDefault();
-            editingSavedWordKey = null;
-            renderSavedWordsList();
-          }
-        });
-      });
-
-      if (cancelBtn) {
-        cancelBtn.addEventListener('click', () => {
-          editingSavedWordKey = null;
-          renderSavedWordsList();
-        });
-      }
-      if (saveBtn) {
-        saveBtn.addEventListener('click', submitEdit);
-      }
-    }
-
-    // Attach click handlers to delete buttons
-    savedWordsListContainer.querySelectorAll('.btn-delete-saved-word').forEach(btn => {
-      btn.addEventListener('click', async (e) => {
-        e.stopPropagation();
-        const word = btn.getAttribute('data-word');
-        if (!word) return;
-        if (editingSavedWordKey && editingSavedWordKey.toLowerCase() === word.toLowerCase()) {
-          editingSavedWordKey = null;
-        }
-        const row = btn.closest('.saved-word-row');
-        if (row) {
-          row.style.opacity = '0';
-          row.style.transform = 'translateX(12px)';
-          row.style.pointerEvents = 'none';
-          setTimeout(() => {
-            row.remove();
-            if (savedWords.length === 0) {
-              renderSavedWordsList();
-            }
-          }, 180);
-        }
-        await deleteWordEntry(word);
-      });
-    });
-  }
-
-  // Subtitle Synchronization Adjustment
-  function updateSyncDelayUI() {
-    const sign = subtitleDelayMs > 0 ? '+' : '';
-    syncDelayText.textContent = `${sign}${subtitleDelayMs}ms`;
-  }
-
-  function adjustSubtitleDelay(deltaMs) {
-    subtitleDelayMs += deltaMs;
-    updateSyncDelayUI();
-    saveCurrentMediaSession();
-    const sign = subtitleDelayMs > 0 ? '+' : '';
-    showToast(`Subtitle delay: ${sign}${subtitleDelayMs} ms`);
-  }
-
-  function resetSubtitleDelay() {
-    subtitleDelayMs = 0;
-    updateSyncDelayUI();
-    saveCurrentMediaSession();
-    showToast('Subtitle sync reset to 0ms');
-  }
-
-  function resetAudioDelay() {
-    audioDelayMs = 0;
-    syncAudioWithVideo();
-    showToast('Audio sync reset to 0ms');
-  }
-
-  let activeAudioTrackIndex = 0;
-  let detectedAudioTracks = [];
-
-  // Video Load Handler - GUARANTEED AUDIO & DOLBY/DTS TRANSCODING
-  async function playVideoFile(fileUrl, fileName, subContent = null, filePath = null, initSubDelay = 0, savedTime = 0, subPath = null) {
-    currentMediaTitle = fileName;
-    document.title = fileName ? `${fileName} - WordTap Player` : 'WordTap Player';
-    currentFilePath = filePath;
-    currentSubPath = subPath || null;
-    isAudioTranscoded = false;
-    updateAudioMenuState();
-    audioStreamStartTime = 0;
-    liveAudioResyncing = false;
-    audioDelayMs = 0;
-    subtitleDelayMs = typeof initSubDelay === 'number' ? initSubDelay : 0;
-    activeSavedTime = (typeof savedTime === 'number' && savedTime > 0) ? savedTime : 0;
-    updateSyncDelayUI();
-
-    ensureAudioNodes();
-    resumeAudioContext();
-
-    if (compatibleAudio) {
-      compatibleAudio.pause();
-      compatibleAudio.removeAttribute('src');
-      compatibleAudio.load();
-    }
-
-    video.src = fileUrl;
-    dropZone.classList.add('hidden');
-
-    // Make sure volume is active and unmuted
-    userMuted = false;
-    if (typeof userVolume !== 'number' || isNaN(userVolume) || userVolume <= 0.05) {
-      userVolume = 1.0;
-    }
-    updateVolumeDisplay();
-
-    if (subContent) {
-      loadSubtitles(subContent, subPath ? subPath.split(/[/\\]/).pop() : 'Subtitle', subPath, true);
-    } else {
-      cues = [];
-      currentCue = null;
-      activeCueIdx = -1;
-      subtitleContainer.innerHTML = '';
-      currentSubContent = null;
-      currentSubPath = null;
-      currentSubFileName = null;
-    }
-
-    const targetSeek = activeSavedTime;
-
-    // Automatic Dolby AC3 / E-AC3 / DTS Audio Stream Probing & Real-Time Transcoding
-    if (filePath && window.WordTapAPI && window.WordTapAPI.probeAudio) {
-      try {
-        const info = await window.WordTapAPI.probeAudio(filePath);
-        if (info && info.dar) {
-          const darLabel = info.dar.replace('/', ':');
-          setAspectRatio(info.dar, darLabel, false);
-          console.log(`Auto-applied video aspect ratio from container DAR: ${info.dar}`);
-        } else {
-          setAspectRatio('auto', 'Default', false);
-        }
-
-        detectedAudioTracks = (info && info.audioTracks) || [];
-        activeAudioTrackIndex = (info && typeof info.primaryAudioTrackIndex === 'number') ? info.primaryAudioTrackIndex : 0;
-
-        if (info && info.needsTranscode) {
-          const primary = info.primaryCodec || (info.codecs && info.codecs[0]) || 'AC3/DTS';
-          const isDts = /dca|dts/i.test(primary);
-          const isDolby = /ac3|ac-3|a52|eac3|eac-3|ec-3|truehd|mlp/i.test(primary);
-          const badge = isDts ? 'DTS 5.1' : (isDolby ? 'Dolby Audio' : primary.toUpperCase());
-          showToast(`Audio: Auto-fixing ${badge} (Voice Protection Engine)`);
-          try { video.currentTime = targetSeek; } catch (e) {}
-          await startLiveAudioStream(targetSeek, activeAudioTrackIndex);
-          const p = video.play();
-          if (p !== undefined) {
-            p.catch((err) => {
-              console.warn('Autoplay warning:', err);
-              audioUnmuteBanner.style.display = 'block';
-            });
-          }
-          return;
-        }
-      } catch (e) {
-        console.warn('Audio probe err:', e);
-      }
-    }
-
-    // Default play for standard native audio formats (AAC, MP3, etc.)
-    if (targetSeek > 0) {
-      if (video.readyState >= 1) {
-        try { video.currentTime = targetSeek; } catch (e) {}
-      } else {
-        const onLoaded = () => {
-          video.removeEventListener('loadedmetadata', onLoaded);
-          try { video.currentTime = targetSeek; } catch (e) {}
-        };
-        video.addEventListener('loadedmetadata', onLoaded);
-      }
-    }
-
-    const playPromise = video.play();
-    if (playPromise !== undefined) {
-      playPromise.catch((err) => {
-        console.warn('Autoplay warning:', err);
-        audioUnmuteBanner.style.display = 'block';
-      });
-    }
-  }
-
-  // Real-Time On-Demand Audio Streaming Engine (FFmpeg live MP3 stream with Active Lip-Sync & Voice Protection)
-  let liveStreamSeq = 0;
-  let liveStreamDebounceTimer = null;
-  let liveResyncSafetyTimer = null;
-
-  function scheduleLiveAudioResync(seekTime) {
-    if (!isAudioTranscoded || !currentFilePath) return;
-    liveAudioResyncing = true;
-    audioStreamStartTime = Math.max(0, seekTime);
-    if (compatibleAudio && !compatibleAudio.paused) {
-      try { compatibleAudio.pause(); } catch {}
-    }
-    if (liveStreamDebounceTimer) clearTimeout(liveStreamDebounceTimer);
-    liveStreamDebounceTimer = setTimeout(() => {
-      liveStreamDebounceTimer = null;
-      startLiveAudioStream(audioStreamStartTime, activeAudioTrackIndex);
-    }, 220);
-  }
-
-  async function startLiveAudioStream(seekTime = 0, trackIndex = null) {
-    if (!currentFilePath || !window.WordTapAPI || !window.WordTapAPI.getAudioStreamUrl) {
-      showToast('Please open a media file first');
-      return;
-    }
-    const seq = ++liveStreamSeq;
-    const wasAlreadyTranscoded = isAudioTranscoded;
-    liveAudioResyncing = true;
-    if (liveResyncSafetyTimer) clearTimeout(liveResyncSafetyTimer);
-    liveResyncSafetyTimer = setTimeout(() => {
-      if (seq === liveStreamSeq) liveAudioResyncing = false;
-    }, 2500);
-
-    try {
-      ensureAudioNodes();
-      resumeAudioContext();
-
-      const targetTime = Math.max(0, seekTime);
-      audioStreamStartTime = targetTime;
-
-      if (trackIndex !== null && typeof trackIndex === 'number') {
-        activeAudioTrackIndex = trackIndex;
-      }
-
-      if (compatibleAudio && !compatibleAudio.paused) {
-        try { compatibleAudio.pause(); } catch {}
-      }
-
-      const streamUrl = await window.WordTapAPI.getAudioStreamUrl({
-        filePath: currentFilePath,
-        startTime: targetTime,
-        trackIndex: activeAudioTrackIndex
-      });
-
-      if (seq !== liveStreamSeq) return;
-
-      if (streamUrl) {
-        // Video element must stay muted so its unsupported audio track doesn't clash
-        video.muted = true;
-        isAudioTranscoded = true;
-        updateAudioMenuState();
-
-        compatibleAudio.src = streamUrl;
-        compatibleAudio.playbackRate = video.playbackRate;
-
-        // Ensure audio element has user's volume and unmuted state
-        compatibleAudio.muted = userMuted;
-        updateVolumeDisplay();
-
-        // Hardware-lock event: Align video frame only if drift > 0.35s to avoid repeat-seek stutter
-        const onAudioPlaying = () => {
-          compatibleAudio.removeEventListener('playing', onAudioPlaying);
-          if (seq !== liveStreamSeq) return;
-          liveAudioResyncing = false;
-          if (liveResyncSafetyTimer) {
-            clearTimeout(liveResyncSafetyTimer);
-            liveResyncSafetyTimer = null;
-          }
-          if (isAudioTranscoded && !video.seeking) {
-            const elapsed = compatibleAudio.currentTime || 0;
-            const expectedVideoTime = Math.max(0, audioStreamStartTime + elapsed + (audioDelayMs / 1000));
-            if (Math.abs(video.currentTime - expectedVideoTime) > 0.8) {
-              video.currentTime = expectedVideoTime;
-            }
-            if (video.paused) {
-              video.play().catch(() => {});
-            }
-          }
-        };
-        compatibleAudio.addEventListener('playing', onAudioPlaying);
-
-        compatibleAudio.onerror = (e) => {
-          if (seq !== liveStreamSeq) return;
-          liveAudioResyncing = false;
-          console.warn('[WordTap Audio] compatibleAudio error event:', e);
-          if (isAudioTranscoded && !video.paused && currentFilePath) {
-            setTimeout(() => {
-              if (seq === liveStreamSeq && isAudioTranscoded && !video.paused) {
-                startLiveAudioStream(video.currentTime, activeAudioTrackIndex);
-              }
-            }, 600);
-          }
-        };
-
-        const p = compatibleAudio.play();
-        if (p !== undefined) {
-          p.catch((err) => {
-            console.warn('compatibleAudio play notice:', err);
-            resumeAudioContext();
-          });
-        }
-        if (!wasAlreadyTranscoded) {
-          showToast('Audio: Transcode Engine Active (Stereo Downmix)');
-        }
-
-        // Start active precision lip-sync loop (100ms interval)
-        if (!audioSyncLoop) {
-          audioSyncLoop = setInterval(syncAudioWithVideo, 100);
-        }
-      }
-    } catch (err) {
-      if (seq === liveStreamSeq) liveAudioResyncing = false;
-      console.error('Live audio stream error:', err);
-      showToast('Audio error: ' + err.message);
-    }
-  }
-
-  // Fallback Audio Transcoding
-  async function transcodeAndAttachAudio(filePath) {
-    startLiveAudioStream(video.currentTime || 0);
-  }
-
-  function updateAudioMenuState() {
-    const item = document.getElementById('menu-item-audio-fix');
-    if (item) {
-      const span = item.querySelector('span');
-      if (span) {
-        span.textContent = isAudioTranscoded
-          ? '✓ Transcode Audio Stream (Active)'
-          : 'Transcode Audio Stream (AC3 / DTS)';
-      }
-    }
-  }
-
-  // Helper: Extract clean movie/show name and season/episode from filename
-  function cleanMovieTitle(raw) {
-    if (!raw) return { title: '', season: '', episode: '' };
-    let title = raw.replace(/\.[^/.]+$/, '');
-    let season = '';
-    let episode = '';
-
-    const seMatch = title.match(/[sS](\d{1,2})[eE](\d{1,2})/);
-    if (seMatch) {
-      season = parseInt(seMatch[1], 10).toString();
-      episode = parseInt(seMatch[2], 10).toString();
-      title = title.substring(0, seMatch.index);
-    }
-
-    // Strip common release tags
-    title = title.replace(/\b(1080p|720p|480p|2160p|4k|bluray|bdrip|brrip|webrip|web-dl|hdtv|x264|x265|hevc|yts|yify|rarbg|ac3|dts|aac|10bit|repack)\b/gi, ' ');
-    title = title.replace(/[\._\+]/g, ' ');
-    title = title.replace(/\s*\(\d{4}\)\s*/g, ' ');
-    title = title.trim();
-
-    return { title, season, episode };
-  }
-
-  // VLsub 0.10.2 OpenSubtitles Dialog Logic
-  function openVLsubModal() {
-    vlsubModal.classList.add('open');
-    if (currentMediaTitle && currentMediaTitle !== 'No media loaded') {
-      const parsed = cleanMovieTitle(currentMediaTitle);
-      vlsubTitleInput.value = parsed.title;
-      if (parsed.season) vlsubSeasonInput.value = parsed.season;
-      if (parsed.episode) vlsubEpisodeInput.value = parsed.episode;
-    }
-    vlsubStatusText.textContent = 'Ready to search OpenSubtitles';
-    vlsubStatusText.className = 'vlsub-status-message';
-    setTimeout(() => {
-      vlsubTitleInput.focus();
-    }, 100);
-  }
-
-  function closeVLsubModal() {
-    vlsubModal.classList.remove('open');
-  }
-
-  async function searchVLsubByName() {
-    const query = vlsubTitleInput.value.trim();
-    if (!query) {
-      vlsubStatusText.textContent = 'Please enter a title to search';
-      return;
-    }
-
-    const langCode = vlsubLangSelect.value;
-    const season = vlsubSeasonInput.value.trim() ? parseInt(vlsubSeasonInput.value.trim(), 10) : undefined;
-    const episode = vlsubEpisodeInput.value.trim() ? parseInt(vlsubEpisodeInput.value.trim(), 10) : undefined;
-
-    vlsubSpinner.style.display = 'block';
-    vlsubStatusText.textContent = `Searching OpenSubtitles for "${query}"...`;
-    vlsubStatusText.className = 'vlsub-status-message';
-    btnVlsubDownload.disabled = true;
-    selectedVlsubIndex = -1;
-
-    try {
-      const res = await window.WordTapAPI.searchVLSub({ query, langCode, season, episode });
-      if (res && res.ok && res.data && res.data.length > 0) {
-        vlsubSearchResults = res.data;
-        renderVLsubResults(res.data);
-        vlsubStatusText.textContent = `Found ${res.data.length} subtitles for "${query}"`;
-      } else {
-        vlsubSearchResults = [];
-        renderVLsubEmpty('No subtitles found. Try another search term or language.');
-        vlsubStatusText.textContent = '0 subtitles found';
-      }
-    } catch (err) {
-      console.error('VLsub search err:', err);
-      vlsubStatusText.textContent = 'Search failed: ' + err.message;
-      renderVLsubEmpty('Failed to connect to OpenSubtitles.');
-    } finally {
-      vlsubSpinner.style.display = 'none';
-    }
-  }
-
-  async function searchVLsubByHash() {
-    if (!currentFilePath) {
-      vlsubStatusText.textContent = 'Please open a video file first to search by hash';
-      return;
-    }
-
-    vlsubSpinner.style.display = 'block';
-    vlsubStatusText.textContent = 'Calculating movie hash...';
-    vlsubStatusText.className = 'vlsub-status-message';
-    btnVlsubDownload.disabled = true;
-    selectedVlsubIndex = -1;
-
-    try {
-      const hashInfo = await window.WordTapAPI.calculateVLSubHash(currentFilePath);
-      if (!hashInfo) {
-        vlsubStatusText.textContent = 'Could not compute hash for this file';
-        vlsubSpinner.style.display = 'none';
-        return;
-      }
-
-      vlsubStatusText.textContent = 'Searching OpenSubtitles by movie hash...';
-      const langCode = vlsubLangSelect.value;
-      const res = await window.WordTapAPI.searchVLSub({
-        movieHash: hashInfo.movieHash,
-        movieByteSize: hashInfo.movieByteSize,
-        langCode
-      });
-
-      if (res && res.ok && res.data && res.data.length > 0) {
-        vlsubSearchResults = res.data;
-        renderVLsubResults(res.data);
-        vlsubStatusText.textContent = `Found ${res.data.length} exact hash matching subtitles!`;
-      } else {
-        vlsubStatusText.textContent = 'No exact hash match found. Searching by title...';
-        await searchVLsubByName();
-      }
-    } catch (err) {
-      console.error('VLsub hash search err:', err);
-      vlsubStatusText.textContent = 'Hash search error: ' + err.message;
-    } finally {
-      vlsubSpinner.style.display = 'none';
-    }
-  }
-
-  function renderVLsubResults(list) {
-    let html = '';
-    list.forEach((item, idx) => {
-      const rating = item.rating ? parseFloat(item.rating).toFixed(1) : '—';
-      const dls = item.downloads ? parseInt(item.downloads, 10).toLocaleString() : '0';
-      html += `
-        <tr class="vlsub-row" data-idx="${idx}">
-          <td class="td-filename" title="${item.fileName}">${item.fileName}</td>
-          <td class="td-lang">${item.langName}</td>
-          <td class="td-rating" style="text-align:center;">${rating}</td>
-          <td class="td-dl" style="text-align:right;">${dls}</td>
-        </tr>
-      `;
-    });
-    vlsubResultsTbody.innerHTML = html;
-
-    const rows = vlsubResultsTbody.querySelectorAll('.vlsub-row');
-    rows.forEach(row => {
-      row.addEventListener('click', () => {
-        rows.forEach(r => r.classList.remove('selected'));
-        row.classList.add('selected');
-        selectedVlsubIndex = parseInt(row.getAttribute('data-idx'), 10);
-        btnVlsubDownload.disabled = false;
-      });
-
-      row.addEventListener('dblclick', () => {
-        selectedVlsubIndex = parseInt(row.getAttribute('data-idx'), 10);
-        downloadSelectedVLsub();
-      });
-    });
-  }
-
-  function renderVLsubEmpty(msg) {
-    vlsubResultsTbody.innerHTML = `
-      <tr>
-        <td colspan="4" class="vlsub-empty-cell">${msg}</td>
-      </tr>
-    `;
-    btnVlsubDownload.disabled = true;
-  }
-
-  async function downloadSelectedVLsub() {
-    if (selectedVlsubIndex < 0 || selectedVlsubIndex >= vlsubSearchResults.length) return;
-    const item = vlsubSearchResults[selectedVlsubIndex];
-
-    btnVlsubDownload.disabled = true;
-    vlsubSpinner.style.display = 'block';
-    vlsubStatusText.textContent = `Downloading ${item.fileName}...`;
-
-    try {
-      const res = await window.WordTapAPI.downloadVLSub({
-        subId: item.id,
-        videoPath: currentFilePath,
+    const fontD…24657 tokens truncated…videoPath: currentFilePath,
         fileName: item.fileName,
         langCode: item.langCode
       });
@@ -3570,15 +1487,7 @@
     if (window.WordTapAPI && window.WordTapAPI.onOpenFile) {
       window.WordTapAPI.onOpenFile((payload) => {
         if (payload && payload.fileUrl) {
-          playVideoFile(
-            payload.fileUrl,
-            payload.fileName,
-            payload.subContent,
-            payload.filePath,
-            payload.subtitleDelayMs || 0,
-            payload.savedTime || 0,
-            payload.subFile
-          );
+          playMediaPayload(payload);
           hideLoginGate();
         }
       });
@@ -3634,32 +1543,12 @@
     btnOpenVideo.addEventListener('click', async () => {
       closeAllMenus();
       const res = await window.WordTapAPI.openVideoFile();
-      if (res) {
-        playVideoFile(
-          res.fileUrl,
-          res.fileName,
-          res.subContent,
-          res.filePath,
-          res.subtitleDelayMs || 0,
-          res.savedTime || 0,
-          res.subFile
-        );
-      }
+      if (res) playMediaPayload(res);
     });
 
     btnSplashOpenVideo.addEventListener('click', async () => {
       const res = await window.WordTapAPI.openVideoFile();
-      if (res) {
-        playVideoFile(
-          res.fileUrl,
-          res.fileName,
-          res.subContent,
-          res.filePath,
-          res.subtitleDelayMs || 0,
-          res.savedTime || 0,
-          res.subFile
-        );
-      }
+      if (res) playMediaPayload(res);
     });
 
     // Open Subtitle
@@ -3747,24 +1636,15 @@
 
     bindMenuItem('menu-item-play', togglePlay);
     bindMenuItem('menu-item-stop', () => {
-      video.pause();
-      video.currentTime = 0;
-      subtitleDelayMs = 0;
-      audioDelayMs = 0;
-      updateSyncDelayUI();
-      if (isAudioTranscoded && compatibleAudio) {
-        compatibleAudio.pause();
-        compatibleAudio.currentTime = 0;
-      }
-      showToast('Stop (Sync reset to 0ms)');
+      stopPlayback();
     });
     bindMenuItem('menu-item-replay', replayCurrentLine);
     bindMenuItem('menu-item-fwd', () => {
-      video.currentTime = Math.min(video.duration || 0, video.currentTime + 5);
+      stepPlayback(5);
       showToast('+00:05');
     });
     bindMenuItem('menu-item-back', () => {
-      video.currentTime = Math.max(0, video.currentTime - 5);
+      stepPlayback(-5);
       showToast('-00:05');
     });
     bindMenuItem('menu-item-speed', () => {
@@ -3788,7 +1668,15 @@
     bindMenuItem('menu-item-vol-down', () => adjustVolume(-0.05));
 
     // Video Menu Actions (Aspect Ratio & Fullscreen)
+    bindMenuItem('menu-item-native', toggleNativePlayback);
+    bindMenuItem('menu-item-decoding', async () => {
+      const message = await window.WordTapAPI.chooseVideoDecoder();
+      if (message) showToast(message);
+    });
     bindMenuItem('menu-item-fullscreen', toggleFullscreen);
+    bindMenuItem('menu-item-zoom-in', () => adjustVideoZoom(25));
+    bindMenuItem('menu-item-zoom-out', () => adjustVideoZoom(-25));
+    bindMenuItem('menu-item-zoom-reset', () => adjustVideoZoom(0));
     bindMenuItem('menu-item-aspect-cycle', cycleAspectRatio);
     bindMenuItem('menu-item-aspect-auto', () => setAspectRatio('auto', 'Default (Auto)'));
     bindMenuItem('menu-item-aspect-16-9', () => setAspectRatio('16/9', '16:9 (Widescreen)'));
@@ -3845,6 +1733,23 @@
 
     // Help Menu Actions
     bindMenuItem('menu-item-help-shortcuts', () => helpModal.classList.add('open'));
+    window.WordTapAPI.onUpdateStatus?.(message => showToast(message));
+    const updateButton = document.getElementById('btn-update');
+    async function checkPlayerUpdates() {
+      if (updateButton.disabled) return;
+      updateButton.disabled = true;
+      updateButton.querySelector('span').textContent = 'Checking…';
+      try {
+        if (await window.WordTapAPI.checkUpdates() === false) showToast('Updates require an installed build');
+      } catch {
+        showToast('Could not check for updates. Please try again.');
+      } finally {
+        updateButton.disabled = false;
+        updateButton.querySelector('span').textContent = 'Update';
+      }
+    }
+    bindMenuItem('btn-update', checkPlayerUpdates);
+    bindMenuItem('menu-item-updates', checkPlayerUpdates);
     bindMenuItem('menu-item-help-web', () => window.WordTapAPI.openExternal(WEBSITE_URL));
 
     // Subtitle Sync
@@ -4085,9 +1990,17 @@
     if (btnModeSubs) btnModeSubs.addEventListener('click', () => setSaveMode('subtitles_only'));
     if (btnModeAuto) btnModeAuto.addEventListener('click', () => setSaveMode('auto'));
 
+    optSourceLang?.addEventListener('change', () => { sourceLang = optSourceLang.value; window.WordTapAPI.saveConfig({sourceLang}); updateOfflinePackStatus(); });
+    optTranslationProvider?.addEventListener('change', () => {
+      if (!['wordtap', 'google', 'udictionary'].includes(optTranslationProvider.value)) return;
+      translationProvider = optTranslationProvider.value;
+      window.WordTapAPI.saveConfig({ translationProvider });
+      saveCloudSettings({ translationProvider });
+    });
     if (optTargetLang) {
       optTargetLang.addEventListener('change', (e) => {
         targetLang = e.target.value;
+        updateOfflinePackStatus();
         window.WordTapAPI.saveConfig({ targetLang });
         saveCloudSettings({ targetLang });
       });
@@ -4149,7 +2062,7 @@
         btnAuthReconnect.disabled = true;
         btnAuthReconnect.textContent = 'Reconnecting...';
         try {
-          const state = await checkConnectionHealth(true);
+          const state = connectionIssue === 'auth_expired' ? 'disconnected' : await checkConnectionHealth(true);
           if (state === 'connected') {
             showToast('Reconnected to WordTap Cloud');
             syncSettingsFromCloud(true);
@@ -4157,6 +2070,8 @@
             return;
           }
           if (connectionIssue === 'auth_expired') {
+            btnAuthReconnect.textContent = 'Sign in in browser...';
+            showToast('Complete sign-in in your browser.');
             if (window.WordTapAPI && window.WordTapAPI.signInWithGoogle) {
               try {
                 const session = await window.WordTapAPI.signInWithGoogle();
@@ -4172,8 +2087,8 @@
                   pushPendingOfflineWords();
                   return;
                 }
-              } catch {
-                // Fall back to showing login view
+              } catch (err) {
+                showToast(err?.message || 'Sign-in failed. Please try again.');
               }
             }
             accountLoggedInView.style.display = 'none';
@@ -4193,10 +2108,12 @@
 
     // Network, Focus & OS Power Suspend/Resume Status Listeners
     window.addEventListener('offline', () => {
+      updateOfflinePackStatus();
       connectionIssue = 'offline';
       updateAccountUI();
     });
     window.addEventListener('online', async () => {
+      updateOfflinePackStatus();
       connectionIssue = null;
       updateAccountUI();
       const state = await checkConnectionHealth(true);
@@ -4225,7 +2142,7 @@
     }
     setInterval(() => {
       if (userSession && !systemSuspended && navigator.onLine !== false) {
-        checkConnectionHealth(false);
+        checkConnectionHealth(false).then(state => { if (state === 'connected') pushPendingOfflineWords(); });
         syncSettingsFromCloud(false);
       }
     }, 30000);
@@ -4239,16 +2156,7 @@
 
     btnPlayPause.addEventListener('click', togglePlay);
     btnStop.addEventListener('click', () => {
-      video.pause();
-      video.currentTime = 0;
-      subtitleDelayMs = 0;
-      audioDelayMs = 0;
-      updateSyncDelayUI();
-      if (isAudioTranscoded && compatibleAudio) {
-        compatibleAudio.pause();
-        compatibleAudio.removeAttribute('src');
-      }
-      showToast('Stop (Sync reset to 0ms)');
+      stopPlayback();
     });
 
     // YouTube-Style Hold-to-2x Speed on Left Mouse Press & Hold
@@ -4427,23 +2335,14 @@
         switch (action) {
           case 'play-pause': togglePlay(); break;
           case 'stop':
-            video.pause();
-            video.currentTime = 0;
-            subtitleDelayMs = 0;
-            audioDelayMs = 0;
-            updateSyncDelayUI();
-            if (isAudioTranscoded && compatibleAudio) {
-              compatibleAudio.pause();
-              compatibleAudio.currentTime = 0;
-            }
-            showToast('Stop (Sync reset to 0ms)');
+            stopPlayback();
             break;
           case 'prev':
-            video.currentTime = Math.max(0, video.currentTime - 5);
+            stepPlayback(-5);
             showToast('-00:05');
             break;
           case 'next':
-            video.currentTime = Math.min(video.duration || 0, video.currentTime + 5);
+            stepPlayback(5);
             showToast('+00:05');
             break;
           case 'mute': toggleMute(); break;
@@ -4456,6 +2355,9 @@
           case 'audio-delay-plus': adjustAudioDelay(50); break;
           case 'audio-delay-minus': adjustAudioDelay(-50); break;
           case 'fullscreen': toggleFullscreen(); break;
+          case 'zoom-in': adjustVideoZoom(25); break;
+          case 'zoom-out': adjustVideoZoom(-25); break;
+          case 'zoom-reset': adjustVideoZoom(0); break;
           case 'aspect-cycle': cycleAspectRatio(); break;
           case 'aspect-auto': setAspectRatio('auto', 'Default (Auto)'); break;
           case 'aspect-16-9': setAspectRatio('16/9', '16:9 (Widescreen)'); break;
@@ -4490,7 +2392,7 @@
           case 'options': if (accountModal) accountModal.classList.add('open'); break;
           case 'open-file': {
             const res = await window.WordTapAPI.openVideoFile();
-            if (res) playVideoFile(res.fileUrl, res.fileName, res.subContent, res.filePath);
+            if (res) playMediaPayload(res);
             break;
           }
           case 'quit':
@@ -4553,11 +2455,23 @@
     });
 
     video.addEventListener('seeked', () => {
+      if (isScrubbing || video.seeking) return;
+      if (sliderSeekPending) {
+        sliderSeekPending = false;
+        if (isAudioTranscoded && currentFilePath) {
+          startLiveAudioStream(video.currentTime, activeAudioTrackIndex, resumeAfterScrub);
+        } else if (resumeAfterScrub) {
+          resumeAfterScrub = false;
+          video.play().catch(() => {});
+        }
+        return;
+      }
       if (!isScrubbing && !liveAudioResyncing && isAudioTranscoded && currentFilePath) {
         const audioElapsed = compatibleAudio ? (compatibleAudio.currentTime || 0) : 0;
         const currentAudioTime = audioStreamStartTime + audioElapsed + (audioDelayMs / 1000);
         if (Math.abs(video.currentTime - currentAudioTime) > 0.4) {
-          scheduleLiveAudioResync(video.currentTime);
+          holdForSeek(!video.paused);
+          startLiveAudioStream(video.currentTime, activeAudioTrackIndex, resumeAfterScrub);
         } else {
           syncAudioWithVideo();
         }
@@ -4619,7 +2533,7 @@
     });
 
     // Scrubber Seeking
-    function seekFromEvent(e) {
+    function previewScrub(e) {
       const rect = scrubberContainer.getBoundingClientRect();
       if (!rect.width) return;
       const pos = Math.max(0, Math.min(1, (e.clientX - rect.left) / rect.width));
@@ -4633,26 +2547,30 @@
         timeTooltip.style.left = `${pos * rect.width}px`;
         timeTooltip.textContent = formatTime(targetTime);
         timeTooltip.style.opacity = '1';
-        video.currentTime = targetTime;
+        scrubTarget = targetTime;
       }
     }
 
     scrubberContainer.addEventListener('mousedown', (e) => {
-      if (e.button !== 0) return;
+      if (e.button !== 0 || !Number.isFinite(video.duration) || !video.duration) return;
+      cancelSteps();
+      scrubTarget = video.currentTime;
+      holdForSeek(resumeAfterScrub || !video.paused);
       e.preventDefault();
       isScrubbing = true;
       scrubberContainer.classList.add('scrubbing');
-      seekFromEvent(e);
+      previewScrub(e);
     });
 
     window.addEventListener('mousemove', (e) => {
       if (isScrubbing) {
-        seekFromEvent(e);
+        previewScrub(e);
       }
     });
 
-    window.addEventListener('mouseup', (e) => {
+    function finishScrub(e) {
       if (isScrubbing) {
+        if (e.type === 'mouseup') previewScrub(e);
         isScrubbing = false;
         scrubberContainer.classList.remove('scrubbing');
         const rect = scrubberContainer.getBoundingClientRect();
@@ -4660,12 +2578,13 @@
         if (!overScrubber) {
           timeTooltip.style.opacity = '0';
         }
-        if (isAudioTranscoded && currentFilePath) {
-          startLiveAudioStream(video.currentTime);
-        }
+        sliderSeekPending = true;
+        video.currentTime = scrubTarget;
         resetControlsTimeout();
       }
-    });
+    }
+    window.addEventListener('mouseup', finishScrub);
+    window.addEventListener('blur', finishScrub);
 
     // Scrubber Tooltip Hover
     scrubberContainer.addEventListener('mousemove', (e) => {
@@ -4688,22 +2607,14 @@
     function replayCurrentLine() {
       if (currentCue) {
         const target = Math.max(0, currentCue.start + (subtitleDelayMs / 1000));
-        video.currentTime = target;
-        if (isAudioTranscoded && currentFilePath) {
-          startLiveAudioStream(target);
-        }
-        video.play().catch(() => {});
+        seekPlayback(target, true);
         showToast('Replaying line');
       } else if (cues.length > 0) {
         const cur = video.currentTime - (subtitleDelayMs / 1000);
         const prevCue = cues.findLast(c => c.start <= cur);
         if (prevCue) {
           const target = Math.max(0, prevCue.start + (subtitleDelayMs / 1000));
-          video.currentTime = target;
-          if (isAudioTranscoded && currentFilePath) {
-            startLiveAudioStream(target);
-          }
-          video.play().catch(() => {});
+          seekPlayback(target, true);
           showToast('Replaying line');
         }
       }
@@ -4713,14 +2624,12 @@
     // Seek buttons (-5s, +5s)
     btnSeekBack.addEventListener('click', () => {
       const target = Math.max(0, video.currentTime - 5);
-      video.currentTime = target;
-      if (isAudioTranscoded && currentFilePath) startLiveAudioStream(target);
+      seekPlayback(target);
       showToast('-00:05');
     });
     btnSeekFwd.addEventListener('click', () => {
       const target = Math.min(video.duration || 0, video.currentTime + 5);
-      video.currentTime = target;
-      if (isAudioTranscoded && currentFilePath) startLiveAudioStream(target);
+      seekPlayback(target);
       showToast('+00:05');
     });
 
@@ -4847,37 +2756,9 @@
           };
           reader.readAsText(file);
         } else if (['mp4', 'mkv', 'webm', 'mov', 'avi', 'm4v', 'ts', 'flv'].includes(ext)) {
-          const fileUrl = URL.createObjectURL(file);
-          const droppedPath = (window.WordTapAPI && window.WordTapAPI.getPathForFile) ? window.WordTapAPI.getPathForFile(file) : (file.path || '');
-          
-          let hist = null;
-          if (droppedPath && window.WordTapAPI && window.WordTapAPI.getMediaHistory) {
-            try {
-              hist = await window.WordTapAPI.getMediaHistory(droppedPath);
-            } catch {}
-          }
-
-          if (hist && hist.subPath) {
-            const histSub = await window.WordTapAPI.readSubtitleFile(hist.subPath);
-            if (histSub && histSub.content) {
-              playVideoFile(fileUrl, file.name, histSub.content, droppedPath, hist.subtitleDelayMs || 0, hist.savedTime || 0, hist.subPath);
-              return;
-            }
-          }
-
-          let adjContent = null;
-          let adjPath = null;
-          if (droppedPath) {
-            const adjacentResult = await window.WordTapAPI.readSubtitleFile(
-              droppedPath.replace(/\.[^/.]+$/, '.srt')
-            );
-            if (adjacentResult && adjacentResult.content) {
-              adjContent = adjacentResult.content;
-              adjPath = adjacentResult.filePath;
-            }
-          }
-
-          playVideoFile(fileUrl, file.name, adjContent, droppedPath, 0, 0, adjPath);
+          const payload = await window.WordTapAPI.openDroppedMedia(file).catch(() => null);
+          if (payload) playMediaPayload(payload);
+          else playVideoFile(URL.createObjectURL(file), file.name);
         }
       }
     });
@@ -4897,10 +2778,6 @@
     });
 
     // Keyboard Shortcuts
-    let pendingArrowSeekTarget = null;
-    let pendingArrowSeekResetTimer = null;
-    let pendingArrowSeekApplyTimer = null;
-    let lastArrowSeekApplyTime = 0;
     window.addEventListener('keydown', (e) => {
       if (e.target.tagName === 'INPUT' || e.target.tagName === 'TEXTAREA' || e.target.tagName === 'SELECT') {
         if (e.code === 'Escape') {
@@ -4916,7 +2793,7 @@
       if ((e.ctrlKey || e.metaKey) && e.code === 'KeyO') {
         e.preventDefault();
         window.WordTapAPI.openVideoFile().then(res => {
-          if (res) playVideoFile(res.fileUrl, res.fileName, res.subContent, res.filePath);
+          if (res) playMediaPayload(res);
         });
         return;
       }
@@ -5019,31 +2896,7 @@
       } else if (e.code === 'ArrowLeft' || e.code === 'ArrowRight') {
         e.preventDefault();
         const delta = e.code === 'ArrowRight' ? 5 : -5;
-        const dur = video.duration || 0;
-        const base = pendingArrowSeekTarget !== null ? pendingArrowSeekTarget : (video.currentTime || 0);
-        const target = Math.max(0, dur > 0 ? Math.min(dur, base + delta) : base + delta);
-        pendingArrowSeekTarget = target;
-        if (pendingArrowSeekResetTimer) clearTimeout(pendingArrowSeekResetTimer);
-        pendingArrowSeekResetTimer = setTimeout(() => {
-          pendingArrowSeekTarget = null;
-          pendingArrowSeekResetTimer = null;
-        }, 350);
-
-        const now = Date.now();
-        if (!e.repeat || now - lastArrowSeekApplyTime >= 110) {
-          lastArrowSeekApplyTime = now;
-          if (isAudioTranscoded && currentFilePath) scheduleLiveAudioResync(target);
-          video.currentTime = target;
-        } else {
-          if (pendingArrowSeekApplyTimer) clearTimeout(pendingArrowSeekApplyTimer);
-          pendingArrowSeekApplyTimer = setTimeout(() => {
-            pendingArrowSeekApplyTimer = null;
-            if (pendingArrowSeekTarget !== null) {
-              if (isAudioTranscoded && currentFilePath) scheduleLiveAudioResync(pendingArrowSeekTarget);
-              video.currentTime = pendingArrowSeekTarget;
-            }
-          }, 110);
-        }
+        stepPlayback(delta, e.repeat);
         showToast(delta > 0 ? '+00:05' : '-00:05');
       } else if (e.code === 'ArrowUp') {
         adjustVolume(0.05);
@@ -5091,4 +2944,6 @@
 
   setupAuthGate();
   init();
+  window.WordTapPlaybackTools.mount({video, getFileKey: () => currentFilePath, getCue: () => currentCue && ({start: currentCue.start + subtitleDelayMs / 1000, end: currentCue.end + subtitleDelayMs / 1000}), seek: t => seekPlayback(t), setSpeed: setPlaybackSpeed, setEqualizer, pickFiles: () => window.WordTapAPI.openPlaylist(), playFile: playMediaPayload, formatTime, toast: showToast, closeMenus: closeAllMenus});
 })();
+

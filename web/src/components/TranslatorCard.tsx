@@ -1,6 +1,3 @@
-Warning: truncated output (original token count: 28844)
-Total output lines: 2474
-
 "use client";
 
 import Link from "next/link";
@@ -8,7 +5,8 @@ import { useEffect, useRef, useState, useCallback, useMemo } from "react";
 import { createPortal } from "react-dom";
 import { speak } from "@/lib/speech";
 import { addCustomWord, deleteWord } from "@/lib/api";
-import { getStoredSettings, type UserSettings, type TranslationProvider } from "@/lib/settings";
+import { getStoredSettings, saveStoredSettings, type UserSettings, type TranslationProvider } from "@/lib/settings";
+import { saveCloudSettings } from "@/lib/settings-sync";
 import type { Word } from "@/lib/schemas";
 import { SpeakerIcon, CloseIcon, TrashIcon, ImageIcon, MicIcon, BookOpenIcon, SparklesIcon, LightbulbIcon, GlobeIcon } from "@/components/Icons";
 import { addHistoryItem, markHistoryItemSaved } from "@/lib/history";
@@ -744,11 +742,8 @@ export function TranslatorCard({
   function selectProvider(p: TranslationProvider) {
     setProvider(p);
     setProviderMenuOpen(false);
-    try {
-      const raw = localStorage.getItem("wordtap_settings");
-      const current = raw ? JSON.parse(raw) : {};
-      localStorage.setItem("wordtap_settings", JSON.stringify({ ...current, translationProvider: p }));
-    } catch {}
+    saveStoredSettings({ translationProvider: p });
+    void saveCloudSettings({ translationProvider: p });
     if (inputText.trim()) {
       void fetchTranslation(inputText, srcLang, targetLang, false, p);
     }
@@ -761,7 +756,1204 @@ export function TranslatorCard({
 
     const trimmed = inputText.trim();
     if (!trimmed) {
-      immediateTrans…12844 tokens truncated…sName="text-blue-500 font-semibold text-[11px]">Note:</span>
+      immediateTranslateRef.current = false;
+      setResult(null);
+      setCustomTranslation("");
+      setCustomNote("");
+      setIsEditing(false);
+      setLoading(false);
+      return;
+    }
+
+    const cached = translationCacheRef.current.get(currentTranslationKey);
+    if (cached) {
+      immediateTranslateRef.current = false;
+      setResultKey(currentTranslationKey);
+      setResult(cached);
+      setCustomTranslation("");
+      setCustomNote("");
+      setIsEditing(false);
+      setLoading(false);
+      return;
+    }
+
+    setLoading(true);
+    if (immediateTranslateRef.current) {
+      immediateTranslateRef.current = false;
+      void fetchTranslation(inputText, srcLang, targetLang, false, provider);
+      return () => {
+        translationAbort.current?.abort();
+      };
+    }
+
+    debounceTimer.current = setTimeout(() => {
+      void fetchTranslation(inputText, srcLang, targetLang, false, provider);
+    }, 40);
+
+    return () => {
+      if (debounceTimer.current) clearTimeout(debounceTimer.current);
+      translationAbort.current?.abort();
+    };
+  }, [inputText, srcLang, targetLang, provider, currentTranslationKey, fetchTranslation]);
+
+  // Auto-Save Effect: only saves after 1.8 seconds of complete typing pause!
+  useEffect(() => {
+    if (autoSaveTimer.current) clearTimeout(autoSaveTimer.current);
+
+    const curSettings = getStoredSettings();
+    if (curSettings.translateSaveMode !== "auto") return;
+    if (!result || !result.text || !result.translation) return;
+    if (isEditing) return; // Do not auto-save while user is customizing meaning/note
+
+    const cleanText = (
+      result.correction?.autoCorrected
+        ? result.correction.correctedText
+        : result.text
+    ).trim();
+    if (cleanText.length < 2) return; // Don't save 1-letter fragments!
+
+    const currentTrans = effectiveTranslation.trim();
+    const sessionKey = `${cleanText.toLowerCase()}:::${currentTrans.toLowerCase()}`;
+    if (savedWordsInSession.current.has(sessionKey)) return;
+
+    const alreadyInList = existingWords.some(
+      (w) =>
+        normalizeWordKey(w.text) === normalizeWordKey(cleanText) &&
+        w.translation.trim().toLowerCase() === currentTrans.toLowerCase(),
+    );
+    if (alreadyInList) return;
+
+    // Wait 1800ms of idle time after the user stops typing
+    autoSaveTimer.current = setTimeout(() => {
+      // Ensure current text still matches what was translated
+      if (
+        textareaRef.current &&
+        textareaRef.current.value.trim().toLowerCase() === (result.text || "").trim().toLowerCase()
+      ) {
+        void performAutoSave(result, srcLang, targetLang, currentTrans);
+      }
+    }, 1800);
+
+    return () => {
+      if (autoSaveTimer.current) clearTimeout(autoSaveTimer.current);
+    };
+  }, [result, srcLang, targetLang, existingWords, performAutoSave, isEditing, effectiveTranslation]);
+
+  // Immediate save on Enter key or textarea blur
+  const handleImmediateAutoSave = useCallback(() => {
+    if (autoSaveTimer.current) clearTimeout(autoSaveTimer.current);
+
+    const curSettings = getStoredSettings();
+    if (curSettings.translateSaveMode !== "auto") return;
+    if (!result || !result.text || !result.translation) return;
+    if (isEditing) return;
+
+    const cleanText = (
+      result.correction?.autoCorrected
+        ? result.correction.correctedText
+        : result.text
+    ).trim();
+    if (cleanText.length < 2) return;
+
+    const currentTrans = effectiveTranslation.trim();
+    const sessionKey = `${cleanText.toLowerCase()}:::${currentTrans.toLowerCase()}`;
+    if (savedWordsInSession.current.has(sessionKey)) return;
+
+    const alreadyInList = existingWords.some(
+      (w) =>
+        normalizeWordKey(w.text) === normalizeWordKey(cleanText) &&
+        w.translation.trim().toLowerCase() === currentTrans.toLowerCase(),
+    );
+    if (alreadyInList) return;
+
+    void performAutoSave(result, srcLang, targetLang, currentTrans);
+  }, [result, srcLang, targetLang, existingWords, performAutoSave, isEditing, effectiveTranslation]);
+
+  // Swap Languages
+  function handleSwap() {
+    const { nextInput, nextSrc, nextTarget, nextPartner } = computeSwapState({
+      inputText,
+      srcLang,
+      targetLang,
+      provider,
+      translation: result?.translation,
+      detectedSrcLang: result?.detectedSrcLang,
+      swapPartner: swapPartnerRef.current,
+    });
+
+    swapPartnerRef.current = nextPartner;
+    selectSrcLang(nextSrc);
+    selectTargetLang(nextTarget);
+
+    if (nextInput !== inputText) {
+      setInputText(nextInput);
+    }
+  }
+
+  // Copy to clipboard
+  async function handleCopy(text: string, which: "src" | "target") {
+    if (!text) return;
+    try {
+      await navigator.clipboard.writeText(text);
+      if (which === "src") {
+        setCopiedSrc(true);
+        setTimeout(() => setCopiedSrc(false), 1800);
+      } else {
+        setCopiedTarget(true);
+        setTimeout(() => setCopiedTarget(false), 1800);
+      }
+    } catch {
+      // ignore
+    }
+  }
+
+  // Read aloud (Speech Synthesis)
+  function handleSpeak(text: string, lang: string) {
+    if (!text) return;
+    speak(text, lang);
+  }
+
+  // Save word to WordTap vocabulary
+  async function handleSaveWord(force = false) {
+    if (!result || !result.text || !result.translation || savingWord) return;
+    if (isAlreadySaved && !force) return;
+
+    setSavingWord(true);
+    try {
+      const finalSrcLang =
+        srcLang === "auto" ? result.detectedSrcLang || "en" : srcLang;
+      const cleanWord = (
+        result.correction?.autoCorrected
+          ? result.correction.correctedText
+          : result.text
+      ).trim();
+      const cleanTrans = effectiveTranslation.trim();
+
+      await addCustomWord(
+        cleanWord,
+        cleanTrans,
+        finalSrcLang,
+        targetLang,
+        "Translator",
+      );
+
+      savedWordsInSession.current.add(
+      `${normalizeWordKey(cleanWord)}:::${cleanTrans.toLowerCase()}`,
+    );
+      markHistoryItemSaved(cleanWord, finalSrcLang, targetLang);
+      addHistoryItem({
+        text: cleanWord,
+        translation: cleanTrans,
+        src_lang: finalSrcLang,
+        target_lang: targetLang,
+        source: "translator",
+        saved: true,
+      });
+      setSaveSuccess(true);
+      setTimeout(() => setSaveSuccess(false), 3000);
+
+      if (onWordSaved) {
+        onWordSaved({
+          id: `temp-${Date.now()}`,
+          text: cleanWord,
+          translation: cleanTrans,
+          src_lang: finalSrcLang,
+          target_lang: targetLang,
+          box: 1,
+          times_seen: 1,
+          next_review: new Date().toISOString(),
+          correct_count: 0,
+          wrong_count: 0,
+          last_practiced: null,
+          created_at: new Date().toISOString(),
+          source_title: "Translator",
+          source_url: "",
+          sentence: "",
+        });
+      }
+    } catch (err: unknown) {
+      console.error("Failed to save word:", err);
+    } finally {
+      setSavingWord(false);
+    }
+  }
+
+// Compress and downscale image before upload to avoid multi-megabyte transfers
+async function compressImageForOcr(file: File): Promise<string> {
+  return new Promise((resolve, reject) => {
+    const img = new Image();
+    const objectUrl = URL.createObjectURL(file);
+
+    img.onload = () => {
+      URL.revokeObjectURL(objectUrl);
+      const MAX_DIM = 1280;
+      let width = img.naturalWidth || img.width;
+      let height = img.naturalHeight || img.height;
+
+      if (width > MAX_DIM || height > MAX_DIM) {
+        if (width > height) {
+          height = Math.round((height * MAX_DIM) / width);
+          width = MAX_DIM;
+        } else {
+          width = Math.round((width * MAX_DIM) / height);
+          height = MAX_DIM;
+        }
+      }
+
+      const canvas = document.createElement("canvas");
+      canvas.width = Math.max(1, width);
+      canvas.height = Math.max(1, height);
+      const ctx = canvas.getContext("2d");
+      if (!ctx) {
+        const reader = new FileReader();
+        reader.onload = () => resolve(reader.result as string);
+        reader.onerror = () => reject(new Error("Failed to read image"));
+        reader.readAsDataURL(file);
+        return;
+      }
+
+      // Draw white background in case image has transparency (PNG)
+      ctx.fillStyle = "#ffffff";
+      ctx.fillRect(0, 0, canvas.width, canvas.height);
+      ctx.drawImage(img, 0, 0, canvas.width, canvas.height);
+
+      // Export as crisp JPEG with 0.82 quality: ~100KB payload instead of 5MB
+      const dataUrl = canvas.toDataURL("image/jpeg", 0.82);
+      resolve(dataUrl);
+    };
+
+    img.onerror = () => {
+      URL.revokeObjectURL(objectUrl);
+      const reader = new FileReader();
+      reader.onload = () => resolve(reader.result as string);
+      reader.onerror = () => reject(new Error("Failed to read image file"));
+      reader.readAsDataURL(file);
+    };
+
+    img.src = objectUrl;
+  });
+}
+
+  // Process image for translation (OCR)
+  const handleImageFile = useCallback(
+    async (file: File) => {
+      if (!file) return;
+      if (!file.type.startsWith("image/")) {
+        setOcrError("Please upload an image file (PNG, JPG, WEBP).");
+        return;
+      }
+      if (file.size > 15 * 1024 * 1024) {
+        setOcrError("Image is too large (maximum size: 15 MB).");
+        return;
+      }
+
+      setOcrError(null);
+      setOcrLoading(true);
+
+      try {
+        // Fast client-side resize and compression to ~100KB in ~20ms
+        const dataUrl = await compressImageForOcr(file);
+
+        const res = await fetch("/api/ocr", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({
+            image: dataUrl,
+            lang: srcLang === "auto" ? "en" : srcLang,
+          }),
+        });
+
+        if (!res.ok) {
+          const errData = (await res.json().catch(() => null)) as { error?: string } | null;
+          throw new Error(errData?.error || "Failed to extract text from image");
+        }
+
+        const data = (await res.json()) as { ok?: boolean; text?: string; error?: string };
+        const extractedText = (data?.text || "").trim();
+
+        if (!extractedText) {
+          setOcrError("No text detected in this image. Try another photo or clearer image.");
+          return;
+        }
+
+        setInputText(extractedText);
+        textareaRef.current?.focus();
+      } catch (err: unknown) {
+        const message =
+          err instanceof Error && err.message
+            ? err.message
+            : "Failed to extract text from image";
+        setOcrError(message);
+      } finally {
+        setOcrLoading(false);
+      }
+    },
+    [srcLang],
+  );
+
+interface BrowserSpeechRecognitionEvent {
+  resultIndex: number;
+  results: {
+    length: number;
+    [index: number]: {
+      [index: number]: {
+        transcript: string;
+      };
+    };
+  };
+}
+
+interface BrowserSpeechRecognitionErrorEvent {
+  error: string;
+}
+
+interface BrowserSpeechRecognitionInstance {
+  continuous: boolean;
+  interimResults: boolean;
+  lang: string;
+  onstart: (() => void) | null;
+  onresult: ((event: BrowserSpeechRecognitionEvent) => void) | null;
+  onerror: ((event: BrowserSpeechRecognitionErrorEvent) => void) | null;
+  onend: (() => void) | null;
+  start: () => void;
+  stop: () => void;
+  abort: () => void;
+}
+
+type BrowserSpeechRecognitionConstructor = new () => BrowserSpeechRecognitionInstance;
+
+  // Speech Recognition (Microphone Voice Dictation)
+  const [isListening, setIsListening] = useState(false);
+  const [speechError, setSpeechError] = useState<string | null>(null);
+  const recognitionRef = useRef<BrowserSpeechRecognitionInstance | null>(null);
+
+  const getSpeechLang = useCallback((langCode: string): string => {
+    const map: Record<string, string> = {
+      en: "en-US",
+      ar: "ar-SA",
+      es: "es-ES",
+      fr: "fr-FR",
+      de: "de-DE",
+      it: "it-IT",
+      pt: "pt-BR",
+      ru: "ru-RU",
+      tr: "tr-TR",
+      ja: "ja-JP",
+      ko: "ko-KR",
+      zh: "zh-CN",
+      nl: "nl-NL",
+      pl: "pl-PL",
+      sv: "sv-SE",
+    };
+    if (langCode === "auto") {
+      // WordTap is an English-learning app and the source defaults to "auto".
+      // Using navigator.language here made English speech get recognized as the
+      // browser's UI language (e.g. Arabic), producing a completely different word.
+      return "en-US";
+    }
+    return map[langCode] || langCode;
+  }, []);
+
+  const toggleListening = useCallback(() => {
+    if (typeof window === "undefined") return;
+
+    if (isListening) {
+      if (recognitionRef.current) {
+        try {
+          recognitionRef.current.stop();
+        } catch {}
+      }
+      setIsListening(false);
+      return;
+    }
+
+    const SpeechRecognitionAPI =
+      (window as unknown as { SpeechRecognition?: BrowserSpeechRecognitionConstructor }).SpeechRecognition ||
+      (window as unknown as { webkitSpeechRecognition?: BrowserSpeechRecognitionConstructor }).webkitSpeechRecognition;
+
+    if (!SpeechRecognitionAPI) {
+      setSpeechError("Speech recognition is not supported in this browser. Try Chrome, Edge, or Safari.");
+      setTimeout(() => setSpeechError(null), 4000);
+      return;
+    }
+
+    setSpeechError(null);
+    try {
+      const recognition = new SpeechRecognitionAPI();
+      recognitionRef.current = recognition;
+      recognition.continuous = false;
+      recognition.interimResults = true;
+      recognition.lang = getSpeechLang(srcLang);
+
+      recognition.onstart = () => {
+        setIsListening(true);
+      };
+
+      recognition.onresult = (event: BrowserSpeechRecognitionEvent) => {
+        let transcript = "";
+        for (let i = event.resultIndex; i < event.results.length; i++) {
+          transcript += event.results[i][0].transcript;
+        }
+        if (transcript.trim()) {
+          setInputText(transcript.trim());
+          if (debounceTimer.current) clearTimeout(debounceTimer.current);
+          void fetchTranslation(transcript.trim(), srcLang, targetLang);
+        }
+      };
+
+      recognition.onerror = (event: BrowserSpeechRecognitionErrorEvent) => {
+        setIsListening(false);
+        if (event.error === "not-allowed") {
+          setSpeechError("Microphone permission denied. Please allow microphone in browser.");
+        } else if (event.error !== "no-speech" && event.error !== "aborted") {
+          setSpeechError(`Speech error: ${event.error}`);
+        }
+        setTimeout(() => setSpeechError(null), 4000);
+      };
+
+      recognition.onend = () => {
+        setIsListening(false);
+      };
+
+      recognition.start();
+    } catch {
+      setIsListening(false);
+      setSpeechError("Failed to start voice input. Please try again.");
+      setTimeout(() => setSpeechError(null), 4000);
+    }
+  }, [isListening, srcLang, targetLang, getSpeechLang, fetchTranslation]);
+
+  useEffect(() => {
+    return () => {
+      if (recognitionRef.current) {
+        try {
+          recognitionRef.current.abort();
+        } catch {}
+      }
+    };
+  }, []);
+
+  const isRTL =
+    /[\u0600-\u06FF\u0590-\u05FF\u0750-\u077F]/.test(inputText) ||
+    (srcLang === "ar" && !inputText);
+
+  const detectedLabel =
+    srcLang === "auto" && result?.detectedSrcLang
+      ? `(${ALL_LANGS.find((l) => l.code === result.detectedSrcLang)?.native || result.detectedSrcLang})`
+      : "";
+
+  return (
+    <section
+      aria-label="Google Translate tool"
+      className="apple-card rounded-3xl overflow-x-clip transition-[color,background-color,border-color,opacity,transform,scale] min-w-0"
+    >
+      {/* Top Header / Language Switcher Bar */}
+      <div className="grid grid-cols-[minmax(0,1fr)_auto_minmax(0,1fr)] items-center rounded-t-3xl border-b border-line/60 bg-surface px-2 sm:px-4 py-2 sm:py-2.5 gap-1.5 sm:gap-2.5">
+        {/* Source Language Segmented Control (Left Column) */}
+        <div className="flex items-center min-w-0">
+          <div className="apple-segmented-container max-w-full overflow-x-auto no-scrollbar">
+            <button
+              type="button"
+              onClick={() => selectSrcLang("auto")}
+              data-active={srcLang === "auto" ? "true" : undefined}
+              className="apple-segmented-item whitespace-nowrap text-[length:var(--text-control)] min-h-11 px-2.5 sm:px-3 hidden sm:inline-flex"
+            >
+              <span>Detect language</span>
+              {detectedLabel ? (
+                <span className="opacity-75 font-normal ms-1 text-[length:var(--text-label)]">
+                  {detectedLabel}
+                </span>
+              ) : null}
+            </button>
+            {topSrcLangs.map((code) => {
+              const lang = ALL_LANGS.find((l) => l.code === code) || { code, native: code };
+              const isActive = srcLang === code;
+              return (
+                <button
+                  key={`src-${code}`}
+                  type="button"
+                  onClick={() => selectSrcLang(code)}
+                  data-active={isActive ? "true" : undefined}
+                  className={`apple-segmented-item whitespace-nowrap text-[length:var(--text-control)] min-h-11 px-2.5 sm:px-3 ${
+                    isActive ? "hidden sm:inline-flex" : "hidden xl:inline-flex"
+                  }`}
+                >
+                  {lang.native}
+                </button>
+              );
+            })}
+            <LanguageDropdown
+              current={srcLang}
+              onSelect={selectSrcLang}
+              align="left"
+              includeAuto
+              mobileLabel={
+                srcLang === "auto"
+                  ? detectedLabel
+                    ? `Detect ${detectedLabel}`
+                    : "Detect"
+                  : ALL_LANGS.find((l) => l.code === srcLang)?.native || srcLang
+              }
+            />
+          </div>
+        </div>
+
+        {/* Swap Button ⇄ (Center Column) */}
+        <div className="flex items-center justify-center shrink-0 px-0.5 sm:px-2">
+          <button
+            type="button"
+            onClick={handleSwap}
+            title="Swap languages"
+            aria-label="Swap languages"
+            className="w-8 h-8 rounded-full border border-line bg-surface hover:bg-black/[0.08] dark:hover:bg-white/[0.12] text-muted hover:text-ink active:scale-90 transition-transform duration-100 flex items-center justify-center cursor-pointer shadow-2xs shrink-0"
+          >
+            <svg
+              className="w-4 h-4"
+              viewBox="0 0 24 24"
+              fill="none"
+              stroke="currentColor"
+              strokeWidth="2.2"
+              strokeLinecap="round"
+              strokeLinejoin="round"
+            >
+              <path d="M8 7h12m0 0l-4-4m4 4l-4 4m-4 6H4m0 0l4 4m-4-4l4-4" />
+            </svg>
+          </button>
+        </div>
+
+        {/* Target Language Segmented Control & Save Mode (Right Column) */}
+        <div className="flex items-center justify-end gap-1 sm:gap-2 min-w-0">
+          <div className="apple-segmented-container max-w-full overflow-x-auto no-scrollbar">
+            {topTargetLangs.map((code) => {
+              const lang = ALL_LANGS.find((l) => l.code === code) || { code, native: code };
+              const isActive = targetLang === code;
+              return (
+                <button
+                  key={`target-${code}`}
+                  type="button"
+                  onClick={() => selectTargetLang(code)}
+                  data-active={isActive ? "true" : undefined}
+                  className={`apple-segmented-item whitespace-nowrap text-[length:var(--text-control)] min-h-11 px-2.5 sm:px-3 ${
+                    isActive ? "hidden sm:inline-flex" : "hidden xl:inline-flex"
+                  }`}
+                >
+                  {lang.native}
+                </button>
+              );
+            })}
+            <LanguageDropdown
+              current={targetLang}
+              onSelect={selectTargetLang}
+              align="right"
+              mobileLabel={ALL_LANGS.find((l) => l.code === targetLang)?.native || targetLang}
+            />
+          </div>
+
+          {/* Save mode indicator / link to Settings (Visible on sm+ viewports where space allows) */}
+          <Link
+            href="/settings"
+            title="Configure Word Saving in Settings (Auto-save / Manual)"
+            className="hidden sm:inline-flex h-7 items-center gap-1 sm:gap-1.5 px-2 sm:px-2.5 text-xs font-medium rounded-full bg-black/[0.03] dark:bg-white/[0.06] border border-line text-muted hover:text-ink transition-[color,background-color,border-color,opacity,transform,scale] shrink-0"
+          >
+            {(settings.translateSaveMode || "manual") === "auto" ? (
+              <>
+                <span className="h-1.5 w-1.5 rounded-full bg-subtitle animate-pulse" />
+                <span className="text-[11px] font-semibold text-ink">Auto-save</span>
+              </>
+            ) : (
+              <span className="text-[11px]">Manual save</span>
+            )}
+          </Link>
+        </div>
+      </div>
+
+      {/* Two Column Layout (Input on Left, Translation on Right) */}
+      <div className="grid grid-cols-1 md:grid-cols-2 divide-y md:divide-y-0 md:divide-x divide-line min-h-[220px]">
+        {/* Source Text Box */}
+        <div
+          className={`flex flex-col justify-between p-4 sm:p-5 relative bg-transparent transition-colors ${
+            isDraggingOver ? "bg-subtitle/5 ring-2 ring-inset ring-subtitle/50" : ""
+          }`}
+          onDragOver={(e) => {
+            e.preventDefault();
+            e.stopPropagation();
+            if (!isDraggingOver) setIsDraggingOver(true);
+          }}
+          onDragLeave={(e) => {
+            e.preventDefault();
+            e.stopPropagation();
+            setIsDraggingOver(false);
+          }}
+          onDrop={(e) => {
+            e.preventDefault();
+            e.stopPropagation();
+            setIsDraggingOver(false);
+            const file = e.dataTransfer.files?.[0];
+            if (file && file.type.startsWith("image/")) {
+              void handleImageFile(file);
+            }
+          }}
+        >
+          <div className="relative">
+            <textarea
+              ref={textareaRef}
+              rows={4}
+              maxLength={2000}
+              aria-label="Enter text to translate"
+              value={inputText}
+              onChange={(e) => {
+                if (autoSaveTimer.current) clearTimeout(autoSaveTimer.current);
+                setInputText(e.target.value);
+              }}
+              onKeyDown={(e) => {
+                if (e.key === "Enter" && !e.shiftKey) {
+                  e.preventDefault();
+                  handleImmediateAutoSave();
+                }
+              }}
+              onPaste={(e) => {
+                const items = e.clipboardData?.items;
+                if (items) {
+                  for (let i = 0; i < items.length; i++) {
+                    const item = items[i];
+                    if (item.type.indexOf("image") !== -1) {
+                      const file = item.getAsFile();
+                      if (file) {
+                        e.preventDefault();
+                        void handleImageFile(file);
+                        return;
+                      }
+                    }
+                  }
+                }
+              }}
+              onBlur={() => {
+                handleImmediateAutoSave();
+              }}
+              placeholder="Enter text to translate"
+              dir={isRTL ? "rtl" : "ltr"}
+              className={`w-full bg-transparent resize-none font-sans text-xl sm:text-2xl font-semibold text-ink placeholder:text-muted/50 focus:outline-none border-0 py-0 leading-relaxed ${
+                isRTL ? "pl-11 pr-2 text-right" : "pr-11 pl-2 text-left"
+              }`}
+            />
+
+            {/* Clear Button (X) - Dynamically positioned on the opposite side of text origin */}
+            {inputText ? (
+              <button
+                type="button"
+                onClick={() => {
+                  setInputText("");
+                  setResult(null);
+                  textareaRef.current?.focus();
+                }}
+                className={`absolute top-0.5 ${
+                  isRTL ? "left-0" : "right-0"
+                } p-1.5 text-muted hover:text-ink rounded-lg hover:bg-white/10 transition-colors z-10`}
+                title="Clear text"
+                aria-label="Clear text"
+              >
+                <CloseIcon />
+              </button>
+            ) : null}
+
+            {/* Source Part of Speech Badges (noun / verb / adj / past / present etc.) */}
+            {effectivePartsOfSpeech.length > 0 ? (
+              <div
+                className={`mt-2.5 flex items-center gap-1.5 flex-wrap ${
+                  isRTL ? "justify-end" : "justify-start"
+                }`}
+              >
+                {effectivePartsOfSpeech.map((pos) => {
+                  const p = pos.toLowerCase();
+                  const meta = POS_BADGES[p] || {
+                    en: p,
+                    ar: p,
+                    badge: "bg-subtitle/15 text-subtitle-edge dark:text-subtitle border-subtitle/30",
+                  };
+                  return (
+                    <span
+                      key={p}
+                      className={`inline-flex items-center gap-1 px-2.5 py-0.5 rounded-full text-xs font-bold border tracking-wide shadow-2xs select-none ${meta.badge}`}
+                      title={`Part of speech: ${meta.en} (${meta.ar})`}
+                    >
+                      <span>{meta.en}</span>
+                      <span className="opacity-75 font-normal text-[10px]">· {meta.ar}</span>
+                    </span>
+                  );
+                })}
+              </div>
+            ) : null}
+
+            {/* Source Pronunciation / Phonetics */}
+            {result?.sourcePronunciation ? (
+              <p
+                className={`mt-2 text-xs sm:text-sm font-mono text-muted/80 select-all ${
+                  isRTL ? "text-right" : "text-left"
+                }`}
+              >
+                {result.sourcePronunciation}
+              </p>
+            ) : null}
+
+            {/* Source Monolingual Dictionary Definitions (Left Side) */}
+            {sourceDefinitionsList.length > 0 ? (
+              <div className="mt-3 pt-3 border-t border-line/40 space-y-2 text-left" dir="ltr">
+                <div className="flex items-center justify-between text-xs font-semibold text-muted">
+                  <span className="flex items-center gap-1.5 text-ink font-bold">
+                    <BookOpenIcon size={14} className="text-subtitle" />
+                    <span>Definitions</span>
+                    <span className="text-[11px] font-normal text-muted opacity-80">(معاني الكلمة)</span>
+                  </span>
+                  {sourceDefinitionsList.length > 5 && (
+                    <button type="button" aria-expanded={showAllDefinitions}
+                      onClick={() => setShowAllDefinitions(prev => !prev)}
+                      className="text-[11px] font-semibold text-amber-700 dark:text-subtitle hover:underline cursor-pointer">
+                      {showAllDefinitions ? "Show less" : `+${sourceDefinitionsList.length - 5} more`}
+                    </button>
+                  )}
+                </div>
+
+                <div className="space-y-1.5">
+                    {sourceDefinitionsList.slice(0, showAllDefinitions ? undefined : 5).map((def, dIdx) => {
+                      const p = (def.partOfSpeech || "").toLowerCase();
+                      const meta = POS_BADGES[p] || {
+                        en: p,
+                        ar: p,
+                        badge: "bg-surface border-line text-muted",
+                      };
+                      return (
+                        <div
+                          key={`sdef-${dIdx}`}
+                          className="text-xs text-ink/90 flex items-start gap-2 leading-relaxed bg-black/[0.02] dark:bg-white/[0.03] p-2 rounded-xl border border-line/30"
+                        >
+                          <span
+                            className={`inline-flex items-center px-1.5 py-0.2 rounded text-[10px] font-bold border shrink-0 mt-0.5 ${meta.badge}`}
+                          >
+                            {meta.en}
+                          </span>
+                          <span className="flex-1 select-text">{def.text}</span>
+                        </div>
+                      );
+                    })}
+                  </div>
+              </div>
+            ) : null}
+
+            {/* Google-style Spell Correction Banner */}
+            {result?.correction ? (
+              <div
+                className={`mt-3 p-3 rounded-2xl bg-subtitle/10 border border-subtitle/30 text-xs sm:text-sm space-y-1.5 shadow-sm ${
+                  isRTL ? "text-right" : "text-left"
+                }`}
+              >
+                {result.correction.autoCorrected ? (
+                  <>
+                    <div className="flex items-center gap-1.5 flex-wrap text-ink font-medium">
+                      <SparklesIcon size={16} className="text-subtitle shrink-0" />
+                      <span>Showing translation for</span>
+                      <button
+                        type="button"
+                        onClick={() => {
+                          if (debounceTimer.current) clearTimeout(debounceTimer.current);
+                          if (result?.correction) {
+                            setInputText(result.correction.correctedText);
+                            void fetchTranslation(result.correction.correctedText, srcLang, targetLang);
+                          }
+                        }}
+                        className="font-bold text-subtitle hover:underline italic cursor-pointer text-sm sm:text-base bg-subtitle/15 px-2 py-0.5 rounded-lg border border-subtitle/30"
+                      >
+                        {result.correction.correctedText}
+                      </button>
+                      <span className="text-muted text-[11px]">
+                        (عرض الترجمة لـ <strong className="text-subtitle font-semibold">{result.correction.correctedText}</strong>)
+                      </span>
+                    </div>
+                    <div className="text-xs text-muted flex items-center gap-1.5 flex-wrap">
+                      <span>Translate</span>
+                      <button
+                        type="button"
+                        onClick={() => {
+                          if (debounceTimer.current) clearTimeout(debounceTimer.current);
+                          if (result?.correction) {
+                            void fetchTranslation(result.correction.originalText, srcLang, targetLang, true);
+                          }
+                        }}
+                        className="text-subtitle hover:underline font-medium cursor-pointer underline-offset-2"
+                      >
+                        {result.correction.originalText}
+                      </button>
+                      <span>instead</span>
+                      <span className="text-muted/70 text-[11px]">
+                        (ترجمة {result.correction.originalText} بدلاً من ذلك)
+                      </span>
+                    </div>
+                  </>
+                ) : (
+                  <div className="flex items-center gap-2 flex-wrap text-ink font-medium">
+                    <LightbulbIcon size={16} className="text-subtitle shrink-0" />
+                    <span>Did you mean:</span>
+                    <button
+                      type="button"
+                      onClick={() => {
+                        if (debounceTimer.current) clearTimeout(debounceTimer.current);
+                        if (result?.correction) {
+                          setInputText(result.correction.correctedText);
+                          void fetchTranslation(result.correction.correctedText, srcLang, targetLang);
+                        }
+                      }}
+                      className="font-bold text-subtitle hover:underline italic cursor-pointer text-sm sm:text-base bg-subtitle/20 hover:bg-subtitle/30 px-2.5 py-0.5 rounded-lg border border-subtitle/40 transition-colors"
+                    >
+                      {result.correction.correctedText}
+                    </button>
+                    <span className="text-muted text-[11px]">
+                      (هل تقصد: <strong className="text-subtitle font-semibold">{result.correction.correctedText}</strong>؟)
+                    </span>
+                  </div>
+                )}
+              </div>
+            ) : null}
+
+            {/* Drag and Drop Active Overlay */}
+            {isDraggingOver ? (
+              <div className="absolute inset-0 z-20 rounded-2xl border-2 border-dashed border-subtitle bg-surface/95 backdrop-blur-xs flex flex-col items-center justify-center gap-2 pointer-events-none p-4 text-center">
+                <ImageIcon size={36} className="text-subtitle animate-bounce" />
+                <p className="text-sm font-bold text-ink">Drop image to translate</p>
+                <p className="text-xs text-muted">إفلات الصورة لاستخراج النص والترجمة</p>
+              </div>
+            ) : null}
+
+            {/* OCR Processing Banner */}
+            {ocrLoading ? (
+              <div className="mt-3 p-3 rounded-2xl bg-subtitle/10 border border-subtitle/30 flex items-center gap-2.5 text-xs sm:text-sm text-ink animate-pulse shadow-sm">
+                <span className="h-4 w-4 rounded-full border-2 border-subtitle border-t-transparent animate-spin shrink-0" />
+                <div className="flex-1">
+                  <span className="font-semibold text-subtitle">Extracting text from image...</span>
+                  <span className="text-muted text-xs ms-1.5">(جارِ استخراج النص والترجمة...)</span>
+                </div>
+              </div>
+            ) : null}
+
+            {/* OCR Error Banner */}
+            {ocrError ? (
+              <div className="mt-3 p-3 rounded-2xl bg-red-500/10 border border-red-500/30 flex items-center justify-between gap-2 text-xs sm:text-sm text-red-400 shadow-sm">
+                <div className="flex items-center gap-2 min-w-0">
+                  <svg className="w-4 h-4 text-bad shrink-0" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round"><path d="M10.29 3.86L1.82 18a2 2 0 0 0 1.71 3h16.94a2 2 0 0 0 1.71-3L13.71 3.86a2 2 0 0 0-3.42 0z"/><line x1="12" y1="9" x2="12" y2="13"/><line x1="12" y1="17" x2="12.01" y2="17"/></svg>
+                  <span className="break-words">{ocrError}</span>
+                </div>
+                <button
+                  type="button"
+                  onClick={() => setOcrError(null)}
+                  className="p-1 text-red-400 hover:text-red-200 text-sm font-bold rounded-lg hover:bg-white/10"
+                  aria-label="Dismiss error"
+                >
+                  ✕
+                </button>
+              </div>
+            ) : null}
+
+            {/* Voice Input Listening Pulse Banner */}
+            {isListening ? (
+              <div className="mt-3 p-3 rounded-2xl bg-red-500/10 border border-red-500/30 flex items-center justify-between gap-2.5 text-xs sm:text-sm text-red-500 shadow-sm animate-pulse">
+                <div className="flex items-center gap-2">
+                  <span className="h-3 w-3 rounded-full bg-red-500 animate-ping" />
+                  <span className={customTranslation || customNote ? "font-bold" : ""}>Listening... Speak now</span>
+                  <span className="text-muted text-xs ms-1">(جاري الاستماع... تحدث الآن)</span>
+                </div>
+                <button
+                  type="button"
+                  onClick={toggleListening}
+                  className="px-2 py-0.5 rounded-lg bg-red-500/20 hover:bg-red-500/30 font-semibold text-xs text-red-500 transition-colors"
+                >
+                  Done / إنهاء
+                </button>
+              </div>
+            ) : null}
+
+            {/* Speech Recognition Error Banner */}
+            {speechError ? (
+              <div className="mt-3 p-2.5 rounded-2xl bg-amber-500/10 border border-amber-500/30 flex items-center justify-between gap-2 text-xs text-amber-500 shadow-sm">
+                <span className="break-words flex items-center gap-1.5"><MicIcon size={14} /> {speechError}</span>
+                <button
+                  type="button"
+                  onClick={() => setSpeechError(null)}
+                  className="p-1 hover:bg-white/10 rounded-md font-bold"
+                  aria-label="Dismiss voice error"
+                >
+                  ✕
+                </button>
+              </div>
+            ) : null}
+          </div>
+
+          {/* Bottom Toolbar for Source */}
+          <div className="flex items-center justify-between pt-4 mt-2 border-t border-line/40 gap-2 flex-wrap">
+            <div className="flex items-center gap-1">
+              <button
+                type="button"
+                onClick={() =>
+                  handleSpeak(
+                    inputText,
+                    srcLang === "auto"
+                      ? result && result.text === inputText.trim()
+                        ? result.detectedSrcLang || "en"
+                        : "en"
+                      : srcLang,
+                  )
+                }
+                disabled={!inputText}
+                title="Listen"
+                aria-label="Listen to source text"
+                className="p-2 min-h-10 min-w-10 rounded-xl text-muted hover:text-ink hover:bg-white/10 disabled:opacity-30 disabled:cursor-not-allowed transition-[color,background-color,border-color,opacity,transform,scale] inline-flex items-center justify-center"
+              >
+                <SpeakerIcon size={19} />
+              </button>
+              <button
+                type="button"
+                onClick={() => handleCopy(inputText, "src")}
+                disabled={!inputText}
+                title={copiedSrc ? "Copied!" : "Copy text"}
+                aria-label="Copy source text"
+                className="p-2 min-h-10 min-w-10 rounded-xl text-muted hover:text-ink hover:bg-white/10 disabled:opacity-30 disabled:cursor-not-allowed transition-[color,background-color,border-color,opacity,transform,scale] relative inline-flex items-center justify-center"
+              >
+                {copiedSrc ? (
+                  <span className="text-xs font-bold text-subtitle">✓</span>
+                ) : (
+                  <svg
+                    className="w-4 h-4"
+                    viewBox="0 0 24 24"
+                    fill="none"
+                    stroke="currentColor"
+                    strokeWidth="2"
+                    strokeLinecap="round"
+                    strokeLinejoin="round"
+                  >
+                    <rect width="14" height="14" x="8" y="8" rx="2" ry="2" />
+                    <path d="M4 16c-1.1 0-2-.9-2-2V4c0-1.1.9-2 2-2h10c1.1 0 2 .9 2 2" />
+                  </svg>
+                )}
+              </button>
+
+              {/* Photo / Image Translation (OCR) Button */}
+              <input
+                ref={fileInputRef}
+                type="file"
+                accept="image/*"
+                className="hidden"
+                onChange={(e) => {
+                  const file = e.target.files?.[0];
+                  if (file) {
+                    void handleImageFile(file);
+                  }
+                  e.target.value = "";
+                }}
+              />
+              <button
+                type="button"
+                onClick={() => fileInputRef.current?.click()}
+                disabled={ocrLoading}
+                title="Translate image / photo (OCR)"
+                aria-label="Translate image or photo"
+                className="p-2 rounded-xl text-muted hover:text-ink hover:bg-white/10 disabled:opacity-50 transition-[color,background-color,border-color,opacity,transform,scale] flex items-center gap-1.5"
+              >
+                {ocrLoading ? (
+                  <span className="h-4 w-4 rounded-full border-2 border-subtitle border-t-transparent animate-spin" />
+                ) : (
+                  <ImageIcon size={19} />
+                )}
+              </button>
+
+              {/* Voice Input Microphone Button */}
+              <button
+                type="button"
+                onClick={toggleListening}
+                title={
+                  isListening
+                    ? "Stop listening (جاري الاستماع... اضغط للإيقاف)"
+                    : "Voice input / Translate by speaking (إدخال صوتي)"
+                }
+                aria-label="Translate by voice"
+                className={`p-2 rounded-xl transition-[color,background-color,border-color,opacity,transform,scale] flex items-center gap-1.5 relative ${
+                  isListening
+                    ? "bg-red-500/15 text-red-500 ring-2 ring-red-500/40 shadow-sm"
+                    : "text-muted hover:text-ink hover:bg-white/10"
+                }`}
+              >
+                <MicIcon size={19} className={isListening ? "animate-pulse text-red-500" : ""} />
+                {isListening && (
+                  <span className="h-2 w-2 rounded-full bg-red-500 animate-ping absolute top-1 right-1" />
+                )}
+              </button>
+
+              {/* Translation Provider Selector Dropdown */}
+              <div className="h-4 w-px bg-line/60 mx-1 shrink-0" />
+              <div className="relative inline-block" ref={providerMenuRef}>
+                <button
+                  type="button"
+                  onClick={() => setProviderMenuOpen((prev) => !prev)}
+                  title="Choose translation provider / dictionary"
+                  className="h-7 px-2 sm:px-2.5 rounded-lg flex items-center gap-1.5 text-xs font-semibold bg-black/[0.04] dark:bg-white/[0.08] hover:bg-black/[0.08] dark:hover:bg-white/[0.12] text-ink transition-[color,background-color,border-color,opacity,transform,scale] cursor-pointer border border-line/40 select-none"
+                >
+                  <span className="text-xs">
+                    {provider === "wordtap" ? "WordTap" : provider === "udictionary" ? "U-Dict" : "Google"}
+                  </span>
+                  <svg
+                    className={`w-3 h-3 opacity-60 transition-transform duration-150 ${
+                      providerMenuOpen ? "rotate-180" : ""
+                    }`}
+                    viewBox="0 0 24 24"
+                    fill="none"
+                    stroke="currentColor"
+                    strokeWidth="2.5"
+                  >
+                    <polyline points="6 9 12 15 18 9" />
+                  </svg>
+                </button>
+
+                {providerMenuOpen && (
+                  <div
+                    role="menu"
+                    className="absolute bottom-full mb-1.5 start-0 z-50 min-w-[200px] max-w-[calc(100vw-2rem)] rounded-2xl border border-line bg-surface/95 p-1.5 shadow-2xl backdrop-blur-xl space-y-1"
+                  >
+                    <div className="px-3 py-1.5 text-[11px] font-semibold uppercase tracking-wider text-muted border-b border-line/40 mb-1">
+                      Translation Provider
+                    </div>
+                    <button
+                      type="button"
+                      onClick={() => selectProvider("wordtap")}
+                      className={`w-full flex items-center justify-between px-3 py-2 rounded-xl text-xs font-medium transition-[color,background-color,border-color,opacity,transform,scale] cursor-pointer ${
+                        provider === "wordtap"
+                          ? "bg-subtitle/15 text-ink font-semibold"
+                          : "text-muted hover:text-ink hover:bg-black/5 dark:hover:bg-white/5"
+                      }`}
+                    >
+                      <div className="flex items-center gap-2">
+                        <SparklesIcon size={14} className="opacity-70" />
+                        <span>WordTap</span>
+                      </div>
+                      {provider === "wordtap" && <span className="text-subtitle font-bold">✓</span>}
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => selectProvider("google")}
+                      className={`w-full flex items-center justify-between px-3 py-2 rounded-xl text-xs font-medium transition-[color,background-color,border-color,opacity,transform,scale] cursor-pointer ${
+                        provider === "google"
+                          ? "bg-subtitle/15 text-ink font-semibold"
+                          : "text-muted hover:text-ink hover:bg-black/5 dark:hover:bg-white/5"
+                      }`}
+                    >
+                      <div className="flex items-center gap-2">
+                        <GlobeIcon size={14} className="opacity-70" />
+                        <span>Google Translate</span>
+                      </div>
+                      {provider === "google" && <span className="text-subtitle font-bold">✓</span>}
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => selectProvider("udictionary")}
+                      className={`w-full flex items-center justify-between px-3 py-2 rounded-xl text-xs font-medium transition-[color,background-color,border-color,opacity,transform,scale] cursor-pointer ${
+                        provider === "udictionary"
+                          ? "bg-subtitle/15 text-ink font-semibold"
+                          : "text-muted hover:text-ink hover:bg-black/5 dark:hover:bg-white/5"
+                      }`}
+                    >
+                      <div className="flex items-center gap-2">
+                        <BookOpenIcon size={14} className="opacity-70" />
+                        <span>U-Dictionary (Oxford)</span>
+                      </div>
+                      {provider === "udictionary" && <span className="text-subtitle font-bold">✓</span>}
+                    </button>
+                  </div>
+                )}
+              </div>
+            </div>
+
+            <span className="text-xs text-muted/60 font-mono">
+              {inputText.length} / 2000
+            </span>
+          </div>
+        </div>
+
+        {/* Target Translation Box */}
+        <div className="flex flex-col justify-between p-4 sm:p-5 bg-surface-elevated/40 relative">
+          <div>
+            {loading ? (
+              <div className="flex items-center gap-2 text-muted animate-pulse py-4">
+                <span className="h-4 w-4 rounded-full border-2 border-subtitle border-t-transparent animate-spin" />
+                <span className="text-sm">Translating...</span>
+              </div>
+            ) : result?.translation ? (
+              <div className="space-y-3">
+                {/* Header: Translated text + Edit/Customize button */}
+                <div className="flex items-start justify-between gap-2">
+                  <div className="min-w-0 flex-1">
+                    <div className="flex items-center gap-2.5 flex-wrap">
+                      <div
+                        dir="auto"
+                        className="font-sans text-xl sm:text-2xl font-semibold text-ink leading-relaxed select-all"
+                      >
+                        {baseTranslation}
+                      </div>
+                    </div>
+
+                    {/* Target Pronunciation / Phonetics */}
+                    {!customTranslation && result.targetPronunciation ? (
+                      <p className="text-xs sm:text-sm font-mono text-muted/80 select-all">
+                        {result.targetPronunciation}
+                      </p>
+                    ) : null}
+                  </div>
+
+                  {/* Edit/Customize Button */}
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setEditMeaning(baseTranslation);
+                      setEditNote(customNote);
+                      setIsEditing((prev) => !prev);
+                    }}
+                    className={`shrink-0 flex items-center gap-1.5 px-3 py-1.5 rounded-full text-xs font-medium border transition-[color,background-color,border-color,opacity,transform,scale] cursor-pointer ${
+                      isEditing || customTranslation || customNote
+                        ? "bg-subtitle/15 text-ink border-subtitle/40 font-semibold"
+                        : "text-muted hover:text-ink hover:bg-black/5 dark:hover:bg-white/10 border-line"
+                    }`}
+                    title="Edit meaning or add a personal note"
+                  >
+                    <svg className="w-3.5 h-3.5 opacity-80" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
+                      <path d="M12 20h9" /><path d="M16.5 3.5a2.121 2.121 0 0 1 3 3L7 19l-4 1 1-4L16.5 3.5z" />
+                    </svg>
+                    <span className={customTranslation || customNote ? "font-bold" : ""}>
+                      {customTranslation || customNote ? "Edit meaning" : "Edit / Note"}
+                    </span>
+                  </button>
+                </div>
+
+                {/* Active Custom Meaning & Note Badges (when not editing) */}
+                {(customTranslation || customNote) && !isEditing ? (
+                  <div className="flex flex-wrap items-center gap-2 pt-0.5">
+                    {customTranslation && customTranslation !== result.translation ? (
+                      <span className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full bg-subtitle/15 border border-subtitle/30 text-xs text-ink font-medium">
+                        <span className="text-subtitle font-bold text-[11px]">Custom:</span>
+                        <span className="font-semibold">{customTranslation}</span>
+                        <button
+                          type="button"
+                          onClick={() => {
+                            setCustomTranslation("");
+                            setEditMeaning(result.translation);
+                          }}
+                          className="ms-1 text-[11px] text-muted hover:text-bad underline cursor-pointer"
+                          title="Restore default translation"
+                        >
+                          (Original: {result.translation})
+                        </button>
+                      </span>
+                    ) : null}
+
+                    {customNote ? (
+                      <span className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full bg-blue-500/10 border border-blue-500/25 text-xs text-ink font-medium">
+                        <svg className="w-3 h-3 text-blue-500" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
+                          <path d="M21 15a2 2 0 0 1-2 2H7l-4 4V5a2 2 0 0 1 2-2h14a2 2 0 0 1 2 2z" />
+                        </svg>
+                        <span className="text-blue-500 font-semibold text-[11px]">Note:</span>
                         <span dir="auto">{customNote}</span>
                         <button
                           type="button"
@@ -1192,7 +2384,7 @@ export function TranslatorCard({
 
               {result?.provider && (
                 <span className="text-[10px] text-muted/70 font-mono ms-1 px-2 py-0.5 rounded-md bg-black/[0.03] dark:bg-white/[0.05]">
-                  via {result.provider === "udictionary" ? "U-Dictionary" : "Google"}
+                  via {result.provider === "udictionary" ? "U-Dictionary" : result.provider === "wordtap" ? "WordTap" : "Google"}
                 </span>
               )}
             </div>

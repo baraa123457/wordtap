@@ -8,7 +8,7 @@ import { fetchStats, fetchWords, setDailyGoal, deleteAccount } from "@/lib/api";
 import { exportWordsToCsv, downloadCsvFile } from "@/lib/export";
 import { exportWordsToAnki, downloadAnkiFile } from "@/lib/anki";
 import { getStoredSettings, saveStoredSettings, type UserSettings, type PracticeMode } from "@/lib/settings";
-import { fetchCloudSettings, saveCloudSettings, type CloudUserSettings } from "@/lib/settings-sync";
+import { chooseTheme, fetchCloudSettings, saveCloudSettings, type CloudUserSettings } from "@/lib/settings-sync";
 import { canSpeak, detectVoiceGender, speak } from "@/lib/speech";
 import { DownloadIcon, SpeakerIcon } from "@/components/Icons";
 import { SegmentedControl } from "@/components/SegmentedControl";
@@ -156,10 +156,12 @@ export default function SettingsPage() {
     if (authState.status !== "signed-in") return;
     fetchCloudSettings().then((cloud) => {
       if (!cloud) return;
+      const localCurrent = getStoredSettings();
       const localPatch: Partial<UserSettings> = {};
-      if (cloud.theme) localPatch.theme = cloud.theme;
+      if (cloud.theme && localCurrent.theme === "system" && !localStorage.getItem("wordtap_theme")) localPatch.theme = cloud.theme;
       if (cloud.targetLang) localPatch.targetLang = cloud.targetLang;
       if (cloud.translateSaveMode) localPatch.translateSaveMode = cloud.translateSaveMode;
+      if (cloud.translationProvider) localPatch.translationProvider = cloud.translationProvider;
       if (Object.keys(localPatch).length > 0) {
         const updated = saveStoredSettings(localPatch);
         setSettings(updated);
@@ -178,9 +180,10 @@ export default function SettingsPage() {
     const updated = saveStoredSettings(partial);
     setSettings(updated);
     const cloudPatch: CloudUserSettings = {};
-    if (partial.theme !== undefined) cloudPatch.theme = partial.theme;
+    
     if (partial.targetLang !== undefined) cloudPatch.targetLang = partial.targetLang;
     if (partial.translateSaveMode !== undefined) cloudPatch.translateSaveMode = partial.translateSaveMode;
+    if (partial.translationProvider !== undefined) cloudPatch.translationProvider = partial.translationProvider;
     if (Object.keys(cloudPatch).length > 0) {
       void saveCloudSettings(cloudPatch);
     }
@@ -349,8 +352,9 @@ export default function SettingsPage() {
               <button
                 key={t.id}
                 type="button"
-                onClick={() => update({ theme: t.id as UserSettings["theme"] })}
-                className={`flex flex-col items-start gap-2 p-4 rounded-2xl border text-start transition-all cursor-pointer ${
+                aria-pressed={isSelected}
+                onClick={() => setSettings(chooseTheme(t.id as UserSettings["theme"]))}
+                className={`flex flex-col items-start gap-2 p-4 rounded-2xl border text-start transition-[color,background-color,border-color,opacity,transform,scale] cursor-pointer ${
                   isSelected
                     ? "border-subtitle bg-subtitle/10 text-ink ring-2 ring-subtitle shadow-xs"
                     : "border-line bg-surface text-muted hover:text-ink hover:border-subtitle/40"
@@ -525,7 +529,7 @@ export default function SettingsPage() {
               onChange={(e) => update({ autoAdvance: e.target.checked })}
               className="peer sr-only"
             />
-            <div className="peer h-6 w-11 rounded-full bg-line after:absolute after:left-[2px] after:top-[2px] after:h-5 after:w-5 after:rounded-full after:bg-white after:transition-all after:content-[''] peer-checked:bg-subtitle peer-checked:after:translate-x-full peer-checked:after:border-white peer-focus-visible:ring-2 peer-focus-visible:ring-subtitle peer-focus-visible:ring-offset-2 shadow-2xs" />
+            <div className="peer h-6 w-11 rounded-full bg-line after:absolute after:left-[2px] after:top-[2px] after:h-5 after:w-5 after:rounded-full after:bg-white after:transition-[color,background-color,border-color,opacity,transform,scale] after:content-[''] peer-checked:bg-subtitle peer-checked:after:translate-x-full peer-checked:after:border-white peer-focus-visible:ring-2 peer-focus-visible:ring-subtitle peer-focus-visible:ring-offset-2 shadow-2xs" />
           </label>
         </div>
 
@@ -543,7 +547,7 @@ export default function SettingsPage() {
             <button
               type="button"
               onClick={() => toggleQuestionType("choice")}
-              className={`flex items-start gap-3.5 p-4 rounded-2xl border text-start transition-all cursor-pointer select-text ${
+              className={`flex items-start gap-3.5 p-4 rounded-2xl border text-start transition-[color,background-color,border-color,opacity,transform,scale] cursor-pointer select-text ${
                 isChoiceActive
                   ? "border-subtitle bg-subtitle/10 text-ink ring-2 ring-subtitle shadow-xs"
                   : "border-line bg-surface text-muted hover:text-ink hover:border-subtitle/40"
@@ -578,7 +582,7 @@ export default function SettingsPage() {
             <button
               type="button"
               onClick={() => toggleQuestionType("typing")}
-              className={`flex items-start gap-3.5 p-4 rounded-2xl border text-start transition-all cursor-pointer select-text ${
+              className={`flex items-start gap-3.5 p-4 rounded-2xl border text-start transition-[color,background-color,border-color,opacity,transform,scale] cursor-pointer select-text ${
                 isTypingActive
                   ? "border-subtitle bg-subtitle/10 text-ink ring-2 ring-subtitle shadow-xs"
                   : "border-line bg-surface text-muted hover:text-ink hover:border-subtitle/40"
@@ -612,7 +616,7 @@ export default function SettingsPage() {
             <button
               type="button"
               onClick={() => toggleQuestionType("dictation")}
-              className={`flex items-start gap-3.5 p-4 rounded-2xl border text-start transition-all cursor-pointer select-text ${
+              className={`flex items-start gap-3.5 p-4 rounded-2xl border text-start transition-[color,background-color,border-color,opacity,transform,scale] cursor-pointer select-text ${
                 isDictationMode
                   ? "border-subtitle bg-subtitle/10 text-ink ring-2 ring-subtitle shadow-xs"
                   : "border-line bg-surface text-muted hover:text-ink hover:border-subtitle/40"
@@ -704,16 +708,42 @@ export default function SettingsPage() {
           <div>
             <div className="font-semibold text-ink">Translation Provider (Engine)</div>
             <div className="text-xs sm:text-sm text-muted">
-              Choose your dictionary and translation engine (Google Translate or U-Dictionary / Youdao).
+              Choose WordTap’s managed translation, Google Translate, or U-Dictionary. Your choice syncs to the extension and desktop player.
             </div>
           </div>
 
-          <div className="grid gap-3 sm:grid-cols-2 pt-1">
+          <div className="grid gap-3 sm:grid-cols-3 pt-1">
+            {/* WordTap Managed Translation */}
+            <button
+              type="button"
+              onClick={() => update({ translationProvider: "wordtap" })}
+              className={`flex items-start gap-3.5 p-4 rounded-2xl border text-start transition-[color,background-color,border-color,opacity,transform,scale] cursor-pointer select-text ${
+                settings.translationProvider === "wordtap"
+                  ? "border-subtitle bg-subtitle/10 text-ink ring-2 ring-subtitle shadow-xs"
+                  : "border-line bg-surface text-muted hover:text-ink hover:border-subtitle/40"
+              }`}
+            >
+              <div className="w-9 h-9 rounded-xl bg-black/5 dark:bg-white/10 flex items-center justify-center shrink-0 text-amber-700 dark:text-subtitle">
+                <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round"><path d="M12 3v18M3 12h18"/><circle cx="12" cy="12" r="9"/></svg>
+              </div>
+              <div className="flex-1 min-w-0">
+                <div className="flex items-center justify-between gap-2">
+                  <span className="font-bold text-ink text-sm">WordTap</span>
+                  <span className={`inline-flex items-center justify-center w-5 h-5 rounded-md border text-xs font-bold transition-colors ${settings.translationProvider === "wordtap" ? "bg-subtitle text-subtitle-ink border-subtitle" : "border-line bg-surface"}`}>
+                    {settings.translationProvider === "wordtap" ? "✓" : ""}
+                  </span>
+                </div>
+                <p className="text-xs text-muted mt-1 leading-relaxed">
+                  Native English ↔ Arabic sentence translation, with Google or U-Dictionary fallback for isolated words and unsupported languages.
+                </p>
+              </div>
+            </button>
+
             {/* Google Translate */}
             <button
               type="button"
               onClick={() => update({ translationProvider: "google" })}
-              className={`flex items-start gap-3.5 p-4 rounded-2xl border text-start transition-all cursor-pointer select-text ${
+              className={`flex items-start gap-3.5 p-4 rounded-2xl border text-start transition-[color,background-color,border-color,opacity,transform,scale] cursor-pointer select-text ${
                 (settings.translationProvider || "google") === "google"
                   ? "border-subtitle bg-subtitle/10 text-ink ring-2 ring-subtitle shadow-xs"
                   : "border-line bg-surface text-muted hover:text-ink hover:border-subtitle/40"
@@ -745,7 +775,7 @@ export default function SettingsPage() {
             <button
               type="button"
               onClick={() => update({ translationProvider: "udictionary" })}
-              className={`flex items-start gap-3.5 p-4 rounded-2xl border text-start transition-all cursor-pointer select-text ${
+              className={`flex items-start gap-3.5 p-4 rounded-2xl border text-start transition-[color,background-color,border-color,opacity,transform,scale] cursor-pointer select-text ${
                 settings.translationProvider === "udictionary"
                   ? "border-subtitle bg-subtitle/10 text-ink ring-2 ring-subtitle shadow-xs"
                   : "border-line bg-surface text-muted hover:text-ink hover:border-subtitle/40"
@@ -789,7 +819,7 @@ export default function SettingsPage() {
             <button
               type="button"
               onClick={() => update({ translateSaveMode: "manual" })}
-              className={`flex items-start gap-3.5 p-4 rounded-2xl border text-start transition-all cursor-pointer select-text ${
+              className={`flex items-start gap-3.5 p-4 rounded-2xl border text-start transition-[color,background-color,border-color,opacity,transform,scale] cursor-pointer select-text ${
                 (settings.translateSaveMode || "manual") === "manual"
                   ? "border-subtitle bg-subtitle/10 text-ink ring-2 ring-subtitle shadow-xs"
                   : "border-line bg-surface text-muted hover:text-ink hover:border-subtitle/40"
@@ -825,7 +855,7 @@ export default function SettingsPage() {
             <button
               type="button"
               onClick={() => update({ translateSaveMode: "subtitles_only" })}
-              className={`flex items-start gap-3.5 p-4 rounded-2xl border text-start transition-all cursor-pointer select-text ${
+              className={`flex items-start gap-3.5 p-4 rounded-2xl border text-start transition-[color,background-color,border-color,opacity,transform,scale] cursor-pointer select-text ${
                 settings.translateSaveMode === "subtitles_only"
                   ? "border-subtitle bg-subtitle/10 text-ink ring-2 ring-subtitle shadow-xs"
                   : "border-line bg-surface text-muted hover:text-ink hover:border-subtitle/40"
@@ -861,7 +891,7 @@ export default function SettingsPage() {
             <button
               type="button"
               onClick={() => update({ translateSaveMode: "auto" })}
-              className={`flex items-start gap-3.5 p-4 rounded-2xl border text-start transition-all cursor-pointer select-text ${
+              className={`flex items-start gap-3.5 p-4 rounded-2xl border text-start transition-[color,background-color,border-color,opacity,transform,scale] cursor-pointer select-text ${
                 settings.translateSaveMode === "auto"
                   ? "border-subtitle bg-subtitle/10 text-ink ring-2 ring-subtitle shadow-xs"
                   : "border-line bg-surface text-muted hover:text-ink hover:border-subtitle/40"
@@ -967,7 +997,7 @@ export default function SettingsPage() {
             <button
               type="button"
               onClick={() => update({ selectionMode: "immediate" })}
-              className={`flex items-start gap-3.5 p-4 rounded-2xl border text-start transition-all cursor-pointer select-text ${
+              className={`flex items-start gap-3.5 p-4 rounded-2xl border text-start transition-[color,background-color,border-color,opacity,transform,scale] cursor-pointer select-text ${
                 (settings.selectionMode || "immediate") === "immediate"
                   ? "border-subtitle bg-subtitle/10 text-ink ring-2 ring-subtitle shadow-xs"
                   : "border-line bg-surface text-muted hover:text-ink hover:border-subtitle/40"
@@ -1001,7 +1031,7 @@ export default function SettingsPage() {
             <button
               type="button"
               onClick={() => update({ selectionMode: "icon" })}
-              className={`flex items-start gap-3.5 p-4 rounded-2xl border text-start transition-all cursor-pointer select-text ${
+              className={`flex items-start gap-3.5 p-4 rounded-2xl border text-start transition-[color,background-color,border-color,opacity,transform,scale] cursor-pointer select-text ${
                 settings.selectionMode === "icon"
                   ? "border-subtitle bg-subtitle/10 text-ink ring-2 ring-subtitle shadow-xs"
                   : "border-line bg-surface text-muted hover:text-ink hover:border-subtitle/40"
@@ -1037,7 +1067,7 @@ export default function SettingsPage() {
             <button
               type="button"
               onClick={() => update({ selectionMode: "alt" })}
-              className={`flex items-start gap-3.5 p-4 rounded-2xl border text-start transition-all cursor-pointer select-text ${
+              className={`flex items-start gap-3.5 p-4 rounded-2xl border text-start transition-[color,background-color,border-color,opacity,transform,scale] cursor-pointer select-text ${
                 settings.selectionMode === "alt"
                   ? "border-subtitle bg-subtitle/10 text-ink ring-2 ring-subtitle shadow-xs"
                   : "border-line bg-surface text-muted hover:text-ink hover:border-subtitle/40"
@@ -1133,7 +1163,7 @@ export default function SettingsPage() {
                 else update({ voiceGender: genderId });
                 speak("Testing " + g.label, "en-US", { gender: genderId });
               }}
-                  className={`flex flex-col items-start gap-1 p-3.5 rounded-2xl border text-start transition-all cursor-pointer ${
+                  className={`flex flex-col items-start gap-1 p-3.5 rounded-2xl border text-start transition-[color,background-color,border-color,opacity,transform,scale] cursor-pointer ${
                     isSelected
                       ? "border-subtitle bg-subtitle/10 text-ink ring-2 ring-subtitle shadow-xs"
                       : "border-line bg-surface text-muted hover:text-ink hover:border-subtitle/40"
@@ -1167,7 +1197,7 @@ export default function SettingsPage() {
                     update({ voiceTone: t.id as UserSettings["voiceTone"] });
                     speak("This is the " + t.label + " tone", "en-US", { tone: t.id as UserSettings["voiceTone"] });
                   }}
-                  className={`flex flex-col items-start gap-1 p-3 rounded-2xl border text-start transition-all cursor-pointer ${
+                  className={`flex flex-col items-start gap-1 p-3 rounded-2xl border text-start transition-[color,background-color,border-color,opacity,transform,scale] cursor-pointer ${
                     isSelected
                       ? "border-subtitle bg-subtitle/10 text-ink ring-2 ring-subtitle shadow-xs"
                       : "border-line bg-surface text-muted hover:text-ink hover:border-subtitle/40"
@@ -1487,3 +1517,4 @@ export default function SettingsPage() {
     </div>
   );
 }
+
