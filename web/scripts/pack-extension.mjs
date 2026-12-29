@@ -1,5 +1,5 @@
 /** Build the download from the same extension sources that are in this checkout. */
-import { readdir, readFile, mkdir, rename, writeFile } from "node:fs/promises";
+import { access, copyFile, readdir, readFile, mkdir, rename, rm, writeFile } from "node:fs/promises";
 import { dirname, join, relative, resolve, sep } from "node:path";
 import { fileURLToPath } from "node:url";
 import { zipSync } from "fflate";
@@ -24,7 +24,18 @@ async function visit(directory) {
   }
 }
 
-await visit(root);
+try {
+  await access(root);
+  await visit(root);
+} catch (error) {
+  // Deployments that upload only web/ can reuse the ZIP generated before upload.
+  if (error?.code === "ENOENT") {
+    await access(destination);
+    console.log("Using the prebuilt WordTap Extension ZIP.");
+    process.exit(0);
+  }
+  throw error;
+}
 const manifest = JSON.parse(new TextDecoder().decode(entries["manifest.json"]?.[0]));
 for (const name of [manifest.background?.service_worker, manifest.action?.default_popup,
   ...manifest.content_scripts.flatMap(item => item.js || [])]) {
@@ -33,5 +44,11 @@ for (const name of [manifest.background?.service_worker, manifest.action?.defaul
 await mkdir(dirname(destination), { recursive: true });
 const temp = destination + ".tmp";
 await writeFile(temp, zipSync(entries, { level: 6, mtime }));
-await rename(temp, destination);
+try {
+  await rename(temp, destination);
+} catch {
+  await copyFile(temp, destination);
+  await rm(temp, { force: true });
+}
 console.log(`Packaged WordTap Extension v${manifest.version} (${Object.keys(entries).length} files)`);
+
