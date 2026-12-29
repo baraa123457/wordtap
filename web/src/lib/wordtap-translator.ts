@@ -123,12 +123,18 @@ export async function translateWithWordTap(
   fetcher: typeof fetch = fetch,
 ) {
   const config = engineConfig(pair, env);
-  if (!config || !text.trim() || text.length > 2000) return null;
+  const cleanText = text.trim();
+  if (!config || !cleanText || cleanText.length > 2000) return null;
+  // OPUS-MT emits a numbered-list artifact for some bare English tokens
+  // (for example, "hello" -> "1 ف - 1"). A period puts the token into the
+  // sentence path the model handles correctly ("hello." -> "مرحباً.").
+  const isolatedWord = !/\s/u.test(cleanText) && /\p{L}/u.test(cleanText) && !/[.!?؟。]$/u.test(cleanText);
+  const modelText = isolatedWord ? `${cleanText}.` : cleanText;
   try {
     const response = await fetcher(config.url, {
       method: "POST",
       headers: { "Content-Type": "application/json", Authorization: `Bearer ${config.token}` },
-      body: JSON.stringify({ text, source: pair.source, target: pair.target }),
+      body: JSON.stringify({ text: modelText, source: pair.source, target: pair.target }),
       cache: "no-store",
       redirect: "error",
       signal: AbortSignal.timeout(config.timeout),
@@ -136,13 +142,16 @@ export async function translateWithWordTap(
     if (!response.ok) return null;
     const result: unknown = await response.json();
     if (!result || typeof result !== "object" || !("translation" in result) ||
-        typeof result.translation !== "string" || !usableWordTapOutput(text, pair, result.translation) ||
+        typeof result.translation !== "string" ||
         !("source" in result) || result.source !== pair.source ||
         !("target" in result) || result.target !== pair.target ||
         !("engine" in result) || result.engine !== "opus-mt-int8") return null;
+    const rawTranslation = result.translation.trim();
+    const translation = isolatedWord ? rawTranslation.replace(/[.!?؟。]+$/u, "") : rawTranslation;
+    if (!usableWordTapOutput(cleanText, pair, translation)) return null;
     return {
-      text,
-      translation: result.translation.trim(),
+      text: cleanText,
+      translation,
       detectedSrcLang: pair.source,
       sourcePronunciation: "",
       targetPronunciation: "",
@@ -160,3 +169,4 @@ export async function translateWithWordTap(
     return null;
   }
 }
+

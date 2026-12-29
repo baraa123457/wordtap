@@ -60,7 +60,7 @@ describe("WordTap translation pilot", () => {
 
   it("calls the private service with a server-only token", async () => {
     const fetcher = vi.fn(async () => Response.json({
-      translation: "مرحبا", source: "en", target: "ar", engine: "opus-mt-int8",
+      translation: "مرحبا.", source: "en", target: "ar", engine: "opus-mt-int8",
     }));
     const response = await translateWithWordTap("Hello", pair, env, fetcher);
     expect(response?.provider).toBe("wordtap");
@@ -68,6 +68,7 @@ describe("WordTap translation pilot", () => {
     expect(fetcher).toHaveBeenCalledWith("https://translate.example.test/translate", expect.objectContaining({
       method: "POST", redirect: "error", cache: "no-store",
       headers: { "Content-Type": "application/json", Authorization: `Bearer ${env.WORDTAP_TRANSLATION_TOKEN}` },
+      body: JSON.stringify({ text: "Hello.", source: "en", target: "ar" }),
     }));
   });
 
@@ -88,13 +89,14 @@ describe("WordTap translation pilot", () => {
 
   it("routes Vercel production to direction-specific Python functions with a derived token", async () => {
     const fetcher = vi.fn(async () => Response.json({
-      translation: "مرحبا", source: "en", target: "ar", engine: "opus-mt-int8",
+      translation: "مرحبا.", source: "en", target: "ar", engine: "opus-mt-int8",
     }));
     const nativeEnv = { VERCEL_ENV: "production", CRON_SECRET: "fixture-cron-secret" };
     const expectedToken = createHmac("sha256", nativeEnv.CRON_SECRET).update("wordtap-native-translation-v1").digest("hex");
     expect(await translateWithWordTap("Hello", pair, nativeEnv, fetcher)).toMatchObject({ provider: "wordtap" });
     expect(fetcher).toHaveBeenCalledWith("https://wordtap.tech/api/wordtap-en-ar", expect.objectContaining({
       headers: { "Content-Type": "application/json", Authorization: `Bearer ${expectedToken}` },
+      body: JSON.stringify({ text: "Hello.", source: "en", target: "ar" }),
     }));
     expect(fetcher.mock.calls).toHaveLength(1);
     expect(await translateWithWordTap("Hello", pair, { VERCEL_ENV: "production" }, fetcher)).toBeNull();
@@ -110,3 +112,4 @@ describe("WordTap translation pilot", () => {
     }));
   });
 });
+

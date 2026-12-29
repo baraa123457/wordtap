@@ -194,8 +194,8 @@ export default function HistoryPage() {
 
       {/* Search & Source Filter Tabs */}
       <div className="flex flex-col sm:flex-row gap-3 min-w-0 max-w-full">
-        <div className="relative flex-1 min-w-0">
-          <span className="pointer-events-none absolute inset-y-0 start-3.5 flex items-center text-muted">
+        <div className="relative grid flex-1 min-w-0">
+          <span className="pointer-events-none z-10 col-start-1 row-start-1 ms-3.5 flex h-4 w-4 self-center justify-self-start text-muted">
             <svg
               aria-hidden="true"
               className="h-4 w-4"
@@ -216,7 +216,7 @@ export default function HistoryPage() {
             value={query}
             onChange={(e) => setQuery(e.target.value)}
             placeholder="Search translated words or definitions..."
-            className="field pl-10 pr-10"
+            className="field col-start-1 row-start-1 pl-10 pr-10"
           />
           {query ? (
             <button
