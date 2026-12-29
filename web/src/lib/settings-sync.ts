@@ -1,6 +1,6 @@
 import { getSupabase } from "@/lib/supabase";
 
-import { saveStoredSettings, type ThemeMode } from "./settings";
+import { saveStoredSettings, type ThemeMode, type TranslationProvider } from "./settings";
 
 let themeWrites = Promise.resolve();
 
@@ -14,6 +14,7 @@ export function chooseTheme(theme: ThemeMode) {
 export interface CloudUserSettings {
   theme?: "light" | "dark" | "system";
   targetLang?: string;
+  translationProvider?: TranslationProvider;
   translateSaveMode?: "manual" | "subtitles_only" | "auto";
   pauseOnClick?: boolean;
   subCustomSize?: number;
@@ -60,3 +61,4 @@ export async function saveCloudSettings(patch: CloudUserSettings): Promise<boole
     return false;
   }
 }
+

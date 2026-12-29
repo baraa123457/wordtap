@@ -2,6 +2,8 @@ name: Build Desktop Player Installers (Windows & macOS)
 
 on:
   push:
+    branches: [main]
+    paths: ['desktop-player/package.json']
     tags:
       - 'v*'
   pull_request:
@@ -222,4 +224,5 @@ jobs:
           files: release-files/*
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+
 

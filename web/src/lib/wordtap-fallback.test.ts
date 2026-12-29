@@ -33,12 +33,12 @@ describe("WordTap provider selection", () => {
     expect(backup).not.toHaveBeenCalled();
   });
 
-  it("uses dictionary providers for contextual selections", async () => {
+  it("uses WordTap for supported subtitle text", async () => {
     const own = vi.fn(async () => native);
     const backup = vi.fn(async () => google);
-    await resolveWordTapSelection(sentence, "en", "ar", own, backup, "He said: I am learning English.");
-    expect(own).not.toHaveBeenCalled();
-    expect(backup.mock.calls).toEqual([["google"]]);
+    expect(await resolveWordTapSelection(sentence, "en", "ar", own, backup)).toEqual(native);
+    expect(own).toHaveBeenCalled();
+    expect(backup.mock.calls).toEqual([]);
   });
 
   it("rejects corrupted native output and falls back without changing its provider", async () => {

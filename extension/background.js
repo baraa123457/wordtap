@@ -4,7 +4,7 @@ import { CONFIG, getWebsiteUrl, normalizePdfUrl } from "./config.js";
 // ---------------------------------------------------------------------------
 // Translation & TTS
 // ---------------------------------------------------------------------------
-const CACHE_VERSION = "v6|";
+const CACHE_VERSION = "v7|";
 const cache = new Map();
 const ttsCache = new Map();
 
@@ -1259,6 +1259,9 @@ async function pullCloudSettings() {
     if (!cloud || !await ownsAccount(session.user_id)) return;
 
     const patch = {};
+    if (["wordtap", "google", "udictionary"].includes(cloud.translationProvider)) {
+      patch.translationProvider = cloud.translationProvider;
+    }
     if (typeof cloud.targetLang === "string" && cloud.targetLang) {
       patch.targetLang = cloud.targetLang;
     }
@@ -1293,6 +1296,9 @@ if (chrome.storage && chrome.storage.onChanged) {
   chrome.storage.onChanged.addListener((changes, area) => {
     if (area !== "sync" || applyingCloudSettings) return;
     const patch = {};
+    if (changes.translationProvider && ["wordtap", "google", "udictionary"].includes(changes.translationProvider.newValue)) {
+      patch.translationProvider = changes.translationProvider.newValue;
+    }
     if (changes.targetLang && typeof changes.targetLang.newValue === "string") {
       patch.targetLang = changes.targetLang.newValue;
     }
@@ -2181,3 +2187,4 @@ chrome.runtime.onMessage.addListener((msg, sender, sendResponse) => {
       return false;
   }
 });
+
